@@ -33,7 +33,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 export {paintPendingSend, discardPendingSends, pendingSendsForView, settlePendingSend} from "./src/renderer/src/shared/hooks/use-canonical-session";
-export {admitChatDraft, useCanonicalSessionsStore, resynthesisePendingSend} from "./src/renderer/src/shared/store/canonical-sessions-store";
+export {admitChatDraft, resetCloudAccess, useCanonicalSessionsStore, resynthesisePendingSend} from "./src/renderer/src/shared/store/canonical-sessions-store";
 export {stageCloudUploadFiles, clearQueuedCloudUploads} from "./src/renderer/src/features/remote-compute/cloud-upload-queue";
 export {retainedSentPrompt} from "./src/renderer/src/shared/store/paint-cache";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
@@ -71,6 +71,7 @@ const {
 	paintPendingSend,
 	settlePendingSend,
 	admitChatDraft,
+	resetCloudAccess,
 	resynthesisePendingSend,
 	pendingSendsForView,
 	retainedSentPrompt,
@@ -235,6 +236,39 @@ test("changing Cloud authority retires the old stream and its catalogue writes",
 	assert.deepEqual(useCanonicalSessionsStore.getState().cloudSummaries, {});
 	assert.equal(subscribers.length, 1);
 	assert.equal(hook.latest().turnRunning, false);
+});
+
+test("same-owner denial and regrant cannot restore the old transcript or busy prompt", async (t) => {
+	installWindow(t);
+	const original = useCanonicalSessionsStore.getState();
+	useCanonicalSessionsStore.setState({
+		cloudCatalogueOwner: "a",
+		activeSessionId: SESSION,
+	});
+	const hook = await mountHook(t);
+	t.after(() => useCanonicalSessionsStore.setState(original));
+	const [old] = subscribers;
+	const message = {
+		id: "m",
+		role: "user",
+		text: "PRIVATE",
+		created_at: 1700000000,
+	};
+	await hook.push(old, snapshot("e", 1, "running", [message]));
+	assert.ok(hook.latest().handle.transcript.records.length);
+	window.api.desktop.request = async () => ({ status: 403, body: {} });
+	await act(async () => {
+		resetCloudAccess("a", false);
+		useCanonicalSessionsStore
+			.getState()
+			.settleCloudCatalogue([], { capacityEnabled: true, complete: true });
+	});
+	await hook.settle();
+	await hook.push(old, snapshot("e", 2, "running", [message]));
+	assert.equal(hook.latest().handle.transcript.records.length, 0);
+	assert.equal(hook.latest().turnRunning, false);
+	assert.equal(useCanonicalSessionsStore.getState().activeSessionId, null);
+	assert.deepEqual(useCanonicalSessionsStore.getState().cloudSummaries, {});
 });
 
 test("a stream opened while provisioning re-attaches once the status flips to running", async (t) => {

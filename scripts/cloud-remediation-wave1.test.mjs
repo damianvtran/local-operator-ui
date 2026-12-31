@@ -41,7 +41,7 @@ const bundle = await build({
 			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
-			'export { useCloudCatalogueSync, cloudKeys } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
+			'export { useCloudCatalogueSync, cloudKeys, useCloudSessionDetail, useCloudSessionFiles, useCloudSwitchComputeMode } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
 			'export { radientUserKeys, beginRadientAuthorityTransition, beginRadientAuthoritySignOut, settleRadientAuthority, radientAuthorityEpoch } from "./src/renderer/src/shared/hooks/radient-account-authority";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -137,7 +137,7 @@ after(async () => {
 	await unlink(bundlePath).catch(() => {});
 });
 
-async function mountCatalogue(t, list) {
+async function mountCatalogue(t, list, probe) {
 	const { createElement: h } = await import("react");
 	const { createRoot } = await import("react-dom/client");
 	const { flushSync } = await import("react-dom");
@@ -145,7 +145,7 @@ async function mountCatalogue(t, list) {
 		"@tanstack/react-query"
 	);
 	const client = new QueryClient({
-		defaultOptions: { queries: { gcTime: 0 } },
+		defaultOptions: { queries: { gcTime: 0 }, mutations: { gcTime: 0 } },
 	});
 	// The app's profile observer lives as long as the sidebar. Don't garbage
 	// collect its synthetic answer while the loopback request is in flight.
@@ -173,6 +173,7 @@ async function mountCatalogue(t, list) {
 	};
 	function Sync() {
 		m.useCloudCatalogueSync();
+		probe?.();
 		return null;
 	}
 	function signIn(id) {
@@ -191,7 +192,19 @@ async function mountCatalogue(t, list) {
 			requests.join(", "),
 		);
 	});
-	return { client, store, signIn, devices, requests };
+	return {
+		client,
+		store,
+		signIn,
+		devices,
+		requests,
+		remount: () =>
+			flushSync(() =>
+				root.render(
+					h(QueryClientProvider, { client }, h(Sync, { key: "strip" })),
+				),
+			),
+	};
 }
 
 async function eventually(check) {
@@ -409,6 +422,257 @@ test("catalogue keeps generated and manual titles through empty detail reads", (
 	} finally {
 		store.setState(original);
 	}
+});
+
+for (const point of ["create", "ready", "upload", "steer"]) {
+	test(`account switch during ${point} clears the active pane and stops every remaining admission`, async (t) => {
+		const { store, signIn } = await mountCatalogue(t, () => ({
+			body: { sessions: [{ session_id: "active" }] },
+		}));
+		await eventually(() => store.getState().cloudSummaries["cloud:active"]);
+		const key = "draft:private";
+		const id = "cloud:active";
+		seedCloudDraft(key, point === "create" ? {} : { sessionId: id });
+		store.setState({ activeSessionId: id });
+		if (point !== "steer")
+			m.stageCloudUploadFiles(key, [new File(["private"], "account-a.txt")]);
+		const seen = [];
+		const gone = Promise.withResolvers();
+		const release = Promise.withResolvers();
+		t.after(() => release.resolve());
+		currentHandler = async ({ method, url }) => {
+			if (method === "GET" && !url.endsWith("/active"))
+				return { body: { sessions: [] } };
+			const stage =
+				method === "GET"
+					? "ready"
+					: url.endsWith("/cloud-sessions")
+						? "create"
+						: url.includes("upload") || url.includes("files")
+							? "upload"
+							: "steer";
+			seen.push(stage);
+			if (stage === point) {
+				gone.resolve();
+				await release.promise;
+			}
+			return {
+				body:
+					stage === "create" || stage === "ready"
+						? summaryWire("active", "running")
+						: { ok: true },
+			};
+		};
+		const sending = m.admitChatDraft(key, sendInput("PRIVATE_A"));
+		await Promise.race([
+			gone.promise,
+			sending.then(() => assert.fail(`did not reach ${point}: ${seen}`)),
+		]);
+		assert.ok(m.pendingSendForView(id) || m.pendingSendForView(key));
+		signIn("b");
+		release.resolve();
+		assert.equal(await sending, null);
+		assert.equal(seen.at(-1), point);
+		assert.equal(store.getState().activeSessionId, null);
+		assert.equal(store.getState().drafts[key], undefined);
+		assert.equal(m.pendingSendForView(id), null);
+		assert.equal(m.pendingSendForView(key), null);
+		assert.equal(m.cloudUploadItems(key).length, 0);
+	});
+}
+
+test("fresh heads survive failing tails; invalid saved cursors restart without dismissing retained rows", async (t) => {
+	let mode = "start";
+	const pages = [];
+	const { store, client } = await mountCatalogue(t, ({ searchParams }) => {
+		const cursor = searchParams.get("cursor");
+		pages.push(cursor);
+		if (cursor && mode !== "start")
+			return { status: mode === "reject" ? 422 : 503 };
+		return {
+			body: {
+				sessions: [{ session_id: cursor || mode }],
+				next_cursor: String(Number(cursor ?? 1) + 1),
+			},
+		};
+	});
+	const rows = () => store.getState().cloudSummaries;
+	await eventually(() => rows()["cloud:5"]);
+	const refresh = () =>
+		client.refetchQueries({ queryKey: m.cloudKeys.sessions });
+	mode = "reject";
+	await refresh();
+	assert.equal(pages.at(-1), "6");
+	mode = "fresh";
+	await refresh();
+	assert.equal(pages.at(-1), "2");
+	assert.ok(
+		rows()["cloud:5"] && rows()["cloud:fresh"] && rows()["cloud:reject"],
+	);
+});
+
+test("only new network results reconcile the store, including identical successful pages", async (t) => {
+	const { client, store, remount } = await mountCatalogue(t, () => ({
+		body: { sessions: [{ session_id: "same", title: "Manual", pinned: true }] },
+	}));
+	const rows = () => store.getState().cloudSummaries;
+	await eventually(() => rows()["cloud:same"]);
+	const settle = (...items) =>
+		store.getState().settleCloudCatalogue(items.map(m.normalizeCloudSession));
+	settle({ session_id: "new" });
+	remount();
+	assert.ok(rows()["cloud:new"]);
+	settle({ session_id: "same", title: "stale", pinned: false });
+	await client.refetchQueries({ queryKey: m.cloudKeys.sessions });
+	assert.equal(rows()["cloud:same"].title, "Manual");
+	assert.equal(rows()["cloud:same"].pinned, true);
+	assert.equal(rows()["cloud:new"], undefined);
+});
+
+test("first dedicated blank summary preserves a same-owner merged title", () => {
+	const store = m.useCanonicalSessionsStore;
+	const before = store.getState();
+	try {
+		store.setState({
+			sessions: [
+				{
+					session_id: "cloud:legacy",
+					title: "Launch notes",
+					locality: "cloud",
+					pinned: true,
+				},
+			],
+			cloudSummaries: {},
+		});
+		store.getState().settleCloudCatalogue(
+			[
+				m.normalizeCloudSession({
+					session_id: "legacy",
+					title: "",
+					pinned: true,
+				}),
+			],
+			{ complete: true },
+		);
+		assert.equal(store.getState().sessions[0].title, "Launch notes");
+		assert.equal(
+			store.getState().cloudSummaries["cloud:legacy"].title,
+			"Launch notes",
+		);
+	} finally {
+		store.setState(before);
+	}
+});
+
+test("the detail and file hooks discard private values on 403 even if a retry then fails transiently", async (t) => {
+	let status = 200;
+	let latest;
+	const { client } = await mountCatalogue(
+		t,
+		({ pathname }) => {
+			if (pathname.endsWith("cloud-sessions"))
+				return { body: { sessions: [] } };
+			if (status !== 200) return { status };
+			return {
+				body: pathname.endsWith("/files")
+					? { files: ["PRIVATE.txt"] }
+					: { session_id: "active", title: "PRIVATE" },
+			};
+		},
+		() => {
+			latest = [
+				m.useCloudSessionDetail("active", true),
+				m.useCloudSessionFiles("active", true),
+			];
+		},
+	);
+	await eventually(
+		() =>
+			latest[0].data?.title === "PRIVATE" &&
+			latest[1].data?.[0]?.path === "PRIVATE.txt",
+	);
+	for (status of [403, 503]) {
+		await client.refetchQueries({ queryKey: m.cloudKeys.sessions });
+		await eventually(() => latest.every((q) => q.error?.status === status));
+		assert.equal(latest[0].data?.title, undefined);
+		assert.equal(latest[1].data?.length ?? 0, 0);
+	}
+});
+
+test("switching accounts between compute PATCH and wake cannot start a workspace", async (t) => {
+	let mutation;
+	const { signIn, store } = await mountCatalogue(
+		t,
+		() => ({ body: { sessions: [{ session_id: "active" }] } }),
+		() => {
+			mutation = m.useCloudSwitchComputeMode();
+		},
+	);
+	await eventually(() => store.getState().cloudSummaries["cloud:active"]);
+	const actions = [];
+	currentHandler = async ({ method }) => {
+		if (method === "GET") return { body: { sessions: [] } };
+		actions.push(method);
+		if (method === "PATCH") signIn("b");
+		return { body: { ok: true } };
+	};
+	await assert.rejects(
+		mutation.mutateAsync({
+			sessionId: "active",
+			targetMode: "fast",
+			wakeNow: true,
+			currentStatus: "sleeping",
+		}),
+	);
+	assert.deepEqual(actions, ["PATCH"]);
+});
+
+test("a list denial on the tail invalidates all private data before a same-account empty grant", async (t) => {
+	let phase = "start";
+	const { store, client } = await mountCatalogue(t, ({ searchParams }) => {
+		if (phase === "denied" && searchParams.has("cursor"))
+			return { status: 403 };
+		return {
+			body: {
+				sessions: phase === "empty" ? [] : [{ session_id: "private" }],
+				next_cursor: phase === "denied" ? "tail" : null,
+			},
+		};
+	});
+	await eventually(() => store.getState().cloudSummaries["cloud:private"]);
+	const start = store.getState().cloudAccessGeneration;
+	store.setState({ activeSessionId: "cloud:private" });
+	phase = "denied";
+	await client.refetchQueries({ queryKey: m.cloudKeys.sessions });
+	assert.equal(store.getState().cloudCatalogueEnabled, false);
+	assert.equal(store.getState().activeSessionId, null);
+	assert.ok(store.getState().cloudAccessGeneration > start);
+	phase = "empty";
+	await client.refetchQueries({ queryKey: m.cloudKeys.sessions });
+	assert.ok(store.getState().cloudCatalogueEnabled);
+	assert.deepEqual(store.getState().cloudSummaries, {});
+});
+
+test("a write during the network walk outranks its older complete answer", async (t) => {
+	const { store, client } = await mountCatalogue(t, () => ({
+		body: { sessions: [{ session_id: "old", title: "before" }] },
+	}));
+	await eventually(() => store.getState().cloudSummaries["cloud:old"]);
+	currentHandler = async () => {
+		store.getState().settleCloudCatalogue([
+			m.normalizeCloudSession({
+				session_id: "old",
+				title: "after",
+				pinned: true,
+			}),
+			m.normalizeCloudSession({ session_id: "created" }),
+		]);
+		return { body: { sessions: [{ session_id: "old", title: "before" }] } };
+	};
+	await client.refetchQueries({ queryKey: m.cloudKeys.sessions });
+	const rows = store.getState().cloudSummaries;
+	assert.equal(rows["cloud:old"].title, "after");
+	assert.ok(rows["cloud:old"].pinned && rows["cloud:created"]);
 });
 
 function seedCloudDraft(key, extra = {}) {

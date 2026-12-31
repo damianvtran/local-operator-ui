@@ -124,7 +124,8 @@ const bundle = await build({
 							`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`,
 						)}
 export const desktopResult = (request) => globalThis.__claimRequest(request);
-export const subscribeDesktopStream = () => () => {};`,
+export const subscribeDesktopStream = () => () => {};
+export const sendDesktopDiagnostics = () => {};`,
 						loader: "js",
 						resolveDir: process.cwd(),
 					}),

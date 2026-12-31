@@ -111,7 +111,14 @@ export const CloudFilesDialog: FC<{
 		setDownloading(path);
 		setDownloadFailed(false);
 		try {
+			const generation =
+				useCanonicalSessionsStore.getState().cloudAccessGeneration;
 			const url = await requestCloudDownloadUrl(upstreamSessionId, path);
+			if (
+				generation !==
+				useCanonicalSessionsStore.getState().cloudAccessGeneration
+			)
+				return;
 			if (!url) {
 				setDownloadFailed(true);
 				return;
@@ -274,6 +281,13 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 			: effectiveRepoLabel
 		: t("ui.chat.cloud_session.workspace.label");
 
+	const generation = useCanonicalSessionsStore((s) => s.cloudAccessGeneration);
+	const stillCurrent = () => {
+		const state = useCanonicalSessionsStore.getState();
+		return (
+			state.cloudCatalogueEnabled && state.cloudAccessGeneration === generation
+		);
+	};
 	const uploadItemsToSession = async (
 		items: readonly CloudUploadItem[],
 		targetUpstream: string,
@@ -282,15 +296,18 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 		setUploading(true);
 		try {
 			for (const item of items) {
+				if (!stillCurrent()) return;
 				markCloudUploadItem(queueKey, item.id, "uploading");
 				try {
 					const contentBase64 = await fileToBase64(item.file);
+					if (!stillCurrent()) return;
 					const res = await cloudCall({
 						op: "cloud_sessions.upload",
 						sessionId: targetUpstream,
 						path: item.path,
 						contentBase64,
 					});
+					if (!stillCurrent()) return;
 					if (
 						res &&
 						typeof res === "object" &&
@@ -301,6 +318,7 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 					// Remove ONLY on confirmed 2xx ok (cross-lane v1 §5.4).
 					removeCloudUploadItem(queueKey, item.id);
 				} catch (err) {
+					if (!stillCurrent()) return;
 					markCloudUploadItem(queueKey, item.id, "failed", refusalCodeOf(err));
 					const msg = uploadFailureBody(err);
 					if (msg !== null) setUploadError(msg);
@@ -317,7 +335,7 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 	};
 
 	const onFilesPicked = async (files: File[]) => {
-		if (files.length === 0 || !queueKey) return;
+		if (!stillCurrent() || files.length === 0 || !queueKey) return;
 		const { items: newItems } = stageCloudUploadFiles(queueKey, files);
 		if (!effectiveUpstreamId) return; // Unborn draft: staged until Send (§5.4).
 		await uploadItemsToSession(newItems, effectiveUpstreamId);

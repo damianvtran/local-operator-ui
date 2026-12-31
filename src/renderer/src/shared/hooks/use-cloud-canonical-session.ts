@@ -37,6 +37,7 @@ import {
 	cancelCloudUploadAdmission,
 	cloudTitleFromPrompt,
 	confirmCloudEcho,
+	resetCloudAccess,
 	useCanonicalSessionsStore,
 } from "../store/canonical-sessions-store";
 import {
@@ -73,6 +74,9 @@ export function useCloudCanonicalSession(
 	const catalogueOwner = useCanonicalSessionsStore(
 		(s) => s.cloudCatalogueOwner,
 	);
+	const accessGeneration = useCanonicalSessionsStore(
+		(s) => s.cloudAccessGeneration,
+	);
 	const catalogueEnabled = useCanonicalSessionsStore(
 		(s) => s.cloudCatalogueEnabled,
 	);
@@ -85,12 +89,13 @@ export function useCloudCanonicalSession(
 	// catalogue render cannot briefly see neither user row.
 	const [stream] = useState(() => createStore(createCloudTranscriptState));
 	const current = useStore(stream);
-	const owner = useRef({ bareId, catalogueOwner });
+	const owner = useRef({ bareId, catalogueOwner, accessGeneration });
 	// A pane can be reused for another session before passive cleanup runs.
 	// Never expose the previous transcript or usage in its first render.
 	const state =
 		owner.current.bareId === bareId &&
-		owner.current.catalogueOwner === catalogueOwner
+		owner.current.catalogueOwner === catalogueOwner &&
+		owner.current.accessGeneration === accessGeneration
 			? current
 			: createCloudTranscriptState();
 	const catalogue = useCanonicalSessionsStore((s) =>
@@ -131,9 +136,14 @@ export function useCloudCanonicalSession(
 		// Read `reloadSeq` inside the effect so a manual retry bump re-bootstraps and re-subscribes.
 		void reloadSeq;
 		// A late frame must not reinsert the departing account's catalogue row.
-		const stillOwned = () =>
-			useCanonicalSessionsStore.getState().cloudCatalogueOwner ===
-			catalogueOwner;
+		const stillOwned = () => {
+			const store = useCanonicalSessionsStore.getState();
+			return (
+				store.cloudCatalogueEnabled &&
+				store.cloudCatalogueOwner === catalogueOwner &&
+				store.cloudAccessGeneration === accessGeneration
+			);
+		};
 		if (!enabled || !bareId || !sessionId || !stillOwned()) return;
 		let disposed = false;
 		let unsubscribe: (() => void) | null = null;
@@ -149,9 +159,10 @@ export function useCloudCanonicalSession(
 
 		if (
 			owner.current.bareId !== bareId ||
-			owner.current.catalogueOwner !== catalogueOwner
+			owner.current.catalogueOwner !== catalogueOwner ||
+			owner.current.accessGeneration !== accessGeneration
 		) {
-			owner.current = { bareId, catalogueOwner };
+			owner.current = { bareId, catalogueOwner, accessGeneration };
 			stream.setState(createCloudTranscriptState(), true);
 			setCancelledBoot(null);
 		}
@@ -204,6 +215,7 @@ export function useCloudCanonicalSession(
 						receipt.candidate = {
 							id: row.id,
 							accept: () => {
+								if (!stillOwned()) return;
 								resolvePendingSend(sessionId, mountKey);
 								if (disposed) return;
 								const { transcript } = stream.getState();
@@ -277,7 +289,7 @@ export function useCloudCanonicalSession(
 			cursor: string | null,
 			older: boolean,
 		): Promise<boolean> => {
-			if (disposed || !bareId) return false;
+			if (disposed || !stillOwned() || !bareId) return false;
 			// Never pass `cursor=""`: only ask with a non-empty cursor.
 			const safeCursor = cursor && cursor.trim() !== "" ? cursor : null;
 			try {
@@ -287,7 +299,10 @@ export function useCloudCanonicalSession(
 					...(safeCursor ? { cursor: safeCursor } : {}),
 					limit: 100,
 				});
-				if (disposed || response.status < 200 || response.status >= 300) {
+				if (disposed || !stillOwned()) return false;
+				if (response.status === 401 || response.status === 403)
+					resetCloudAccess(catalogueOwner, false);
+				if (response.status < 200 || response.status >= 300) {
 					return false;
 				}
 				commit(
@@ -305,7 +320,7 @@ export function useCloudCanonicalSession(
 		historyLoaderRef.current = loadHistory;
 
 		const scheduleHistoryRefetch = () => {
-			if (disposed || refetchTimer) return;
+			if (disposed || !stillOwned() || refetchTimer) return;
 			refetchTimer = setTimeout(() => {
 				refetchTimer = null;
 				void loadHistory(null, false);
@@ -313,7 +328,7 @@ export function useCloudCanonicalSession(
 		};
 
 		const scheduleReconnect = () => {
-			if (disposed || reconnectTimer) return;
+			if (disposed || !stillOwned() || reconnectTimer) return;
 			setStatus("reconnecting");
 			generation += 1;
 			unsubscribe?.();
@@ -326,7 +341,7 @@ export function useCloudCanonicalSession(
 			reconnectAttempt += 1;
 			reconnectTimer = setTimeout(() => {
 				reconnectTimer = null;
-				if (disposed) return;
+				if (disposed || !stillOwned()) return;
 				unsubscribe?.();
 				unsubscribe = null;
 				void loadHistory(null, false);
@@ -335,7 +350,7 @@ export function useCloudCanonicalSession(
 		};
 
 		const reattach = () => {
-			if (disposed || reconnectTimer) return;
+			if (disposed || !stillOwned() || reconnectTimer) return;
 			generation += 1;
 			unsubscribe?.();
 			unsubscribe = null;
@@ -348,7 +363,7 @@ export function useCloudCanonicalSession(
 		// Ordinary idle conversations and slow cold starts stay connected.
 		const armWatch = () => {
 			if (watchTimer) clearTimeout(watchTimer);
-			if (disposed || reconnectTimer) return;
+			if (disposed || !stillOwned() || reconnectTimer) return;
 			const active =
 				stream.getState().turnRunning || pendingSendForView(sessionId);
 			const delay =
@@ -366,7 +381,7 @@ export function useCloudCanonicalSession(
 		watch.current = armWatch;
 
 		const openStream = () => {
-			if (disposed || unsubscribe) return;
+			if (disposed || !stillOwned() || unsubscribe) return;
 			streamStatus = null;
 			runnerSeen = false;
 			const ticket = ++generation;
@@ -374,7 +389,7 @@ export function useCloudCanonicalSession(
 			unsubscribe = subscribeCloudDesktopStream(
 				bareId,
 				(frame) => {
-					if (disposed || ticket !== generation) return;
+					if (disposed || !stillOwned() || ticket !== generation) return;
 					const result = applyCloudSseFrameToState(stream.getState(), frame);
 					if (result.action === "ignored") return;
 					const isProjection =
@@ -407,7 +422,7 @@ export function useCloudCanonicalSession(
 					}
 				},
 				(ev) => {
-					if (disposed || ticket !== generation) return;
+					if (disposed || !stillOwned() || ticket !== generation) return;
 					if (ev === "error" || ev === "end") scheduleReconnect();
 				},
 			);
@@ -430,9 +445,10 @@ export function useCloudCanonicalSession(
 			setStop(confirmed ? null : "unconfirmed");
 		};
 		stopRef.current = () => {
-			if (disposed || stopTimer) return;
+			if (disposed || !stillOwned() || stopTimer) return;
 			const ticket = ++stopTicket;
-			const currentStop = () => !disposed && ticket === stopTicket;
+			const currentStop = () =>
+				!disposed && stillOwned() && ticket === stopTicket;
 			const atPress = pendingSendsForView(sessionId);
 			setStop("pending");
 			cancelCloudUploadAdmission(bareId);
@@ -505,7 +521,15 @@ export function useCloudCanonicalSession(
 			if (reconnectTimer) clearTimeout(reconnectTimer);
 			if (refetchTimer) clearTimeout(refetchTimer);
 		};
-	}, [enabled, bareId, sessionId, reloadSeq, stream, catalogueOwner]);
+	}, [
+		enabled,
+		bareId,
+		sessionId,
+		reloadSeq,
+		stream,
+		catalogueOwner,
+		accessGeneration,
+	]);
 
 	const pendingId = pending?.id;
 	useEffect(() => {

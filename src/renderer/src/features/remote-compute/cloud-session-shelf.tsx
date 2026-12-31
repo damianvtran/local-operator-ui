@@ -99,15 +99,20 @@ export const CloudSessionShelf: FC<{
 		? cloudUpstreamSessionId(row ?? sessionId ?? null)
 		: null;
 
+	const generation = useCanonicalSessionsStore((s) => s.cloudAccessGeneration);
 	const detailQuery = useCloudSessionDetail(upstreamId, Boolean(upstreamId));
 	const wakeMutation = useCloudSessionWake();
 	const switchMode = useCloudSwitchComputeMode();
 
 	const detail = detailQuery.data ?? null;
 	useEffect(() => {
-		if (!detail) return;
+		if (
+			!detail ||
+			generation !== useCanonicalSessionsStore.getState().cloudAccessGeneration
+		)
+			return;
 		useCanonicalSessionsStore.getState().settleCloudCatalogue([detail]);
-	}, [detail]);
+	}, [detail, generation]);
 
 	const status =
 		storeSummary?.status ?? detail?.status ?? row?.cloud_status ?? undefined;

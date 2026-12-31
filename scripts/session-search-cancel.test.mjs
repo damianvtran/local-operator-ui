@@ -214,10 +214,12 @@ test("mixed search retains local hits but never reuses another account's Cloud m
 	t.after(() => {
 		Reflect.deleteProperty(state, "cloudCatalogueEnabled");
 		Reflect.deleteProperty(state, "cloudCatalogueOwner");
+		Reflect.deleteProperty(state, "cloudAccessGeneration");
 	});
-	for (const owner of ["a", "b", null]) {
+	for (const [generation, owner] of ["a", "b", null, "b"].entries()) {
 		Object.assign(state, {
 			cloudCatalogueOwner: owner,
+			cloudAccessGeneration: generation,
 			cloudCatalogueEnabled: !!owner,
 		});
 		const empty = await harness.render({});

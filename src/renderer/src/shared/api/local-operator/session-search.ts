@@ -84,6 +84,9 @@ export function useChatSearch(
 	const owner = useCanonicalSessionsStore((s) =>
 		s.cloudCatalogueEnabled ? s.cloudCatalogueOwner : null,
 	);
+	const generation = useCanonicalSessionsStore((s) => s.cloudAccessGeneration);
+	// A restored grant is a different cache partition even on the same account.
+	const scope = owner ? JSON.stringify([generation, owner]) : null;
 	const current = query.trim();
 	const debounced = useDebouncedValue(current, CHAT_SEARCH_DEBOUNCE_MS);
 	/*
@@ -101,7 +104,7 @@ export function useChatSearch(
 	const cached =
 		enabled && current && current !== settled
 			? client.getQueryState<SessionSearchResult>(
-					chatSearchKey(current, includeArchived, owner),
+					chatSearchKey(current, includeArchived, scope),
 				)
 			: undefined;
 	const asked =
@@ -117,7 +120,7 @@ export function useChatSearch(
 	 */
 	const refused = searchQueryExceedsLimit(asked);
 	const result = useQuery({
-		queryKey: chatSearchKey(asked, includeArchived, owner),
+		queryKey: chatSearchKey(asked, includeArchived, scope),
 		enabled:
 			enabled &&
 			asked === current &&
@@ -164,6 +167,7 @@ export function useChatSearch(
 			const hits =
 				owner &&
 				owner === store.cloudCatalogueOwner &&
+				generation === store.cloudAccessGeneration &&
 				store.cloudCatalogueEnabled
 					? answer.sessions
 					: answer.sessions?.filter((hit) => !isCloudSessionRow(hit));
@@ -188,7 +192,7 @@ export function useChatSearch(
 		// this makes against a list that collapses and re-expands on every
 		// character.
 		placeholderData: (previous, query) =>
-			query?.queryKey.at(-1) === owner ? previous : undefined,
+			query?.queryKey.at(-1) === scope ? previous : undefined,
 		retry: false,
 	});
 	// An old miss isn't an answer while its replacement is in flight: in
