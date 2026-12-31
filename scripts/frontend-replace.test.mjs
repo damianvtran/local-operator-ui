@@ -1084,6 +1084,154 @@ test("source hook admits repeated generic idle demand without a generation spell
 	);
 });
 
+test("source hook falls back once from orderOnly=true to full GET when backend answers building", async () => {
+	const sessionId = "dddddddddd09";
+	const sendId = "own-order-only-building-send";
+	const h = await sourceMount(sessionId);
+	const seenGets = [];
+	globalThis.__replaceSnapshot = async (request) => {
+		seenGets.push({
+			orderOnly: request.orderOnly === true,
+			journalOrder: request.journalOrder === true,
+		});
+		return quietSnapshot(20, sessionId, null, {
+			journal_generation: undefined,
+			journal_order_state: "building",
+			reconcile: false,
+		});
+	};
+	paintPendingSend(sessionId, {
+		id: sendId,
+		text: "OWN BUILDING FALLBACK SEND",
+		images: [],
+		submittedAt: 999999,
+	});
+	await pump();
+	assert.deepEqual(
+		seenGets,
+		[
+			{ orderOnly: true, journalOrder: true },
+			{ orderOnly: false, journalOrder: true },
+		],
+		"first building answer under orderOnly=true triggers exactly one non-orderOnly fallback then waits",
+	);
+	// Once the server's scheduled SSE wake arrives, the follow-up reconcile uses orderOnly=true and settles.
+	seenGets.length = 0;
+	globalThis.__replaceSnapshot = async (request) => {
+		seenGets.push({ orderOnly: request.orderOnly === true });
+		return quietSnapshot(30, sessionId, sendId);
+	};
+	deliver(genericReady(3, sessionId));
+	await pump();
+	assert.deepEqual(seenGets, [{ orderOnly: true }]);
+	assert.equal(h.get().transcript.orderNeedsReconcile, false);
+	assert.equal(
+		h.get().transcript.records.find((r) => r.id === sendId).journalSeq,
+		2,
+	);
+});
+
+test("source hook disables orderOnly while an unbound durable live tool lacks sourceEntryId", async () => {
+	const sessionId = "dddddddddd10";
+	const h = await sourceMount(sessionId);
+	const seenGets = [];
+	globalThis.__replaceSnapshot = async (request) => {
+		seenGets.push({ orderOnly: request.orderOnly === true });
+		return sourceSnapshot(
+			20,
+			"source-B",
+			[
+				...DURABLE_ROWS,
+				{
+					id: "entry-tool-live",
+					type: "message",
+					ts: 3,
+					journal_seq: 2,
+					payload: {
+						id: "entry-tool-live",
+						role: "tool",
+						tool_call_id: "call-live-1",
+						tool_name: "read",
+						content: [{ type: "text", text: "ok" }],
+					},
+				},
+			],
+			sessionId,
+		);
+	};
+	deliver({
+		session_id: sessionId,
+		epoch: BRIDGE_EPOCH,
+		seq: 3,
+		type: "event",
+		payload: {
+			type: "tool_execution_start",
+			tool_call_id: "call-live-1",
+			tool_name: "read",
+			args: { path: "README.md" },
+		},
+	});
+	deliver({
+		session_id: sessionId,
+		epoch: BRIDGE_EPOCH,
+		seq: 4,
+		type: "event",
+		payload: {
+			type: "tool_execution_end",
+			tool_call_id: "call-live-1",
+			tool_name: "read",
+			result: "ok",
+			is_error: false,
+		},
+	});
+	deliver(sourceReady(5, "source-B", sessionId));
+	await pump();
+	assert.deepEqual(
+		seenGets,
+		[{ orderOnly: false }],
+		"unbound durable live tool must omit orderOnly on the authority GET",
+	);
+	const tool = h
+		.get()
+		.transcript.records.find((r) => r.id === "tool:call-live-1");
+	assert.equal(tool?.sourceEntryId, "entry-tool-live");
+	assert.equal(tool?.journalSeq, 2);
+
+	// Now that sourceEntryId is bound, a subsequent generation rotation opts back
+	// into orderOnly=true: read 1 installs source-C (entries: []), then read 2
+	// resolves all durable IDs (including entry-tool-live) via order_ids.
+	seenGets.length = 0;
+	globalThis.__replaceSnapshot = async (request) => {
+		seenGets.push({
+			orderOnly: request.orderOnly === true,
+			orderIds: request.orderIds ?? [],
+		});
+		const frame = sourceSnapshot(21, "source-C", [], sessionId);
+		frame.payload.history.journal_ordinals = Object.fromEntries(
+			(request.orderIds ?? []).map((id, idx) => [id, idx]),
+		);
+		return frame;
+	};
+	deliver(sourceReady(6, "source-C", sessionId));
+	await pump();
+	assert.ok(seenGets.length >= 1);
+	assert.ok(
+		seenGets.every((call) => call.orderOnly === true),
+		`expected all post-bind authority reads to use orderOnly=true: ${JSON.stringify(seenGets)}`,
+	);
+	assert.ok(
+		seenGets.some((call) => call.orderIds.includes("entry-tool-live")),
+		`expected bound tool sourceEntryId to resolve via order_ids: ${JSON.stringify(seenGets)}`,
+	);
+	assert.equal(h.get().transcript.journalGeneration, "source-C");
+	assert.equal(h.get().transcript.orderNeedsReconcile, false);
+	const rotatedTool = h
+		.get()
+		.transcript.records.find((r) => r.id === "tool:call-live-1");
+	assert.equal(rotatedTool?.journalGeneration, "source-C");
+	assert.equal(typeof rotatedTool?.journalSeq, "number");
+});
+
 test("source hook retains a further wake after the flight bound and dispatches it once", async () => {
 	const sessionId = "dddddddddd04";
 	const sendId = "own-bound-hook-send";

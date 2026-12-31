@@ -561,11 +561,12 @@ const repairDeps = (getState, setState, read) => ({
 });
 
 test("journal repair seals only IDs the actual endpoint sends, with every inline UI, order_only, and peer flag", async () => {
-	for (const [kind, peer] of [
-		["authority", false],
-		["authority", true],
-		["lookup", true],
-		["payload", true],
+	for (const [kind, peer, allowOrderOnly] of [
+		["authority", false, true],
+		["authority", false, false],
+		["authority", true, true],
+		["lookup", true, true],
+		["payload", true, true],
 	]) {
 		for (const login of [true, false]) {
 			const backlog = Array.from({ length: 837 }, (_, i) =>
@@ -578,6 +579,7 @@ test("journal repair seals only IDs the actual endpoint sends, with every inline
 				login,
 				peer,
 				"domain-A",
+				allowOrderOnly,
 			);
 			while (sent.length < backlog.length) {
 				const orderIds = R.journalOrderIdBatch(
@@ -593,7 +595,9 @@ test("journal repair seals only IDs the actual endpoint sends, with every inline
 					query.has("inline_ui_provider_login"),
 					login && kind !== "lookup",
 				);
-				const expectsOrderOnly = kind === "authority" && !peer;
+				const expectsOrderOnly =
+					kind === "authority" && !peer && allowOrderOnly;
+				assert.equal(plan.orderOnly, expectsOrderOnly);
 				assert.equal(query.has("order_only"), expectsOrderOnly);
 				if (expectsOrderOnly) {
 					assert.equal(query.get("order_only"), "1");
@@ -638,12 +642,6 @@ test("local authority repair converges identically on order_only=1 minimal snaps
 		"pending-send": 21,
 		"live-reply": 22,
 	};
-	const serverEntryTimes = {
-		"cached-0": 10,
-		"cached-1": 20,
-		"pending-send": 200,
-		"live-reply": 201,
-	};
 
 	const runMode = async (mode) => {
 		let state = buildInitialState();
@@ -652,21 +650,32 @@ test("local authority repair converges identically on order_only=1 minimal snaps
 			getTranscript: () => state,
 			isCurrent: () => true,
 			lookupPath: `/v1/desktop/sessions/${sessionId}`,
-			sweep: () => R.journalRepairPlan("authority", sessionId, true, false),
-			read: async (orderIds, kind) => {
+			sweep: (current, _attempted, sweepOptions) =>
+				R.journalRepairPlan(
+					"authority",
+					sessionId,
+					true,
+					false,
+					current.journalGeneration,
+					sweepOptions?.allowOrderOnly !== false &&
+						R.canUseOrderOnlyAuthority(current),
+				),
+			read: async (orderIds, kind, readOptions) => {
 				assert.equal(kind, "authority");
-				const { request } = R.journalRepairPlan(kind, sessionId, true, false);
+				const { request } = R.journalRepairPlan(
+					kind,
+					sessionId,
+					true,
+					false,
+					state.journalGeneration,
+					readOptions?.orderOnly === true && R.canUseOrderOnlyAuthority(state),
+				);
 				const endpoint = R.desktopEndpoint({ ...request, orderIds });
 				dispatchedPaths.push(endpoint.path);
 				const ordinals = Object.fromEntries(
 					orderIds
 						.filter((id) => Object.hasOwn(serverOrdinals, id))
 						.map((id) => [id, serverOrdinals[id]]),
-				);
-				const entryTimes = Object.fromEntries(
-					orderIds
-						.filter((id) => Object.hasOwn(serverEntryTimes, id))
-						.map((id) => [id, serverEntryTimes[id]]),
 				);
 				if (mode === "order_only") {
 					return {
@@ -694,7 +703,6 @@ test("local authority repair converges identically on order_only=1 minimal snaps
 								journal_generation: "scope-A",
 								journal_ordinals: ordinals,
 								journal_missing_ids: [],
-								journal_entry_times: entryTimes,
 								reconcile: false,
 							},
 							cold: false,
@@ -736,7 +744,6 @@ test("local authority repair converges identically on order_only=1 minimal snaps
 							journal_generation: "scope-A",
 							journal_ordinals: ordinals,
 							journal_missing_ids: [],
-							journal_entry_times: entryTimes,
 						},
 					},
 				};
@@ -784,6 +791,378 @@ test("local authority repair converges identically on order_only=1 minimal snaps
 	assert.equal(fast.outcome.transcript.journalGeneration, "scope-A");
 	assert.equal(fast.outcome.transcript.orderNeedsReconcile, false);
 	assert.deepEqual(R.journalLookupIds(fast.outcome.transcript), []);
+});
+
+test("BLOCKER-1: unbound durable live tool disables orderOnly and keeps live rows ordered on generation install", async () => {
+	const sessionId = "aaaaaaaaaaaa";
+	// Start on a cold/building index with an initial user row.
+	let state = R.applyHistoryPage(
+		R.EMPTY_TRANSCRIPT,
+		{
+			entries: [row("u-0", undefined, 1)],
+			has_more: false,
+			cursor_missing: false,
+			journal_order_state: "building",
+		},
+		{ authoritative: true },
+	);
+	// Ephemeral nested eval sub-call and reusable compose slot do NOT block orderOnly.
+	const withEphemeralOnly = R.applyEvent(
+		R.applyEvent(state, {
+			type: "tool_call_compose",
+			tool_call_id: "compose:0",
+			tool_name: "read",
+			argument_bytes: 12,
+		}),
+		{
+			type: "tool_execution_start",
+			tool_call_id: "outer:0123456789abcdef0123456789abcdef",
+			tool_name: "read",
+			args: { path: "README.md" },
+		},
+	);
+	assert.equal(R.canUseOrderOnlyAuthority(withEphemeralOnly), true);
+
+	// Live turn with an unbound durable tool (`tool:call-1`) followed by a-2,
+	// provisional u-next, and a-3 (matching the Wave 1 BLOCKER-1 reproduction).
+	state = R.applyEvent(state, {
+		type: "message_start",
+		message: {
+			id: "a-1",
+			role: "assistant",
+			content: [],
+			tool_calls: [{ id: "call-1", name: "read", arguments: {} }],
+		},
+	});
+	state = R.applyEvent(state, {
+		type: "tool_execution_start",
+		tool_call_id: "call-1",
+		tool_name: "read",
+		args: { path: "file.txt" },
+	});
+	state = R.applyEvent(state, {
+		type: "tool_execution_end",
+		tool_call_id: "call-1",
+		tool_name: "read",
+		result: "ok",
+		is_error: false,
+	});
+	state = R.applyEvent(state, {
+		type: "message_start",
+		message: msg("a-2", "assistant", "mid"),
+	});
+	state = R.appendPendingUser(state, "u-next", "follow-up", [], 50);
+	state = R.applyEvent(state, {
+		type: "message_start",
+		message: msg("a-3", "assistant", "finish"),
+	});
+	// Non-authoritative journal_order_ready under a fresh generation drops
+	// event.rows and marks orderNeedsReconcile: true.
+	state = R.applyEvent(state, {
+		type: "journal_order_ready",
+		journal_generation: "gen-1",
+		rows: [
+			{ id: "u-0", journal_seq: 0, role: "user" },
+			{ id: "a-1", journal_seq: 1, role: "assistant" },
+			{
+				id: "e-tool-1",
+				journal_seq: 2,
+				role: "tool",
+				tool_call_id: "call-1",
+			},
+			{ id: "a-2", journal_seq: 3, role: "assistant" },
+			{ id: "a-3", journal_seq: 4, role: "assistant" },
+			{ id: "u-next", journal_seq: 5, role: "user" },
+		],
+	});
+	assert.equal(state.orderNeedsReconcile, true);
+	assert.equal(
+		R.canUseOrderOnlyAuthority(state),
+		false,
+		"unbound durable live tool must disable orderOnly",
+	);
+
+	const dispatched = [];
+	const outcome = await R.repairJournalOrder({
+		getTranscript: () => state,
+		isCurrent: () => true,
+		lookupPath: `/v1/desktop/sessions/${sessionId}`,
+		sweep: (current, _attempted, sweepOptions) =>
+			R.journalRepairPlan(
+				"authority",
+				sessionId,
+				true,
+				false,
+				current.journalGeneration,
+				sweepOptions?.allowOrderOnly !== false &&
+					R.canUseOrderOnlyAuthority(current),
+			),
+		read: async (orderIds, kind, readOptions) => {
+			const { request } = R.journalRepairPlan(
+				kind,
+				sessionId,
+				true,
+				false,
+				state.journalGeneration,
+				readOptions?.orderOnly === true && R.canUseOrderOnlyAuthority(state),
+			);
+			const { path } = R.desktopEndpoint({ ...request, orderIds });
+			dispatched.push({ path, orderOnly: request.orderOnly === true });
+			assert.equal(
+				path.includes("order_only"),
+				false,
+				`must fetch full snapshot while tool:call-1 lacks sourceEntryId: ${path}`,
+			);
+			return page(
+				[
+					row("u-0", 0, 1),
+					row("a-1", 1, 2, {
+						id: "a-1",
+						role: "assistant",
+						content: [],
+						tool_calls: [{ id: "call-1", name: "read", arguments: {} }],
+					}),
+					{
+						id: "e-tool-1",
+						type: "message",
+						ts: 3,
+						journal_seq: 2,
+						payload: {
+							id: "e-tool-1",
+							role: "tool",
+							tool_call_id: "call-1",
+							tool_name: "read",
+							content: [{ type: "text", text: "ok" }],
+						},
+					},
+					row("a-2", 3, 4, msg("a-2", "assistant", "mid")),
+					row("a-3", 4, 5, msg("a-3", "assistant", "finish")),
+					row("u-next", 5, 6, msg("u-next", "user", "follow-up")),
+				],
+				"gen-1",
+				{
+					journal_ordinals: {
+						"u-0": 0,
+						"a-1": 1,
+						"a-2": 3,
+						"a-3": 4,
+						"u-next": 5,
+					},
+				},
+			);
+		},
+		page: (response) => response,
+		commit: (response, revision, orderRead) => {
+			if (R.currentOrderRevision(state) === revision) {
+				state = R.applyJournalOrderMetadata(state, response, orderRead);
+			}
+		},
+	});
+
+	assert.equal(outcome.kind, "complete");
+	assert.equal(dispatched.length, 1);
+	assert.equal(dispatched[0].orderOnly, false);
+	assert.equal(outcome.transcript.orderNeedsReconcile, false);
+	assert.equal(outcome.transcript.journalGeneration, "gen-1");
+	const tool = outcome.transcript.records.find((r) => r.id === "tool:call-1");
+	assert.equal(tool.sourceEntryId, "e-tool-1");
+	assert.equal(tool.journalSeq, 2);
+	assert.deepEqual(ids(outcome.transcript), [
+		"u-0",
+		"a-1",
+		"tool:call-1",
+		"a-2",
+		"a-3",
+		"u-next",
+	]);
+	// Once every durable tool has bound sourceEntryId, orderOnly is re-enabled.
+	assert.equal(R.canUseOrderOnlyAuthority(outcome.transcript), true);
+});
+
+test("BLOCKER-2: local orderOnly authority returning building falls back once to full GET without looping", async () => {
+	const sessionId = "aaaaaaaaaaaa";
+	const makeBuildingState = () => {
+		const s = R.applyHistoryPage(
+			R.EMPTY_TRANSCRIPT,
+			{
+				entries: [row("cached-0", undefined, 10)],
+				has_more: false,
+				cursor_missing: false,
+				journal_order_state: "building",
+			},
+			{ authoritative: true },
+		);
+		return { ...s, orderNeedsReconcile: true };
+	};
+
+	// (a) order_only=1 returns building -> falls back once to non-order_only -> ready.
+	{
+		let state = makeBuildingState();
+		const dispatched = [];
+		const outcome = await R.repairJournalOrder({
+			getTranscript: () => state,
+			isCurrent: () => true,
+			lookupPath: `/v1/desktop/sessions/${sessionId}`,
+			sweep: (current, _attempted, sweepOptions) =>
+				R.journalRepairPlan(
+					"authority",
+					sessionId,
+					true,
+					false,
+					current.journalGeneration,
+					sweepOptions?.allowOrderOnly !== false &&
+						R.canUseOrderOnlyAuthority(current),
+				),
+			read: async (orderIds, kind, readOptions) => {
+				const { request } = R.journalRepairPlan(
+					kind,
+					sessionId,
+					true,
+					false,
+					state.journalGeneration,
+					readOptions?.orderOnly === true && R.canUseOrderOnlyAuthority(state),
+				);
+				const { path } = R.desktopEndpoint({ ...request, orderIds });
+				dispatched.push({
+					path,
+					orderOnly: request.orderOnly === true,
+				});
+				if (dispatched.length === 1) {
+					return {
+						entries: [],
+						has_more: false,
+						cursor_missing: false,
+						journal_order_state: "building",
+						reconcile: false,
+					};
+				}
+				return page([row("cached-0", 0, 10)], "scope-A", {
+					journal_ordinals: { "cached-0": 0 },
+				});
+			},
+			page: (response) => response,
+			commit: (response, revision, orderRead) => {
+				if (R.currentOrderRevision(state) === revision) {
+					state = R.applyJournalOrderMetadata(state, response, orderRead);
+				}
+			},
+		});
+		assert.equal(outcome.kind, "complete");
+		assert.deepEqual(
+			dispatched.map((d) => d.orderOnly),
+			[true, false],
+		);
+		assert.equal(dispatched[0].path.includes("order_only=1"), true);
+		assert.equal(dispatched[1].path.includes("order_only"), false);
+		assert.equal(outcome.transcript.journalGeneration, "scope-A");
+		assert.equal(outcome.transcript.orderNeedsReconcile, false);
+		assert.equal(outcome.transcript.records[0].journalSeq, 0);
+	}
+
+	// (b) order_only=1 returns building -> falls back once to non-order_only ->
+	// still building -> cleanly yields waiting without looping.
+	{
+		let state = makeBuildingState();
+		const dispatched = [];
+		const outcome = await R.repairJournalOrder({
+			getTranscript: () => state,
+			isCurrent: () => true,
+			lookupPath: `/v1/desktop/sessions/${sessionId}`,
+			sweep: (current, _attempted, sweepOptions) =>
+				R.journalRepairPlan(
+					"authority",
+					sessionId,
+					true,
+					false,
+					current.journalGeneration,
+					sweepOptions?.allowOrderOnly !== false &&
+						R.canUseOrderOnlyAuthority(current),
+				),
+			read: async (orderIds, kind, readOptions) => {
+				const { request } = R.journalRepairPlan(
+					kind,
+					sessionId,
+					true,
+					false,
+					state.journalGeneration,
+					readOptions?.orderOnly === true && R.canUseOrderOnlyAuthority(state),
+				);
+				const { path } = R.desktopEndpoint({ ...request, orderIds });
+				dispatched.push({
+					path,
+					orderOnly: request.orderOnly === true,
+				});
+				return {
+					entries: [],
+					has_more: false,
+					cursor_missing: false,
+					journal_order_state: "building",
+					reconcile: false,
+				};
+			},
+			page: (response) => response,
+			commit: (response, revision, orderRead) => {
+				if (R.currentOrderRevision(state) === revision) {
+					state = R.applyJournalOrderMetadata(state, response, orderRead);
+				}
+			},
+		});
+		assert.equal(outcome.kind, "waiting");
+		assert.deepEqual(
+			dispatched.map((d) => d.orderOnly),
+			[true, false],
+			"must fall back exactly once to arm server SSE wake, then wait",
+		);
+		assert.equal(dispatched[0].path.includes("order_only=1"), true);
+		assert.equal(dispatched[1].path.includes("order_only"), false);
+	}
+
+	// (c) Negative controls: peer authority returning building and local orderOnly
+	// returning unsupported must NOT trigger the orderOnly building fallback.
+	for (const [peer, orderState] of [
+		[true, "building"],
+		[false, "unsupported"],
+	]) {
+		let state = makeBuildingState();
+		let calls = 0;
+		const outcome = await R.repairJournalOrder({
+			getTranscript: () => state,
+			isCurrent: () => true,
+			lookupPath: `/v1/desktop/sessions/${sessionId}`,
+			sweep: (current, _attempted, sweepOptions) =>
+				R.journalRepairPlan(
+					"authority",
+					sessionId,
+					true,
+					peer,
+					current.journalGeneration,
+					sweepOptions?.allowOrderOnly !== false &&
+						R.canUseOrderOnlyAuthority(current),
+				),
+			read: async () => {
+				calls++;
+				return {
+					entries: [],
+					has_more: false,
+					cursor_missing: false,
+					journal_order_state: orderState,
+					reconcile: false,
+				};
+			},
+			page: (response) => response,
+			commit: (response, revision, orderRead) => {
+				if (R.currentOrderRevision(state) === revision) {
+					state = R.applyJournalOrderMetadata(state, response, orderRead);
+				}
+			},
+		});
+		assert.equal(outcome.kind, "waiting");
+		assert.equal(
+			calls,
+			1,
+			`peer=${peer} state=${orderState} must not fall back`,
+		);
+	}
 });
 
 test("more than 512 cached identities resolve in bounded same-domain batches; missing IDs do not spin", async () => {
