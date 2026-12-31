@@ -153,6 +153,7 @@ import arUiHubCard from "./catalogues/ar/ui.hub.card.json";
 import arUiHubComments from "./catalogues/ar/ui.hub.comments.json";
 import arUiHubDetail from "./catalogues/ar/ui.hub.detail.json";
 import arUiHub from "./catalogues/ar/ui.hub.json";
+import arUiHubLifecycle from "./catalogues/ar/ui.hub.lifecycle.json";
 import arUiHubPages from "./catalogues/ar/ui.hub.pages.json";
 import arUiHubTaxonomy from "./catalogues/ar/ui.hub.taxonomy.json";
 import arUiHubTeams from "./catalogues/ar/ui.hub.teams.json";
@@ -588,6 +589,7 @@ import esUiHubCard from "./catalogues/es/ui.hub.card.json";
 import esUiHubComments from "./catalogues/es/ui.hub.comments.json";
 import esUiHubDetail from "./catalogues/es/ui.hub.detail.json";
 import esUiHub from "./catalogues/es/ui.hub.json";
+import esUiHubLifecycle from "./catalogues/es/ui.hub.lifecycle.json";
 import esUiHubPages from "./catalogues/es/ui.hub.pages.json";
 import esUiHubTaxonomy from "./catalogues/es/ui.hub.taxonomy.json";
 import esUiHubTeams from "./catalogues/es/ui.hub.teams.json";
@@ -805,6 +807,7 @@ import frUiHubCard from "./catalogues/fr/ui.hub.card.json";
 import frUiHubComments from "./catalogues/fr/ui.hub.comments.json";
 import frUiHubDetail from "./catalogues/fr/ui.hub.detail.json";
 import frUiHub from "./catalogues/fr/ui.hub.json";
+import frUiHubLifecycle from "./catalogues/fr/ui.hub.lifecycle.json";
 import frUiHubPages from "./catalogues/fr/ui.hub.pages.json";
 import frUiHubTaxonomy from "./catalogues/fr/ui.hub.taxonomy.json";
 import frUiHubTeams from "./catalogues/fr/ui.hub.teams.json";
@@ -1022,6 +1025,7 @@ import hiUiHubCard from "./catalogues/hi/ui.hub.card.json";
 import hiUiHubComments from "./catalogues/hi/ui.hub.comments.json";
 import hiUiHubDetail from "./catalogues/hi/ui.hub.detail.json";
 import hiUiHub from "./catalogues/hi/ui.hub.json";
+import hiUiHubLifecycle from "./catalogues/hi/ui.hub.lifecycle.json";
 import hiUiHubPages from "./catalogues/hi/ui.hub.pages.json";
 import hiUiHubTaxonomy from "./catalogues/hi/ui.hub.taxonomy.json";
 import hiUiHubTeams from "./catalogues/hi/ui.hub.teams.json";
@@ -1239,6 +1243,7 @@ import koUiHubCard from "./catalogues/ko/ui.hub.card.json";
 import koUiHubComments from "./catalogues/ko/ui.hub.comments.json";
 import koUiHubDetail from "./catalogues/ko/ui.hub.detail.json";
 import koUiHub from "./catalogues/ko/ui.hub.json";
+import koUiHubLifecycle from "./catalogues/ko/ui.hub.lifecycle.json";
 import koUiHubPages from "./catalogues/ko/ui.hub.pages.json";
 import koUiHubTaxonomy from "./catalogues/ko/ui.hub.taxonomy.json";
 import koUiHubTeams from "./catalogues/ko/ui.hub.teams.json";
@@ -1456,6 +1461,7 @@ import ptUiHubCard from "./catalogues/pt/ui.hub.card.json";
 import ptUiHubComments from "./catalogues/pt/ui.hub.comments.json";
 import ptUiHubDetail from "./catalogues/pt/ui.hub.detail.json";
 import ptUiHub from "./catalogues/pt/ui.hub.json";
+import ptUiHubLifecycle from "./catalogues/pt/ui.hub.lifecycle.json";
 import ptUiHubPages from "./catalogues/pt/ui.hub.pages.json";
 import ptUiHubTaxonomy from "./catalogues/pt/ui.hub.taxonomy.json";
 import ptUiHubTeams from "./catalogues/pt/ui.hub.teams.json";
@@ -1673,6 +1679,7 @@ import ruUiHubCard from "./catalogues/ru/ui.hub.card.json";
 import ruUiHubComments from "./catalogues/ru/ui.hub.comments.json";
 import ruUiHubDetail from "./catalogues/ru/ui.hub.detail.json";
 import ruUiHub from "./catalogues/ru/ui.hub.json";
+import ruUiHubLifecycle from "./catalogues/ru/ui.hub.lifecycle.json";
 import ruUiHubPages from "./catalogues/ru/ui.hub.pages.json";
 import ruUiHubTaxonomy from "./catalogues/ru/ui.hub.taxonomy.json";
 import ruUiHubTeams from "./catalogues/ru/ui.hub.teams.json";
@@ -1890,6 +1897,7 @@ import ukUiHubCard from "./catalogues/uk/ui.hub.card.json";
 import ukUiHubComments from "./catalogues/uk/ui.hub.comments.json";
 import ukUiHubDetail from "./catalogues/uk/ui.hub.detail.json";
 import ukUiHub from "./catalogues/uk/ui.hub.json";
+import ukUiHubLifecycle from "./catalogues/uk/ui.hub.lifecycle.json";
 import ukUiHubPages from "./catalogues/uk/ui.hub.pages.json";
 import ukUiHubTaxonomy from "./catalogues/uk/ui.hub.taxonomy.json";
 import ukUiHubTeams from "./catalogues/uk/ui.hub.teams.json";
@@ -2107,6 +2115,7 @@ import urUiHubCard from "./catalogues/ur/ui.hub.card.json";
 import urUiHubComments from "./catalogues/ur/ui.hub.comments.json";
 import urUiHubDetail from "./catalogues/ur/ui.hub.detail.json";
 import urUiHub from "./catalogues/ur/ui.hub.json";
+import urUiHubLifecycle from "./catalogues/ur/ui.hub.lifecycle.json";
 import urUiHubPages from "./catalogues/ur/ui.hub.pages.json";
 import urUiHubTaxonomy from "./catalogues/ur/ui.hub.taxonomy.json";
 import urUiHubTeams from "./catalogues/ur/ui.hub.teams.json";
@@ -2324,6 +2333,7 @@ import viUiHubCard from "./catalogues/vi/ui.hub.card.json";
 import viUiHubComments from "./catalogues/vi/ui.hub.comments.json";
 import viUiHubDetail from "./catalogues/vi/ui.hub.detail.json";
 import viUiHub from "./catalogues/vi/ui.hub.json";
+import viUiHubLifecycle from "./catalogues/vi/ui.hub.lifecycle.json";
 import viUiHubPages from "./catalogues/vi/ui.hub.pages.json";
 import viUiHubTaxonomy from "./catalogues/vi/ui.hub.taxonomy.json";
 import viUiHubTeams from "./catalogues/vi/ui.hub.teams.json";
@@ -2541,6 +2551,7 @@ import zhCNUiHubCard from "./catalogues/zh-CN/ui.hub.card.json";
 import zhCNUiHubComments from "./catalogues/zh-CN/ui.hub.comments.json";
 import zhCNUiHubDetail from "./catalogues/zh-CN/ui.hub.detail.json";
 import zhCNUiHub from "./catalogues/zh-CN/ui.hub.json";
+import zhCNUiHubLifecycle from "./catalogues/zh-CN/ui.hub.lifecycle.json";
 import zhCNUiHubPages from "./catalogues/zh-CN/ui.hub.pages.json";
 import zhCNUiHubTaxonomy from "./catalogues/zh-CN/ui.hub.taxonomy.json";
 import zhCNUiHubTeams from "./catalogues/zh-CN/ui.hub.teams.json";
@@ -2986,6 +2997,7 @@ export const bundledCatalogues: Readonly<
 		...arUiHubComments,
 		...arUiHubDetail,
 		...arUiHub,
+		...arUiHubLifecycle,
 		...arUiHubPages,
 		...arUiHubTaxonomy,
 		...arUiHubTeams,
@@ -3206,6 +3218,7 @@ export const bundledCatalogues: Readonly<
 		...esUiHubComments,
 		...esUiHubDetail,
 		...esUiHub,
+		...esUiHubLifecycle,
 		...esUiHubPages,
 		...esUiHubTaxonomy,
 		...esUiHubTeams,
@@ -3425,6 +3438,7 @@ export const bundledCatalogues: Readonly<
 		...frUiHubComments,
 		...frUiHubDetail,
 		...frUiHub,
+		...frUiHubLifecycle,
 		...frUiHubPages,
 		...frUiHubTaxonomy,
 		...frUiHubTeams,
@@ -3644,6 +3658,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiHubComments,
 		...hiUiHubDetail,
 		...hiUiHub,
+		...hiUiHubLifecycle,
 		...hiUiHubPages,
 		...hiUiHubTaxonomy,
 		...hiUiHubTeams,
@@ -3863,6 +3878,7 @@ export const bundledCatalogues: Readonly<
 		...koUiHubComments,
 		...koUiHubDetail,
 		...koUiHub,
+		...koUiHubLifecycle,
 		...koUiHubPages,
 		...koUiHubTaxonomy,
 		...koUiHubTeams,
@@ -4082,6 +4098,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiHubComments,
 		...ptUiHubDetail,
 		...ptUiHub,
+		...ptUiHubLifecycle,
 		...ptUiHubPages,
 		...ptUiHubTaxonomy,
 		...ptUiHubTeams,
@@ -4301,6 +4318,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiHubComments,
 		...ruUiHubDetail,
 		...ruUiHub,
+		...ruUiHubLifecycle,
 		...ruUiHubPages,
 		...ruUiHubTaxonomy,
 		...ruUiHubTeams,
@@ -4520,6 +4538,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiHubComments,
 		...ukUiHubDetail,
 		...ukUiHub,
+		...ukUiHubLifecycle,
 		...ukUiHubPages,
 		...ukUiHubTaxonomy,
 		...ukUiHubTeams,
@@ -4739,6 +4758,7 @@ export const bundledCatalogues: Readonly<
 		...urUiHubComments,
 		...urUiHubDetail,
 		...urUiHub,
+		...urUiHubLifecycle,
 		...urUiHubPages,
 		...urUiHubTaxonomy,
 		...urUiHubTeams,
@@ -4958,6 +4978,7 @@ export const bundledCatalogues: Readonly<
 		...viUiHubComments,
 		...viUiHubDetail,
 		...viUiHub,
+		...viUiHubLifecycle,
 		...viUiHubPages,
 		...viUiHubTaxonomy,
 		...viUiHubTeams,
@@ -5177,6 +5198,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiHubComments,
 		...zhCNUiHubDetail,
 		...zhCNUiHub,
+		...zhCNUiHubLifecycle,
 		...zhCNUiHubPages,
 		...zhCNUiHubTaxonomy,
 		...zhCNUiHubTeams,

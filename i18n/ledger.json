@@ -218084,6 +218084,171 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "d1ca431c14c419628551cee457473e87f6dc3e919c140e73813e1c41286da7a3",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-fr",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "645596fce1fdf0d30e6997656d144dc655ca2a86588d626d92d1d1a7b3ed11b7",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-es",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "c11420b33e6a754632e01c0278e773dea07d06d73085f76139342a4c9985aaac",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-zh-CN",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "5242ef7b30e9221c8efdb1da71617e2f5063c54183a0d9a4b2b29c2da50d3e89",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-ru",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "ac581906f84a0cabb5b94bec84de5222bfd4338ec803f52c013ec2cb0e31dbdd",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-vi",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "f6548f2fe3df8f6b218c0260359c9cccee49ec544220ba917698fe8ac90c4034",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-ur",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "1549fd4a5234c36b8a9ce016b49b09381b639b846bedb3266442a2ba98bacb38",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-hi",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "ar",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "719c8c57f367a367b5cad3097fa813e151dae419f7bf3437a85f79d891af0901",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-ar",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "ko",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "61a1a9815de985e6bc5d4685a685e9283d28822b182950d9b44e54bcc6f61d1f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-ko",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "pt",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "4fab291c8137c5d0e318dd9cdb0545760ebbea7f9475599060158c994b2947da",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-pt",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
+		},
+		{
+			"locale": "uk",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "2a68dadce278f2ae173af3f396a52e2e940d70a608969f2b0933c9a88647d259",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-uk",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [],
+			"status": "pending"
 		}
 	]
 }
