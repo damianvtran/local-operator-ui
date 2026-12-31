@@ -36,6 +36,7 @@ import {
 import {
 	cancelCloudUploadAdmission,
 	cloudTitleFromPrompt,
+	confirmCloudEcho,
 	useCanonicalSessionsStore,
 } from "../store/canonical-sessions-store";
 import {
@@ -140,7 +141,7 @@ export function useCloudCanonicalSession(
 		const catalogueRow = () =>
 			useCanonicalSessionsStore.getState().cloudSummaries[sessionId];
 
-		const commit = (next: CloudTranscriptState) => {
+		const commit = (next: CloudTranscriptState, older = false) => {
 			if (disposed) return;
 			const prev = stream.getState();
 			if (next.status !== prev.status && !isStarting(next.status))
@@ -148,18 +149,28 @@ export function useCloudCanonicalSession(
 			// The runner assigns its own message IDs and can deliver several
 			// turns together on reconnect. Match each NEW owner row once, in
 			// order, so repeated prompts neither disappear nor leave ghosts.
-			const waiting = pendingSendsForView(sessionId);
+			const terminal = next.status === "failed" || next.status === "deleting";
+			const waiting = pendingSendsForView(sessionId, {
+				includeUnconfirmedCloud: !terminal,
+			});
 			let matched: typeof next.transcript.records | undefined;
-			if (next.status === "failed" || next.status === "deleting") {
+			if (terminal) {
 				for (const entry of waiting) resolvePendingSend(sessionId, entry.id);
-			} else if (waiting.length && next.messages !== prev.messages) {
+			} else if (!older && waiting.length && next.messages !== prev.messages) {
 				for (const row of next.messages) {
 					if (row.role !== "user" || prev.transcript.index.has(row.id))
 						continue;
 					let at = waiting.findIndex((entry) => entry.id === row.id);
+					// A text fallback must not take another prompt's exact receipt
+					// or turn an earlier copy on a late history page into an ack.
 					if (at < 0)
 						at = waiting.findIndex(
-							(entry) => entry.text.trim() === row.text.trim(),
+							(entry) =>
+								entry.text.trim() === row.text.trim() &&
+								!next.transcript.index.has(entry.id) &&
+								(!entry.unconfirmedCloudDraft ||
+									!entry.submittedAt ||
+									row.createdAtSec >= Math.floor(entry.submittedAt / 1000)),
 						);
 					if (at < 0) continue;
 					// Only a newly matched prompt needs a view key. Rebuilds
@@ -174,6 +185,11 @@ export function useCloudCanonicalSession(
 						}
 					}
 					resolvePendingSend(sessionId, waiting[at].id);
+					confirmCloudEcho(
+						sessionId,
+						mountKey,
+						waiting[at].unconfirmedCloudDraft,
+					);
 					waiting.splice(at, 1);
 					if (!waiting.length) break;
 				}
@@ -238,6 +254,7 @@ export function useCloudCanonicalSession(
 					applyCloudHistoryPageToState(stream.getState(), response.body, {
 						older,
 					}),
+					older,
 				);
 				if (!reconnectTimer) setStatus("live");
 				return true;

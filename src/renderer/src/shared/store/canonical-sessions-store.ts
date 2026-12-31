@@ -2906,6 +2906,10 @@ export function resynthesisePendingSend(
 		// request. Restoring its text must not restart the wait on remount.
 		settled:
 			identity.startsWith(CLOUD_SESSION_PREFIX) || cloudTargetIsCloud(draft),
+		unconfirmedCloudDraft:
+			draft.admissionAttempted && identity.startsWith(CLOUD_SESSION_PREFIX)
+				? key
+				: undefined,
 		/* The press's clock anchor survives with the row; see `PendingSend`. */
 		submittedAt: draft.submittedAt,
 		...pendingMessageMedia(id, draft.submittedImages, draft.submittedFiles),
@@ -4409,6 +4413,7 @@ export async function admitChatDraft(
 	 */
 	let inFlight: "sessions.create" | "sessions.message" | null = null;
 	let admittedOnCreate = false;
+	let missingSteerReply = false;
 	try {
 		const cloudTargetAtStart =
 			cloudTargetIsCloud(draft) ||
@@ -4662,7 +4667,19 @@ export async function admitChatDraft(
 					requestId: admissionRequestId,
 				});
 				if (steerRes.status < 200 || steerRes.status >= 300) {
-					throw CloudRefusal.fromResponse(steerRes.status, steerRes.body);
+					const failure = CloudRefusal.fromResponse(
+						steerRes.status,
+						steerRes.body,
+					);
+					// Only the post-upload command can have landed. A transport or
+					// gateway failure cannot establish that the runner refused it.
+					missingSteerReply =
+						steerRes.status === 0 ||
+						steerRes.status === 408 ||
+						steerRes.status === 502 ||
+						steerRes.status === 504 ||
+						(steerRes.status >= 500 && !failure.code);
+					throw failure;
 				}
 			}
 			// Durable acceptance into `cloud_session_commands` (unique request_id dedup).
@@ -4958,9 +4975,14 @@ export async function admitChatDraft(
 				void quietRefetchCloudSummary(liveBoundId);
 				return null;
 			}
-			// Keep the existing prompt mounted for Send again / Edit. A
-			// refused upload or steer has no future runner echo to wait for.
-			if (identity) settlePendingSend(identity, admissionRequestId);
+			// Keep the existing prompt idle for Send again / Edit. Only a
+			// missing command reply can still be resolved by a runner echo.
+			if (identity)
+				settlePendingSend(
+					identity,
+					admissionRequestId,
+					missingSteerReply ? key : undefined,
+				);
 			store.setCloudRefusal(cloudRefusalKey(liveBoundId ?? null, key), view);
 			const localised =
 				view.nextWakeOnly === true
@@ -4968,9 +4990,7 @@ export async function admitChatDraft(
 					: view.body;
 			store.updateDraft(key, {
 				pending: false,
-				// Proven non-admission on coded cloud refusals (P3 undoes queued command on
-				// refusal, create refusals start nothing): allow immediate retry.
-				admissionAttempted: false,
+				admissionAttempted: missingSteerReply,
 				errorCode: undefined,
 				errorUpdating: undefined,
 				error: localised,
@@ -7557,6 +7577,30 @@ export function cloudRefusalKey(
 		return `session:${sessionId}`; // i18n: ignore internal lookup key namespace, never rendered
 	if (draftKey) return `draft:${draftKey}`; // i18n: ignore internal lookup key namespace, never rendered
 	return `session:${sessionId ?? ""}`; // i18n: ignore internal lookup key namespace, never rendered
+}
+
+/** A runner echo can beat the HTTP result or follow a lost reply. A draft
+ * key may already hold the next press, so retire only the original claim. */
+export function confirmCloudEcho(
+	sessionId: string,
+	requestId: string,
+	key?: string,
+) {
+	if (!confirmedAdmissions.has(requestId)) confirmDurableAdmission(requestId);
+	if (!key) return;
+	const store = useCanonicalSessionsStore.getState();
+	const draft = store.drafts[key];
+	if (
+		!draft?.admissionAttempted ||
+		draft.pending ||
+		draft.admissionRequestId !== requestId ||
+		composerIdentityFor(key, draft.sessionId) !== sessionId
+	)
+		return;
+	store.setCloudRefusal(cloudRefusalKey(sessionId, key), null);
+	useConversationInputStore.getState().reconcileDelivered(sessionId);
+	void adoptPendingConsole(key, sessionId);
+	store.finishDraft(key, sessionId);
 }
 
 /** Project a server cloud summary into the canonical sidebar row shape (§7.2). */

@@ -1995,6 +1995,9 @@ export type PendingSend = {
 	 * screen with no line over it).
 	 */
 	settled?: boolean;
+	/** A lost cloud steer reply can still be confirmed by the runner.
+	 * Keep the retry row idle and identify exactly which draft it belongs to. */
+	unconfirmedCloudDraft?: string;
 	/**
 	 * THE PRESS'S OWN ANCHOR FOR THE WAIT CLOCK (agent review round 2, R2-5), on
 	 * the entry because the entry is what survives every remount: the latch that
@@ -2164,6 +2167,7 @@ export function paintPendingSend(
 		onPainted?: () => void;
 		/** A restored failure can keep its row without claiming a live turn. */
 		settled?: boolean;
+		unconfirmedCloudDraft?: string;
 		opening?: boolean;
 		busy?: boolean;
 		/** The press's clock anchor; see `PendingSend.submittedAt`. */
@@ -2194,6 +2198,7 @@ export function paintPendingSend(
 		documents: send.documents ?? [],
 		onPainted: send.onPainted,
 		settled: send.settled,
+		unconfirmedCloudDraft: send.unconfirmedCloudDraft,
 		// Binding changes the pane's address, not which request opened it.
 		// A same-id retry inherits that fact, never the failed attempt's settlement.
 		opening: entries.get(send.id)?.opening ?? send.opening,
@@ -2240,10 +2245,17 @@ export function pendingSendForView(
  * can acknowledge several prompts, and an interrupt must only retire prompts
  * already present when the user pressed Stop.
  */
-export function pendingSendsForView(identity: string): PendingSend[] {
+export function pendingSendsForView(
+	identity: string,
+	options?: { includeUnconfirmedCloud?: boolean },
+): PendingSend[] {
 	const entries = pendingSends.get(identity);
 	return entries
-		? Array.from(entries.values()).filter((entry) => !entry.settled)
+		? Array.from(entries.values()).filter(
+				(entry) =>
+					!entry.settled ||
+					(options?.includeUnconfirmedCloud && entry.unconfirmedCloudDraft),
+			)
 		: [];
 }
 
@@ -2269,10 +2281,15 @@ export function resolvePendingSend(identity: string, id: string): void {
  * reloaded, so the very frame the resolution lands on stops answering "still
  * going out" to every reader of `pendingSendForView`.
  */
-export function settlePendingSend(identity: string, id: string): void {
+export function settlePendingSend(
+	identity: string,
+	id: string,
+	unconfirmedCloudDraft?: string,
+): void {
 	const entry = pendingSends.get(identity)?.get(id);
 	if (!entry) return;
 	entry.settled = true;
+	entry.unconfirmedCloudDraft = unconfirmedCloudDraft;
 	// Keep the failed row for Edit, but stop protecting it from replacement.
 	if (entry.opening)
 		echoTargets.get(identity)?.((state) =>

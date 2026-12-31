@@ -33,7 +33,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 export {paintPendingSend, discardPendingSends, pendingSendsForView, settlePendingSend} from "./src/renderer/src/shared/hooks/use-canonical-session";
-export {useCanonicalSessionsStore} from "./src/renderer/src/shared/store/canonical-sessions-store";
+export {admitChatDraft, useCanonicalSessionsStore, resynthesisePendingSend} from "./src/renderer/src/shared/store/canonical-sessions-store";
 export {retainedSentPrompt} from "./src/renderer/src/shared/store/paint-cache";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
 export { cloudStreamNeedsRunnerReattach } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";`,
@@ -69,6 +69,8 @@ const {
 	cloudStreamNeedsRunnerReattach,
 	paintPendingSend,
 	settlePendingSend,
+	admitChatDraft,
+	resynthesisePendingSend,
 	pendingSendsForView,
 	retainedSentPrompt,
 	discardPendingSends,
@@ -442,6 +444,111 @@ test("a refused upload keeps its recovery row without waiting for an agent", asy
 		hook.latest().handle.transcript.records.map((row) => row.text),
 		["Read the file"],
 	);
+});
+
+for (const outcome of ["gateway", "disconnect", "refused"]) {
+	test(`a cloud steer with a ${outcome} reply stays idle until a matching runner receipt`, async (t) => {
+		installWindow(t);
+		const key = `send:${SESSION}`;
+		const text = "Read the file";
+		const request = window.api.desktop.request;
+		window.api.desktop.request = async (req) => {
+			if (req.op !== "cloud_sessions.steer") return request(req);
+			if (outcome === "disconnect") throw new Error("Network unavailable");
+			return outcome === "refused"
+				? { status: 503, body: { error: { code: "admission_unavailable" } } }
+				: { status: 502, body: { error: { code: "relay_unavailable" } } };
+		};
+		const store = useCanonicalSessionsStore;
+		store.setState({ drafts: {}, cloudRefusals: {} });
+		t.after(() => store.setState({ drafts: {}, cloudRefusals: {} }));
+		const hook = await mountHook(t);
+		const channel = subscribers[0];
+		const earlier = { kind: "user", id: "old", text };
+		await hook.push(channel, snapshot("e1", 1, "running", [earlier]));
+		await act(async () => {
+			assert.equal(
+				await admitChatDraft(
+					key,
+					{
+						text,
+						attachments: [],
+						images: [],
+						mode: "prompt",
+						cwd: "/workspace",
+					},
+					SESSION,
+				),
+				null,
+			);
+		});
+		const draft = store.getState().drafts[key];
+		assert.ok(draft.error);
+		assert.equal(draft.admissionAttempted, outcome !== "refused");
+		if (outcome === "disconnect") {
+			discardPendingSends(SESSION);
+			assert.equal(resynthesisePendingSend(key, draft), true);
+		}
+		const rows = () => hook.latest().handle.transcript.records;
+		const history = [
+			earlier,
+			{ kind: "user", id: "older", text, created_at: 1700000000 },
+			{ kind: "user", id: "other", text: "Unrelated" },
+		];
+		await hook.push(channel, runner(2, false, history));
+		assert.equal(hook.latest().turnRunning, false);
+		assert.ok(store.getState().drafts[key]?.error);
+		assert.equal(rows().filter((row) => row.local).length, 1);
+		await hook.push(
+			channel,
+			runner(3, true, [...history, { kind: "user", id: "new", text }]),
+		);
+		const confirmed = outcome !== "refused";
+		assert.equal(rows().filter((row) => row.local).length, confirmed ? 0 : 1);
+		assert.equal(
+			rows().find((row) => row.id === "new").mountKey,
+			confirmed ? draft.admissionRequestId : undefined,
+		);
+		assert.equal(Boolean(store.getState().drafts[key]?.error), !confirmed);
+		assert.equal(
+			Object.keys(store.getState().cloudRefusals).length,
+			confirmed ? 0 : 1,
+		);
+	});
+}
+
+test("an exact receipt outranks repeated text and cannot retire a newer draft", async (t) => {
+	installWindow(t);
+	const key = `send:${SESSION}`;
+	const text = "same prompt";
+	const hook = await mountHook(t);
+	const channel = subscribers[0];
+	await hook.push(channel, snapshot("e1", 1, "running"));
+	paintPendingSend(SESSION, { id: "first", text, images: [] });
+	settlePendingSend(SESSION, "first", key);
+	paintPendingSend(SESSION, { id: "second", text, images: [] });
+	const next = {
+		key,
+		admissionRequestId: "third",
+		admissionAttempted: true,
+		pending: false,
+		error: "retry",
+	};
+	useCanonicalSessionsStore.setState({ drafts: { [key]: next } });
+	t.after(() => useCanonicalSessionsStore.setState({ drafts: {} }));
+	await hook.push(
+		channel,
+		runner(2, false, [
+			{ kind: "user", id: "runner", text },
+			{ kind: "user", id: "first", text },
+		]),
+	);
+	const rows = hook.latest().handle.transcript.records;
+	assert.deepEqual(
+		rows.map((row) => row.mountKey ?? row.id),
+		["second", "first"],
+	);
+	assert.equal(useCanonicalSessionsStore.getState().drafts[key], next);
 });
 
 test("a silent runner connection heals with backoff and preserves content across epochs; idle is left alone", async (t) => {
