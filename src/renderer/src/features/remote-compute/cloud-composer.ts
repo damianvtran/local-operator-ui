@@ -29,7 +29,7 @@ export type CloudSettings = {
 		modelId: string;
 		name: string;
 		vendor: string;
-		efforts: string[];
+		efforts?: string[];
 	}>;
 	teams: Array<{
 		name: string;
@@ -69,7 +69,9 @@ export function cloudSettings(raw: unknown): CloudSettings {
 				provider === "radient" && modelId.includes("/")
 					? modelId.split("/")[0]
 					: provider,
-			efforts: levels(row.efforts),
+			// Missing means the catalogue doesn't know. [] explicitly rules
+			// out effort adjustment on this route.
+			efforts: Array.isArray(row.efforts) ? levels(row.efforts) : undefined,
 		});
 	}
 	for (const item of Array.isArray(data.teams) ? data.teams : []) {
@@ -124,6 +126,39 @@ export type CloudPick = CloudSelection & {
 	sessionId: string;
 	requestId: string;
 };
+
+/**
+ * A pending model can change both provider and effort support. Show only
+ * its own advertised choices, or keep the picker open and loading until
+ * the runner projects that model. [] is a resolved, fixed-effort model.
+ */
+export function cloudEffortChoices(
+	selected: CanonicalModel | null | undefined,
+	target: Extract<CloudSelection, { kind: "model" }>["change"] | undefined,
+	settings?: CloudSettings,
+) {
+	if (
+		!target ||
+		(target.provider === selected?.provider &&
+			target.modelId === selected.model_id)
+	)
+		return selected?.reasoning_efforts ?? [];
+	return settings?.models.find(
+		(model) =>
+			model.provider === target.provider && model.modelId === target.modelId,
+	)?.efforts;
+}
+
+/** The confirmed runner model wins over an earlier catalogue response. */
+export function unsupportedCloudEffort(
+	pending: CloudPick | undefined,
+	selected: CanonicalModel | null | undefined,
+) {
+	return (
+		pending?.kind === "effort" &&
+		!selected?.reasoning_efforts?.includes(pending.change.effort)
+	);
+}
 
 /**
  * Rapid model → effort → team choices must survive an outstanding projection.
@@ -197,14 +232,16 @@ export function cloudComposerFrontend(
 	const option = settings?.models.find(
 		(candidate) => candidate.provider === provider && candidate.modelId === id,
 	);
-	const ladder = levels(p.effort_ladder);
+	const ladder = Array.isArray(p.effort_ladder)
+		? levels(p.effort_ladder)
+		: (option?.efforts ?? []);
 	const model: CanonicalModel | null = id
 		? {
 				provider,
 				model_id: id,
 				display_name: option?.name,
 				reasoning_effort: text(p.effort) || null,
-				reasoning_efforts: ladder.length ? ladder : (option?.efforts ?? []),
+				reasoning_efforts: ladder,
 			}
 		: null;
 	const childCosts: Record<string, number> = {};

@@ -25,10 +25,12 @@ import {
 	type CloudSelection,
 	advanceCloudDuration,
 	cloudComposerFrontend,
+	cloudEffortChoices,
 	cloudSettings,
 	cloudTeamOptions,
 	queueCloudPick,
 	settleCloudPick,
+	unsupportedCloudEffort,
 } from "./cloud-composer";
 import { cloudCall } from "./remote-compute-store";
 
@@ -107,16 +109,8 @@ export function useCloudComposer(
 		[sessionId, summary, projection, duration, query.data],
 	);
 	const selected = frontend?.selected_model;
-	const targetEfforts =
-		modelPick &&
-		query.data?.models.find(
-			(model) =>
-				model.provider === modelPick.provider &&
-				model.modelId === modelPick.modelId,
-		)?.efforts;
-	const efforts = targetEfforts?.length
-		? targetEfforts
-		: selected?.reasoning_efforts;
+	const efforts = cloudEffortChoices(selected, modelPick, query.data);
+	const unsupported = unsupportedCloudEffort(pending, selected);
 	const team = frontend?.active_team;
 	const teams = useMemo(() => {
 		void locale;
@@ -175,9 +169,17 @@ export function useCloudComposer(
 		const reject = () => {
 			if (disposed) return;
 			disposed = true;
+			if (pending.kind === "model")
+				setPicker((prev) => (prev?.kind === "effort" ? null : prev));
 			setQueue((prev) => settleCloudPick(prev, pending, false));
 			showErrorToast(t("ui.chat.settings_intents.row_failed"));
 		};
+		// A quick choice made against advertised levels may no longer be
+		// valid when the runner confirms the model. Keep independent picks.
+		if (unsupported) {
+			reject();
+			return;
+		}
 		const timeout = setTimeout(reject, 15000);
 		void cloudCall<{ ok: boolean }>({
 			op: "cloud_sessions.set_settings",
@@ -191,7 +193,15 @@ export function useCloudComposer(
 			disposed = true;
 			clearTimeout(timeout);
 		};
-	}, [pending, confirmed, running, bare, sessionId, query.refetch]);
+	}, [
+		pending,
+		confirmed,
+		unsupported,
+		running,
+		bare,
+		sessionId,
+		query.refetch,
+	]);
 	const { options, providers } = useMemo(() => {
 		void locale;
 		const options: PickerOption[] = [];
@@ -221,7 +231,7 @@ export function useCloudComposer(
 				options.push({
 					value: level,
 					label: effortDisplay(level),
-					current: level === selected?.reasoning_effort,
+					current: !modelPick && level === selected?.reasoning_effort,
 				});
 		} else if (active?.kind === "team") {
 			if (team)
@@ -238,12 +248,12 @@ export function useCloudComposer(
 				label: providerBrandLabel(id),
 			})),
 		};
-	}, [active, query.data, selected, efforts, team, teams, locale]);
+	}, [active, query.data, selected, efforts, modelPick, team, teams, locale]);
 	const pick = (value: string) => {
 		const option = options.find((row) => row.value === value);
 		if (!bare || !active || !option) return;
 		close();
-		if (option.current && !(active.kind === "effort" && modelPick)) return;
+		if (option.current) return;
 		let selection: CloudSelection;
 		if (active.kind === "team") {
 			const source = query.data?.teams.find(
@@ -278,7 +288,7 @@ export function useCloudComposer(
 		setQueue((prev) => queueCloudPick(prev, job));
 	};
 	const kind = active?.kind;
-	const loading = kind !== "effort" && query.isLoading;
+	const loading = kind === "effort" ? efforts === undefined : query.isLoading;
 	const unavailable =
 		kind !== "effort" &&
 		(query.isError || (!options.length && query.data?.degraded));
@@ -312,7 +322,10 @@ export function useCloudComposer(
 							: {
 									kind,
 									anchor: active.anchor,
-									context: selected?.model_id,
+									context:
+										kind === "effort" && modelPick
+											? modelPick.modelId
+											: selected?.model_id,
 									modelProviders: providers,
 									onCloseOutside: close,
 								}

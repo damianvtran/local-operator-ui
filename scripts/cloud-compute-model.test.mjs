@@ -795,6 +795,60 @@ test("cloud duration banks only the observed open intervals, keeping phase and r
 	});
 });
 
+test("rapid cloud switches use only the target's levels and wait on missing metadata", () => {
+	const settings = m.cloudSettings({
+		models: [
+			{ provider: "fixed", model_id: "same", connected: true, efforts: [] },
+			{ provider: "unknown", model_id: "same", connected: true },
+			{
+				provider: "known",
+				model_id: "same",
+				connected: true,
+				efforts: ["high"],
+			},
+		],
+	});
+	const projected = (provider, effort_ladder) =>
+		m.cloudComposerFrontend(
+			"cloud:test",
+			undefined,
+			{
+				model_selector: `${provider}/same`,
+				effort_ladder,
+			},
+			idle,
+			settings,
+		).selected_model;
+	const old = projected("prior", ["low", "medium"]);
+	const target = (provider) => ({ provider, modelId: "same" });
+	assert.deepEqual(m.cloudEffortChoices(old, target("fixed"), settings), []);
+	assert.equal(
+		m.cloudEffortChoices(old, target("unknown"), settings),
+		undefined,
+	);
+	assert.deepEqual(m.cloudEffortChoices(old, target("known"), settings), [
+		"high",
+	]);
+	const confirmed = projected("unknown", ["high", "max"]);
+	assert.deepEqual(
+		m.cloudEffortChoices(confirmed, target("unknown"), settings),
+		["high", "max"],
+	);
+	const effort = { kind: "effort", change: { effort: "high" } };
+	const team = { kind: "team", change: { team: "research" } };
+	assert.equal(m.unsupportedCloudEffort(effort, confirmed), false);
+	for (const ladder of [[], ["low"]]) {
+		const restricted = projected("known", ladder);
+		assert.deepEqual(
+			m.cloudEffortChoices(restricted, undefined, settings),
+			ladder,
+		);
+		assert.equal(m.unsupportedCloudEffort(effort, restricted), true);
+		assert.deepEqual(m.settleCloudPick([effort, team], effort, false), [team]);
+		assert.equal(m.unsupportedCloudEffort(team, restricted), false);
+	}
+});
+
 test("cloud model choices are scoped to connected remote routes, keeping vendor ids opaque", () => {
 	const settings = m.cloudSettings({
 		models: [
