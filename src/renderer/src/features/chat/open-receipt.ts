@@ -26,6 +26,9 @@ import type { OpenTraceEnd } from "./open-trace";
 
 const STREAM_ID = /^[0-9a-f]{32}$/;
 const SESSION_ID = /^[a-f0-9]{12}$/;
+// The server route model, the server logger and this builder share one cap per
+// class (`MAX_RECEIPT_EPOCH_MS` = 1e14, `MAX_RECEIPT_SPAN_MS` = 3_600_000 ms):
+// a value the route accepts is recorded, never silently dropped on write.
 const MAX_EPOCH_MS = 1e14;
 const MAX_SPAN_MS = 3_600_000;
 const MAX_CHARS = 100_000_000;

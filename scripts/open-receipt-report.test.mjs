@@ -238,6 +238,43 @@ test("the builder refuses non-settled, malformed or unbounded receipts", () => {
 	assert.equal(partial.chars, 100_000_000);
 });
 
+test("the builder keeps a stamp AT the shared server cap and drops one past it", () => {
+	// The server route model, the server logger and this builder share one cap
+	// per class (`MAX_RECEIPT_SPAN_MS` = 3_600_000 ms, `MAX_RECEIPT_EPOCH_MS` =
+	// 1e14): a value the server accepts is recorded, never dropped on write.
+	const atCap = buildOpenReceiptRequest(
+		receipt({ mainFoldMs: 3_600_000, rendererEntryEpochMs: 1e14 }),
+		settledEnd(),
+	);
+	assert.ok(atCap);
+	assert.equal(atCap.mainFoldMs, 3_600_000);
+	assert.equal(atCap.rendererEntryMs, 1e14);
+	const pastCap = buildOpenReceiptRequest(
+		receipt({ mainFoldMs: 3_600_001, rendererEntryEpochMs: 1e14 + 1 }),
+		settledEnd(),
+	);
+	assert.ok(pastCap);
+	assert.equal("mainFoldMs" in pastCap, false);
+	assert.equal("rendererEntryMs" in pastCap, false);
+	const pastAnchor = buildOpenReceiptRequest(
+		receipt(),
+		settledEnd({ clickMs: 1e14 + 1 }),
+	);
+	assert.equal(pastAnchor, null, "an out-of-bound anchor refuses the receipt");
+	// Schema bounds agree with the builder's (and the server's) cap.
+	const request = buildOpenReceiptRequest(receipt(), settledEnd());
+	assert.equal(
+		desktopRequestSchema.safeParse({ ...request, mainFoldMs: 3_600_000 })
+			.success,
+		true,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({ ...request, mainFoldMs: 3_600_001 })
+			.success,
+		false,
+	);
+});
+
 test("the request schema accepts the built payload and the endpoint maps it to the server body", () => {
 	const request = buildOpenReceiptRequest(receipt(), settledEnd());
 	const parsed = desktopRequestSchema.safeParse(request);

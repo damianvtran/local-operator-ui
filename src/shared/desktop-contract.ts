@@ -1954,8 +1954,11 @@ const cloudBffSessionId = z
  *
  * Epoch-ms stamps are bounded to 1e14 (~year 5138) and spans to an hour, so a
  * clock glitch or a hostile value is refused at the transport before any
- * socket opens. `clickMs`/`settledMs` are the two anchors the derived
- * click->painted->settled number needs; the rest ride when observed.
+ * socket opens; those ceilings are the server's `MAX_RECEIPT_EPOCH_MS` /
+ * `MAX_RECEIPT_SPAN_MS` and the renderer builder's own constants, one number
+ * so a route-accepted stamp is never dropped on write. `clickMs`/`settledMs`
+ * are the two anchors the derived click->painted->settled number needs; the
+ * rest ride when observed.
  */
 const receiptEpochMs = z.number().finite().min(0).max(1e14);
 const receiptSpanMs = z.number().finite().min(0).max(3_600_000);
