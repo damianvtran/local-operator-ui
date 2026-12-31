@@ -74,6 +74,7 @@ export {
 export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";
 export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
 export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";
+export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
 export {
 	readCurrentTranscriptDisplayMode,
@@ -154,6 +155,7 @@ const {
 	recordStreamCapabilityFlags,
 	CanonicalTranscript,
 	TurnSummary,
+	useUiPreferencesStore,
 	useVoiceStore,
 	readCurrentTranscriptDisplayMode,
 	registerTranscriptDisplayModeReader,
@@ -5495,4 +5497,471 @@ test("M1 & m1: unbound live nested edit retires on collapse/rotation while durab
 		afterRotateCollapse.records.map((r) => r.id),
 		["u-1", `tool:eval-edit:${hexDurable}`, "seg-span:e-eval-edit", "a-1"],
 	);
+});
+
+/* "Show progress updates" off, mounted: `count` notes, each ahead of one
+ * unloaded span of a single call, then the answer. */
+async function mountProgressNotes(
+	t,
+	count,
+	{
+		refuse = () => false,
+		notes = [],
+		mode = "by-turn",
+		toolName = "read",
+	} = {},
+) {
+	const env = createDomEnv();
+	__resetTurnCollapseOpen();
+	const priorMode = useUiPreferencesStore.getState().transcriptDisplayMode;
+	useUiPreferencesStore.setState({ transcriptDisplayMode: mode });
+	const { createRoot } = await import("react-dom/client");
+	const container = env.window.document.createElement("div");
+	env.window.document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+			useUiPreferencesStore.setState({
+				showProgressUpdates: true,
+				transcriptDisplayMode: priorMode,
+			});
+			useVoiceStore.setState({ reveal: null });
+		});
+		container.remove();
+		env.teardown();
+	});
+	const at = 30_000;
+	const steps = Array.from({ length: count }, (_, i) => ({
+		note: `n${i}`,
+		call: `c${i}`,
+		result: `r${i}`,
+		seq: 1 + i * 2,
+	}));
+	const initial = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-notes",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, at, "Check the samples"),
+				...steps.map(({ note, call, seq }, index) =>
+					assistantCallsEntry(
+						note,
+						seq,
+						at + seq,
+						[{ id: call, name: toolName, arguments: {} }],
+						notes[index] ?? `Checking sample ${note}.`,
+					),
+				),
+				assistantAnswerEntry(
+					"a1",
+					1 + count * 2,
+					at + 1 + count * 2,
+					"All samples match.",
+				),
+			],
+			collapsed_segments: steps.map(({ call, result, seq }, i) => ({
+				id: collapsedSegmentId(result),
+				run_key: "a1",
+				segment_key: `seg:${steps[i + 1]?.note ?? "a1"}`,
+				first_id: `tool:${call}`,
+				span_start_id: result,
+				span_end_id: result,
+				first_seq: seq + 1,
+				last_seq: seq + 1,
+				first_ts: at + seq + 1,
+				last_ts: at + seq + 1,
+				row_count: 1,
+				paintable_count: 1,
+				saw_work: true,
+				is_step: true,
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1,
+				complete: true,
+				action_buckets: [{ name: toolName, count: 1 }],
+			})),
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+	const requests = [];
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	let reviseNote;
+	function Harness() {
+		const [transcript, setTranscript] = useState(initial);
+		reviseNote = (id, text) =>
+			setTranscript((prev) => ({
+				...prev,
+				records: prev.records.map((record) =>
+					record.id === id ? { ...record, text } : record,
+				),
+			}));
+		const onExpandSpan = async (start) => {
+			requests.push(start);
+			await Promise.resolve();
+			if (refuse(start)) throw new Error("refused");
+			const { call, seq } = steps.find((step) => step.result === start);
+			setTranscript((prev) =>
+				applyHistorySpan(prev, start, {
+					entries: [
+						toolResultEntry(start, seq + 1, at + seq + 1, call, toolName, {
+							output: `stdout-${call}`,
+						}),
+					],
+					has_more_in_span: false,
+					next_after_id: null,
+					remaining_rows: 0,
+					journal_generation: "gen-notes",
+					journal_order_state: "ready",
+				}),
+			);
+			return null;
+		};
+		return h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: SID },
+				attachmentScope: { sessionId: SID },
+				transcript,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => false,
+				onExpandSpan,
+				containerRef: { current: container },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		);
+	}
+	await act(async () => root.render(h(Harness)));
+	const show = (on) =>
+		act(async () =>
+			useUiPreferencesStore.getState().setShowProgressUpdates(on),
+		);
+	const bars = () => [...container.querySelectorAll("[data-turn-summary]")];
+	const rowIds = () =>
+		[...container.querySelectorAll("[data-record-id][data-record-kind]")].map(
+			(row) => row.getAttribute("data-record-id"),
+		);
+	const press = (index = 0) =>
+		act(async () => {
+			bars()[index].querySelector("button").click();
+			await Promise.resolve();
+		});
+	const revise = (id, text) => act(async () => reviseNote(id, text));
+	return { env, container, steps, requests, show, bars, rowIds, press, revise };
+}
+
+test("progress updates: switching the setting repaints an open pane at once, both ways", async (t) => {
+	const pane = await mountProgressNotes(t, 3);
+	const shipped = ["u1", "n0", "n1", "n2", "a1"];
+	assert.deepEqual(pane.rowIds(), shipped);
+	assert.equal(pane.bars().length, 3);
+	await pane.show(false);
+	assert.deepEqual(pane.rowIds(), ["u1", "a1"]);
+	assert.equal(pane.bars().length, 1);
+	await pane.show(true);
+	assert.deepEqual(pane.rowIds(), shipped);
+	const anchors = pane.bars().map((bar) => bar.getAttribute("data-record-id"));
+	assert.equal(new Set(anchors).size, 3);
+	assert.deepEqual(pane.requests, [], "neither switch reads history");
+	// Rehydration bypasses the setter, so the pane itself must read junk as On.
+	for (const junk of [undefined, null, "false", 0]) {
+		await act(async () =>
+			useUiPreferencesStore.setState({ showProgressUpdates: junk }),
+		);
+		assert.deepEqual(pane.rowIds(), shipped, `stored ${junk}`);
+	}
+});
+
+test("progress toggle regression: rendered media stays visible but Markdown literals fold", async (t) => {
+	for (const mode of ["by-turn", "by-response"]) {
+		await t.test(mode, async (t) => {
+			const pane = await mountProgressNotes(t, 4, {
+				mode,
+				notes: [
+					"![sample plot](https://example.com/plot.png)",
+					"```mermaid\nflowchart LR\n A-->B\n```",
+					"`![literal](https://example.com/not-an-image.png)`\n\n````text\n```mermaid\nnot a diagram\n```\n````",
+				],
+			});
+			const image = () =>
+				pane.container.querySelector('img[alt="sample plot"]');
+			// jsdom cannot lay out SVG text; the viewer may show its error card.
+			const diagram = () =>
+				pane.container.querySelector(
+					'[data-record-id="n1"] :is(.mermaid, [role="alert"])',
+				);
+			assert.ok(image(), "On renders the Markdown image");
+			assert.ok(diagram(), "On renders the Mermaid viewer");
+			await pane.show(false);
+			assert.ok(image(), "Off keeps the rendered image");
+			assert.ok(diagram(), "Off keeps the Mermaid viewer");
+			assert.deepEqual(pane.rowIds(), ["u1", "n0", "n1", "a1"]);
+			// Replacing nonempty prose with nonempty prose normally preserves the
+			// structural memo key, but a media change can move an Off boundary.
+			await pane.revise("n3", "![late sample](https://example.com/late.png)");
+			assert.ok(pane.container.querySelector('img[alt="late sample"]'));
+			await pane.revise("n3", "Checking sample n3.");
+			assert.deepEqual(pane.rowIds(), ["u1", "n0", "n1", "a1"]);
+			assert.deepEqual(pane.requests, []);
+		});
+	}
+});
+
+test("progress toggle regression: preserves exactly the activity the reader opened", async (t) => {
+	for (const mode of ["by-turn", "by-response"]) {
+		for (const open of [0, 2, "merged"]) {
+			await t.test(`${mode}: ${open}`, async (t) => {
+				const pane = await mountProgressNotes(t, 3, { mode });
+				const tools = () =>
+					pane.rowIds().filter((id) => id.startsWith("tool:"));
+				const merged = open === "merged";
+				const indices = merged ? [0, 1, 2] : [open];
+				if (merged) await pane.show(false);
+				await pane.press(merged ? 0 : open);
+				for (const on of [null, merged, !merged]) {
+					if (on !== null) await pane.show(on);
+					assert.deepEqual(
+						tools(),
+						indices.map((i) => `tool:c${i}`),
+					);
+					assert.deepEqual(
+						pane.requests,
+						indices.map((i) => `r${i}`),
+					);
+					assert.equal(
+						pane
+							.bars()
+							.filter((bar) =>
+								bar.querySelector('button[aria-expanded="true"]'),
+							).length,
+						merged && on === true ? 3 : 1,
+					);
+				}
+				if (merged) {
+					await pane.show(true);
+					await pane.press(1);
+					await pane.show(false);
+					assert.deepEqual(tools(), ["tool:c0", "tool:c2"]);
+					assert.deepEqual(pane.requests, ["r0", "r1", "r2"]);
+				}
+			});
+		}
+	}
+});
+
+test("progress identity regression: nested stdout stays explicitly open or closed", async (t) => {
+	for (const mode of ["by-turn", "by-response"])
+		for (const position of ["first", "last", "merged"])
+			await t.test(`${mode}: ${position}`, async (t) => {
+				const pane = await mountProgressNotes(t, 3, { mode, toolName: "eval" });
+				const merged = position === "merged";
+				const bar = position === "last" ? 2 : 0;
+				const call = merged ? 1 : bar;
+				if (merged) await pane.show(false);
+				await pane.press(bar);
+				const tool = () =>
+					pane.container.querySelector(
+						`[data-record-id="tool:c${call}"][data-record-kind]`,
+					);
+				const pressTool = () =>
+					act(async () => {
+						const trigger = tool()?.querySelector("button[aria-expanded]");
+						assert.ok(trigger, "tool detail trigger mounted");
+						trigger.click();
+					});
+				const assertOutput = (open) => {
+					assert.equal(
+						tool()
+							?.querySelector("button[aria-expanded]")
+							?.getAttribute("aria-expanded"),
+						String(open),
+					);
+					assert.deepEqual(
+						[
+							...pane.container.querySelectorAll(
+								'[data-detail-section="output"]',
+							),
+						].map((node) => node.lastElementChild?.textContent),
+						open ? [`stdout-c${call}`] : [],
+					);
+					assert.deepEqual(
+						pane.requests,
+						merged ? ["r0", "r1", "r2"] : [`r${call}`],
+					);
+				};
+				await pressTool();
+				assertOutput(true);
+				for (const on of [merged, !merged]) {
+					await pane.show(on);
+					assertOutput(true);
+				}
+				await pressTool();
+				for (const on of [merged, !merged]) {
+					await pane.show(on);
+					assertOutput(false);
+				}
+			});
+});
+
+test("progress updates off: one press on a merged bar loads every span once, in order", async (t) => {
+	for (const count of [2, 50])
+		await t.test(`${count} spans`, async (t) => {
+			const pane = await mountProgressNotes(t, count);
+			await pane.show(false);
+			await pane.press();
+			assert.deepEqual(
+				pane.requests,
+				pane.steps.map((step) => step.result),
+			);
+			assert.deepEqual(pane.rowIds(), [
+				"u1",
+				...pane.steps.flatMap(({ note, call }) => [note, `tool:${call}`]),
+				"a1",
+			]);
+			assert.equal(pane.bars().length, 1, "the pressed bar is still the bar");
+		});
+});
+
+test("progress updates off: a refused span offers a retry without costing the others", async (t) => {
+	let down = true;
+	const pane = await mountProgressNotes(t, 4, {
+		refuse: (start) => down && start === "r1",
+	});
+	await pane.show(false);
+	await pane.press();
+	assert.deepEqual(
+		pane.rowIds().filter((id) => id.startsWith("tool:")),
+		["tool:c0", "tool:c2", "tool:c3"],
+	);
+	const retry = pane.container.querySelector("[data-condensed-span-retry]");
+	assert.ok(retry);
+	down = false;
+	await act(async () => {
+		retry.click();
+		await Promise.resolve();
+	});
+	assert.deepEqual(pane.requests, ["r0", "r1", "r2", "r3", "r1"]);
+	assert.ok(pane.rowIds().includes("tool:c1"));
+});
+
+test("progress updates off: a jump to a folded note opens its bar", async (t) => {
+	const pane = await mountProgressNotes(t, 3);
+	await pane.show(false);
+	assert.equal(pane.rowIds().includes("n1"), false);
+	await act(async () => {
+		useVoiceStore.setState({
+			reveal: { sessionId: SID, messageId: "n1", nonce: 101 },
+		});
+	});
+	await pane.env.flushRaf();
+	assert.ok(pane.rowIds().includes("n1"));
+});
+
+test("progress updates off: a wake reply's page shows the same notes raw and condensed", () => {
+	const at = 40_000;
+	const call = (id) => [{ id, name: "read", arguments: {} }];
+	const work = [
+		wakeEntry("w1", 2, at + 2),
+		assistantCallsEntry("n1", 3, at + 3, call("c1"), "Checking the first."),
+		toolResultEntry("r1", 4, at + 4, "c1", "read"),
+		assistantCallsEntry("n2", 5, at + 5, call("c2"), "Checking the second."),
+		toolResultEntry("r2", 6, at + 6, "c2", "read"),
+	];
+	const raw = [
+		userEntry("u1", 0, at, "Check the samples"),
+		assistantAnswerEntry("a1", 1, at + 1, "Waiting for the timer."),
+		...work,
+		assistantAnswerEntry("a2", 7, at + 7, "Both checked."),
+	];
+	// The shape core serves: every span of the reply is labelled `wake`, and only
+	// the one holding the wake states an internal origin.
+	const spans = work
+		.filter(({ id }) => !id.startsWith("n"))
+		.map(({ id, journal_seq: seq, ts }) => {
+			const step = id !== "w1";
+			return {
+				id: collapsedSegmentId(id),
+				run_key: "a2",
+				segment_key: `seg:${id}`,
+				first_id: step ? `tool:c${id.slice(1)}` : id,
+				span_start_id: id,
+				span_end_id: id,
+				first_seq: seq,
+				last_seq: seq,
+				first_ts: ts,
+				last_ts: ts,
+				row_count: 1,
+				paintable_count: 1,
+				saw_work: step,
+				is_step: step,
+				closes_quietly: false,
+				after_answer: false,
+				completed: step,
+				label_kind: { kind: "wake" },
+				has_internal_origin: !step,
+				exits_receipt_context: !step,
+				internal: step
+					? null
+					: { receipts: 1, first_ts: ts, live: false, unsettled: false },
+				group: null,
+				action_count: step ? 1 : 0,
+				failed_count: 0,
+				worked_seconds: step ? 1 : null,
+				action_buckets: step ? [{ name: "read", count: 1 }] : [],
+			};
+		});
+	const spanIds = new Set(spans.map((span) => span.span_start_id));
+	const pages = {
+		raw: { entries: raw },
+		condensed: {
+			condensed: true,
+			entries: raw.filter(({ id }) => !spanIds.has(id)),
+			collapsed_segments: spans,
+		},
+	};
+	for (const mode of ["by-turn", "by-response"])
+		for (const [name, page] of Object.entries(pages)) {
+			const { records } = applyHistoryPage(
+				EMPTY_TRANSCRIPT,
+				{ ...page, has_more: false, cursor_missing: false },
+				{ authoritative: true },
+			);
+			const prose = (foldProgressNotes) => {
+				const plan = collapsePlan(buildRows(records, []), {
+					live: false,
+					mode,
+					foldProgressNotes,
+				});
+				const folded = new Set(
+					plan.runs.flatMap((run) =>
+						run.segments
+							.filter((segment) => segment.collapsed)
+							.flatMap((segment) => segment.rows.map((row) => row.record.id)),
+					),
+				);
+				return records
+					.filter(({ kind, id }) => kind === "assistant" && !folded.has(id))
+					.map(({ id }) => id);
+			};
+			assert.deepEqual(prose(true), ["a1", "a2"], `Off ${mode} ${name}`);
+			assert.deepEqual(
+				prose(false),
+				["a1", "n1", "n2", "a2"],
+				`On ${mode} ${name}`,
+			);
+		}
 });

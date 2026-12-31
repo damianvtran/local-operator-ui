@@ -213,3 +213,35 @@ test("custom accents: rename, replace in place, names follow their swatch", asyn
 	});
 	assert.deepEqual(st().customAccentNames, { "#112233": "Ink" });
 });
+
+/* "Show progress updates": default On, and only a stored `false` is Off. */
+const showsProgress = () => store.getState().showProgressUpdates !== false;
+
+test("a profile saved before the progress-updates field existed reads it as On", async () => {
+	assert.equal(store.getInitialState().showProgressUpdates, true);
+	for (const version of [4, UI_PREFERENCES_VERSION]) {
+		store.getState().setShowProgressUpdates(true);
+		const s = await load(version, { themeName: "dracula" });
+		assert.equal(s.themeName, "dracula");
+		assert.equal(s.showProgressUpdates, true, `v${version}`);
+	}
+});
+
+test("a junk stored progress-updates value reads as On", async () => {
+	for (const junk of [null, "false", 0, ""]) {
+		await load(UI_PREFERENCES_VERSION, { showProgressUpdates: junk });
+		assert.equal(showsProgress(), true, JSON.stringify(junk));
+	}
+});
+
+test("progress updates turned off survive a reload, and so does turning them back on", async () => {
+	for (const show of [false, true]) {
+		store.getState().setShowProgressUpdates(show);
+		const saved = memory.get(KEY);
+		assert.equal(JSON.parse(saved).version, UI_PREFERENCES_VERSION);
+		store.setState({ showProgressUpdates: !show });
+		memory.set(KEY, saved);
+		await store.persist.rehydrate();
+		assert.equal(store.getState().showProgressUpdates, show);
+	}
+});

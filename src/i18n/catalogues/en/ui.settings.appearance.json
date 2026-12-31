@@ -161,5 +161,7 @@
 	"ui.settings.appearance.contrast.background_ceiling": "This theme’s background is already as bright as it can go, so higher contrast darkens the text instead.",
 	"ui.settings.appearance.contrast.capped_hint": "This theme has reached its contrast limit while keeping text readable, so the closest readable setting is shown.",
 	"ui.settings.appearance.accent.palette_override_notice": "Accent: {theme}",
-	"ui.settings.appearance.layers.preview.sample_backdrop": "Sample backdrop"
+	"ui.settings.appearance.layers.preview.sample_backdrop": "Sample backdrop",
+	"ui.settings.appearance.settings_page.show_progress_updates": "Show progress updates",
+	"ui.settings.appearance.settings_page.show_progress_updates_description": "Show the agent's notes between steps after a turn finishes. When off, they fold into the turn's activity."
 }

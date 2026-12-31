@@ -441,6 +441,7 @@ import {
 	ALIGN_WALK_MAX_PAGES,
 	type CollapsePlan,
 	type CollapsedSpanRef,
+	type ResolveDisclosures,
 	type RunCollapsePlan,
 	type SegmentPlan,
 	WIDEN_MAX_STEPS,
@@ -452,6 +453,7 @@ import {
 	collapsePlanInputKey,
 	collapseRowsKey,
 	initialAlignWalkState,
+	isSegmentOpen,
 	olderRowsThanWindow,
 	paintedRows,
 	runIsCondensed,
@@ -3017,6 +3019,8 @@ const ToolRow = memo(function ToolRow({
 	/** The pane's interrupt press, for the card's Cancel; absent = no control. */
 	onInterruptTurn?: () => void;
 }) {
+	// The tool call owns stdout disclosure, not the bar or slot currently hosting it.
+	const [detailsOpen, setDetailsOpen] = useTranscriptViewBoolean(record.id);
 	// memo compares props, but a locale change arrives through the locale store.
 	// Subscribe here so unchanged tool props cannot retain old-language details.
 	useI18nLocale();
@@ -3457,6 +3461,8 @@ const ToolRow = memo(function ToolRow({
 				added={record.added}
 				removed={record.removed}
 				details={details}
+				open={detailsOpen}
+				onOpenChange={setDetailsOpen}
 				media={media}
 			/>
 			{computerHandoff ? (
@@ -5886,6 +5892,179 @@ const TranscriptCheckpointRail = memo(function TranscriptCheckpointRail({
 	);
 });
 
+type EpisodeIdentityEvidence = {
+	evidence: InternalEpisodeIdentitySnapshot;
+	priorQgTailKeys: Map<string, { key: string; segmentIds: readonly string[] }>;
+	priorQgMountKeys: Map<string, string>;
+};
+
+// Reconcile the unmerged activity groups. Only these have evidence about
+// which original activity a reader opened; a regrouped Off bar never does.
+function reconcileEpisodeIdentity(
+	plan: CollapsePlan,
+	visible: readonly Row[],
+	previous: EpisodeIdentityEvidence,
+	openRuns: ReadonlySet<string>,
+	focusHold: string | null,
+	focusedRecordId: string | null,
+	captureNext = true,
+): EpisodeIdentityEvidence {
+	const episodes = plan.runs.flatMap((run) => run.segments);
+	const priorQgTailKeys = previous.priorQgTailKeys;
+	const priorQgMountKeys = previous.priorQgMountKeys;
+	// Any collapsed (or internal) segment that held a `qg:` key is eligible
+	// to keep that key across transitions (`appendable: true -> false`), so
+	// neither a live tool bar settling nor a new run opening below unmounts
+	// and remounts `<TurnSummary>`.
+	const isEligibleForQgRetention = (segment: SegmentPlan): boolean => {
+		if (segment.internal != null || segment.collapsed) return true;
+		if (focusHold === null || !segment.segmentIds.includes(focusHold))
+			return false;
+		const prior = priorQgTailKeys.get(segment.firstId);
+		if (prior !== undefined && openRuns.has(prior.key)) return true;
+		const priorOwner = previous.evidence.owners.get(segment.firstId);
+		if (priorOwner !== undefined && priorOwner.ordinal >= 0) {
+			const priorKey = previous.evidence.keys.get(priorOwner.ordinal);
+			if (priorKey !== undefined && openRuns.has(priorKey)) return true;
+		}
+		return false;
+	};
+	const identities = episodes.map((segment) => ({
+		...segment,
+		eligible: isEligibleForQgRetention(segment),
+	}));
+	function* visibleIds() {
+		for (const row of visible) yield row.record.id;
+	}
+	const retained = retainInternalEpisodeKeys(previous.evidence, identities, {
+		currentIdsUnique: true,
+		outsideCurrentIds: visibleIds(),
+	}).episodes;
+	for (let i = 0; i < episodes.length; i += 1) {
+		const segment = episodes[i];
+		const oldKey = retained[i].key;
+		if (oldKey === segment.key) continue;
+		segment.key = oldKey;
+		if (isSegmentOpen(segment, openRuns)) segment.collapsed = true;
+	}
+	// Build ownership index so tail continuity recognizes when a trailing
+	// non-paintable row (e.g. an empty `message_start` placeholder) exits a
+	// segment to become a visible streaming answer row rather than splitting
+	// into another segment.
+	const segmentRowOwners = new Set<string>();
+	for (const segment of episodes) {
+		for (const id of segment.segmentIds) segmentRowOwners.add(id);
+	}
+	const usedKeys = new Set(episodes.map((segment) => segment.key));
+	const mountKeyOfFirst = (segment: SegmentPlan): string | undefined => {
+		const firstRecord = segment.rows[0]?.record;
+		return firstRecord?.kind === "tool" ? firstRecord.mountKey : undefined;
+	};
+	// 1. Preserve live `qg:` bar key across leading-tool compose promotion
+	// (`tool:compose:0` -> `tool:call_xyz`) via the tool record's stable
+	// `mountKey`, keeping DOM identity and `<IntentShimmer>` phase intact.
+	if (priorQgMountKeys.size > 0) {
+		for (const segment of episodes) {
+			if (!segment.collapsed) continue;
+			const mk = mountKeyOfFirst(segment);
+			if (!mk) continue;
+			const priorKey = priorQgMountKeys.get(mk);
+			if (priorKey && priorKey !== segment.key && !usedKeys.has(priorKey)) {
+				usedKeys.delete(segment.key);
+				segment.key = priorKey;
+				usedKeys.add(priorKey);
+			}
+		}
+	}
+	// 2. Stabilize collapsed `qg:` bars when either a streaming/settled
+	// answer appends inside the SAME run OR a new run opens below (`qg:` ->
+	// `seg:`), so `<TurnSummary>` never unmounts/remounts across
+	// `tool #1 -> tool #N -> answer streaming -> settled -> next turn`.
+	if (priorQgTailKeys.size > 0) {
+		const matchesPriorTail = (
+			priorIds: readonly string[],
+			currentIds: readonly string[],
+		): boolean => {
+			if (sameStringArray(priorIds, currentIds)) return true;
+			if (currentIds.length === 0 || currentIds.length > priorIds.length) {
+				return false;
+			}
+			for (let k = 0; k < currentIds.length; k += 1) {
+				if (priorIds[k] !== currentIds[k]) return false;
+			}
+			for (let k = currentIds.length; k < priorIds.length; k += 1) {
+				if (segmentRowOwners.has(priorIds[k])) return false;
+			}
+			return true;
+		};
+		for (const segment of episodes) {
+			if (!segment.key.startsWith("seg:")) continue;
+			const prior = priorQgTailKeys.get(segment.firstId);
+			if (
+				prior &&
+				!usedKeys.has(prior.key) &&
+				matchesPriorTail(prior.segmentIds, segment.segmentIds)
+			) {
+				usedKeys.delete(segment.key);
+				segment.key = prior.key;
+				usedKeys.add(prior.key);
+				if (isSegmentOpen(segment, openRuns)) segment.collapsed = true;
+			}
+		}
+	}
+	for (const run of plan.runs) {
+		run.collapses = run.segments.some((segment) => segment.collapsed);
+		run.hidden = run.segments
+			.filter((segment) => segment.collapsed)
+			.flatMap((segment) => segment.rows);
+		const firstBar = run.segments.find((segment) => segment.collapsed);
+		if (firstBar !== undefined) run.gap = firstBar.gap;
+	}
+	// A widen probe reconciles a hypothetical window without deriving a new
+	// history for it; only the rendered plan may advance that evidence.
+	if (!captureNext) return previous;
+	// Iterate newest-to-oldest so capping at 128 retains the newest bars.
+	const nextQgTailKeys = new Map<
+		string,
+		{ key: string; segmentIds: readonly string[] }
+	>();
+	const nextQgMountKeys = new Map<string, string>();
+	for (
+		let i = episodes.length - 1;
+		i >= 0 && nextQgTailKeys.size < 128;
+		i -= 1
+	) {
+		const segment = episodes[i];
+		if (segment.collapsed && segment.key.startsWith("qg:")) {
+			nextQgTailKeys.set(segment.firstId, {
+				key: segment.key,
+				segmentIds: segment.segmentIds,
+			});
+			const mk = mountKeyOfFirst(segment);
+			if (mk) nextQgMountKeys.set(mk, segment.key);
+		}
+	}
+	return {
+		evidence: captureInternalEpisodeIdentity(
+			episodes.map((segment) => ({
+				key: segment.key,
+				segmentIds: segment.segmentIds,
+				eligible:
+					segment.internal != null ||
+					segment.collapsed ||
+					(focusHold !== null &&
+						segment.segmentIds.includes(focusHold) &&
+						isSegmentOpen(segment, openRuns)),
+			})),
+			openRuns,
+			focusedRecordId,
+			visibleIds(),
+		),
+		priorQgTailKeys: nextQgTailKeys,
+		priorQgMountKeys: nextQgMountKeys,
+	};
+}
+
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	aidaWake = null,
 	onComposeReply,
@@ -6721,11 +6900,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const widenInputs = useRef<{
 		live: boolean;
 		openRuns: ReadonlySet<string> | undefined;
+		resolveDisclosures?: ResolveDisclosures;
 		inlineBoundaryAfter?: ReadonlySet<string>;
 		/** The reader's mode, for the widen's paint count (see this ref's note). */
 		mode: TranscriptDisplayMode;
 		/** The paging state's `hasMore`, for the widen's paint count (R2-3). */
 		hasMore: boolean;
+		/** "Show progress updates" off, for the same count. */
+		foldProgressNotes: boolean;
 		/**
 		 * The settlement latch (operator report, 2026-10-16), threaded like
 		 * `live`/`openRuns` so the widen's painted count reads the plan the render
@@ -6749,20 +6931,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		mode: DEFAULT_TRANSCRIPT_DISPLAY_MODE,
 		watchedRunId: null,
 		hasMore: false,
+		foldProgressNotes: false,
 		mounted: 0,
 	});
 	// One previous loaded plan, bounded across ALL episodes. This is identity
 	// evidence only; openRuns/the existing store remain the sole disclosure owner.
-	const internalEpisodeKeys = useRef<{
-		sessionId: string | null;
-		viewEpoch: number | undefined;
-		evidence: InternalEpisodeIdentitySnapshot;
-		priorQgTailKeys: Map<
-			string,
-			{ key: string; segmentIds: readonly string[] }
-		>;
-		priorQgMountKeys: Map<string, string>;
-	}>({
+	const internalEpisodeKeys = useRef<
+		EpisodeIdentityEvidence & {
+			sessionId: string | null;
+			viewEpoch: number | undefined;
+		}
+	>({
 		sessionId: conversation,
 		viewEpoch: transcript.viewEpoch,
 		evidence: captureInternalEpisodeIdentity([], new Set()),
@@ -6823,8 +7002,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		watchedRun: watchedRunOf(conversation),
 	}));
 	const setRunOpen = useCallback(
-		(runKey: string, open: boolean) => {
-			setOpenRuns(writeRunExpanded(conversation, runKey, open));
+		(runKeys: string | readonly string[], open: boolean) => {
+			setOpenRuns(writeRunExpanded(conversation, runKeys, open));
 		},
 		[conversation],
 	);
@@ -7251,7 +7430,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * every memo below that is arithmetic over the window keys on it instead of
 	 * on the array.
 	 */
-	const rowsKey = useMemo(() => collapseRowsKey(visible), [visible]);
+	// Only a stored `false` folds: a missing or junk value reads as On.
+	const foldProgressNotes = useUiPreferencesStore(
+		(state) => state.showProgressUpdates === false,
+	);
+	const rowsKey = useMemo(
+		() => collapseRowsKey(visible, foldProgressNotes),
+		[visible, foldProgressNotes],
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt from `visible` only when the structural `rowsKey` changes; pure assistant prose tokens never change run boundaries or tail ids.
 	const newestRunMeta = useMemo(() => {
 		const newest = runsOf(visible).at(-1);
@@ -7767,6 +7953,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					step: WINDOW_STEP,
 					live: widenInputs.current.live,
 					openRuns: widenInputs.current.openRuns,
+					resolveDisclosures: widenInputs.current.resolveDisclosures,
 					inlineBoundaryAfter: widenInputs.current.inlineBoundaryAfter,
 					/*
 					 * The reader's OWN mode (M1/Q1): a `by-response` transcript keeps rows the
@@ -7777,6 +7964,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					/* The latch, same reason as the mode: one measurement, one plan (see the ref). */
 					watchedRunId: widenInputs.current.watchedRunId,
 					hasMore: widenInputs.current.hasMore,
+					foldProgressNotes: widenInputs.current.foldProgressNotes,
 					snapMaxExtra: WINDOW_ALIGN_MAX_EXTRA,
 					// The render's OWN second bound (the completed-run allowance), so the
 					// step's painted delta is measured against the window the component
@@ -7815,10 +8003,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				step: WINDOW_STEP,
 				live: widenInputs.current.live,
 				openRuns: widenInputs.current.openRuns,
+				resolveDisclosures: widenInputs.current.resolveDisclosures,
 				inlineBoundaryAfter: widenInputs.current.inlineBoundaryAfter,
 				mode: widenInputs.current.mode,
 				watchedRunId: widenInputs.current.watchedRunId,
 				hasMore: widenInputs.current.hasMore,
+				foldProgressNotes: widenInputs.current.foldProgressNotes,
 				snapMaxExtra: WINDOW_ALIGN_MAX_EXTRA,
 				completedRunMaxExtra: WINDOW_ALIGN_COMPLETED_RUN_MAX_EXTRA,
 			}),
@@ -8056,7 +8246,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	);
 	const openBar = useCallback(
 		(
-			runKey: string,
+			runKeys: string | readonly string[],
 			firstId: string,
 			open: boolean,
 			collapsedSpans?: readonly CollapsedSpanRef[] | null,
@@ -8079,7 +8269,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					top: bar.getBoundingClientRect().top,
 				};
 			}
-			setRunOpen(runKey, open);
+			setRunOpen(runKeys, open);
 			if (open && collapsedSpans && collapsedSpans.length > 0) {
 				for (const span of collapsedSpans) {
 					if (span.continuationAfterId !== undefined) continue;
@@ -8248,13 +8438,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						},
 					);
 					if (!covering) return "none";
-					const owningKey =
-						collapseRef.current?.runs
-							.flatMap((run) => run.segments)
-							.find((seg) => seg.segmentIds.includes(covering.id))?.key ??
-						covering.segmentKey;
+					const owner = collapseRef.current?.runs
+						.flatMap((run) => run.segments)
+						.find((segment) => segment.segmentIds.includes(covering.id));
 					spanAutoRequestedRef.current.add(covering.spanStartId);
-					setRunOpen(owningKey, true);
+					setRunOpen(
+						owner?.disclosureKeys ?? owner?.key ?? covering.segmentKey,
+						true,
+					);
 					let afterId = covering.continuationAfterId;
 					for (let chunk = 0; chunk < 20; chunk += 1) {
 						if (
@@ -8550,6 +8741,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		mode: parseTranscriptDisplayMode(transcriptDisplayMode),
 		watchedRunId: watchedRun,
 		hasMore: Boolean(transcript.hasMore),
+		foldProgressNotes,
 		mounted: alignSize,
 	};
 
@@ -8803,6 +8995,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * pattern `parseSidebarView` sets one surface over).
 			 */
 			mode: parseTranscriptDisplayMode(transcriptDisplayMode),
+			foldProgressNotes,
 			/*
 			 * The server's facts (see the prop): in the SAME object the plan and its
 			 * input signature both read, so the bar's text and the memo key that
@@ -8855,6 +9048,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			paneIsLive,
 			transcript.hasMore,
 			transcriptDisplayMode,
+			foldProgressNotes,
 			watchedRun,
 		],
 	);
@@ -8867,6 +9061,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * (`collapsePlanInputKey`) rather than being re-spelled here, so the two
 	 * halves cannot drift apart.
 	 */
+	widenInputs.current.resolveDisclosures = (unmerged, records) => {
+		reconcileEpisodeIdentity(
+			unmerged,
+			records,
+			internalEpisodeKeys.current,
+			openRuns,
+			collapseInputs.focusHold,
+			focusedRecordId,
+			false,
+		);
+	};
 	const collapseKey = useMemo(
 		() => collapsePlanInputKey(rowsKey, collapseInputs),
 		[collapseInputs, rowsKey],
@@ -8894,166 +9099,22 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// Re-evaluate translated bar summaries (`proseSummary`, `label`, `title`)
 		// whenever the active locale switches live.
 		void locale;
-		const plan = collapsePlan(visible, collapseInputs);
-		const episodes = plan.runs.flatMap((run) => run.segments);
-		const priorQgTailKeys = internalEpisodeKeys.current.priorQgTailKeys;
-		const priorQgMountKeys = internalEpisodeKeys.current.priorQgMountKeys;
-		const focusHold = collapseInputs.focusHold;
-		// Any collapsed (or internal) segment that held a `qg:` key is eligible
-		// to keep that key across transitions (`appendable: true -> false`), so
-		// neither a live tool bar settling nor a new run opening below unmounts
-		// and remounts `<TurnSummary>`.
-		const isEligibleForQgRetention = (segment: SegmentPlan): boolean => {
-			if (segment.internal != null || segment.collapsed) return true;
-			if (focusHold === null || !segment.segmentIds.includes(focusHold))
-				return false;
-			const prior = priorQgTailKeys.get(segment.firstId);
-			if (prior !== undefined && openRuns.has(prior.key)) return true;
-			const priorOwner = internalEpisodeKeys.current.evidence.owners.get(
-				segment.firstId,
-			);
-			if (priorOwner !== undefined && priorOwner.ordinal >= 0) {
-				const priorKey = internalEpisodeKeys.current.evidence.keys.get(
-					priorOwner.ordinal,
+		const plan = collapsePlan(visible, {
+			...collapseInputs,
+			resolveDisclosures: (unmerged, rows) => {
+				Object.assign(
+					internalEpisodeKeys.current,
+					reconcileEpisodeIdentity(
+						unmerged,
+						rows,
+						internalEpisodeKeys.current,
+						openRuns,
+						collapseInputs.focusHold,
+						focusedRecordId,
+					),
 				);
-				if (priorKey !== undefined && openRuns.has(priorKey)) return true;
-			}
-			return false;
-		};
-		const identities = episodes.map((segment) => ({
-			...segment,
-			eligible: isEligibleForQgRetention(segment),
-		}));
-		function* visibleIds() {
-			for (const row of visible) yield row.record.id;
-		}
-		const retained = retainInternalEpisodeKeys(
-			internalEpisodeKeys.current.evidence,
-			identities,
-			{ currentIdsUnique: true, outsideCurrentIds: visibleIds() },
-		).episodes;
-		for (let i = 0; i < episodes.length; i += 1) {
-			const segment = episodes[i];
-			const oldKey = retained[i].key;
-			if (oldKey === segment.key) continue;
-			segment.key = oldKey;
-			if (openRuns.has(oldKey)) segment.collapsed = true;
-		}
-		// Build ownership index so tail continuity recognizes when a trailing
-		// non-paintable row (e.g. an empty `message_start` placeholder) exits a
-		// segment to become a visible streaming answer row rather than splitting
-		// into another segment.
-		const segmentRowOwners = new Set<string>();
-		for (const segment of episodes) {
-			for (const id of segment.segmentIds) segmentRowOwners.add(id);
-		}
-		const usedKeys = new Set(episodes.map((segment) => segment.key));
-		const mountKeyOfFirst = (segment: SegmentPlan): string | undefined => {
-			const firstRecord = segment.rows[0]?.record;
-			return firstRecord?.kind === "tool" ? firstRecord.mountKey : undefined;
-		};
-		// 1. Preserve live `qg:` bar key across leading-tool compose promotion
-		// (`tool:compose:0` -> `tool:call_xyz`) via the tool record's stable
-		// `mountKey`, keeping DOM identity and `<IntentShimmer>` phase intact.
-		if (priorQgMountKeys.size > 0) {
-			for (const segment of episodes) {
-				if (!segment.collapsed) continue;
-				const mk = mountKeyOfFirst(segment);
-				if (!mk) continue;
-				const priorKey = priorQgMountKeys.get(mk);
-				if (priorKey && priorKey !== segment.key && !usedKeys.has(priorKey)) {
-					usedKeys.delete(segment.key);
-					segment.key = priorKey;
-					usedKeys.add(priorKey);
-				}
-			}
-		}
-		// 2. Stabilize collapsed `qg:` bars when either a streaming/settled
-		// answer appends inside the SAME run OR a new run opens below (`qg:` ->
-		// `seg:`), so `<TurnSummary>` never unmounts/remounts across
-		// `tool #1 -> tool #N -> answer streaming -> settled -> next turn`.
-		if (priorQgTailKeys.size > 0) {
-			const matchesPriorTail = (
-				priorIds: readonly string[],
-				currentIds: readonly string[],
-			): boolean => {
-				if (sameStringArray(priorIds, currentIds)) return true;
-				if (currentIds.length === 0 || currentIds.length > priorIds.length) {
-					return false;
-				}
-				for (let k = 0; k < currentIds.length; k += 1) {
-					if (priorIds[k] !== currentIds[k]) return false;
-				}
-				for (let k = currentIds.length; k < priorIds.length; k += 1) {
-					if (segmentRowOwners.has(priorIds[k])) return false;
-				}
-				return true;
-			};
-			for (const segment of episodes) {
-				if (!segment.key.startsWith("seg:")) continue;
-				const prior = priorQgTailKeys.get(segment.firstId);
-				if (
-					prior &&
-					!usedKeys.has(prior.key) &&
-					matchesPriorTail(prior.segmentIds, segment.segmentIds)
-				) {
-					usedKeys.delete(segment.key);
-					segment.key = prior.key;
-					usedKeys.add(prior.key);
-					if (openRuns.has(prior.key)) segment.collapsed = true;
-				}
-			}
-		}
-		for (const run of plan.runs) {
-			run.collapses = run.segments.some((segment) => segment.collapsed);
-			run.hidden = run.segments
-				.filter((segment) => segment.collapsed)
-				.flatMap((segment) => segment.rows);
-			const firstBar = run.segments.find((segment) => segment.collapsed);
-			if (firstBar !== undefined) run.gap = firstBar.gap;
-		}
-		// Iterate newest-to-oldest so capping at 128 retains the newest bars.
-		const nextQgTailKeys = new Map<
-			string,
-			{ key: string; segmentIds: readonly string[] }
-		>();
-		const nextQgMountKeys = new Map<string, string>();
-		for (
-			let i = episodes.length - 1;
-			i >= 0 && nextQgTailKeys.size < 128;
-			i -= 1
-		) {
-			const segment = episodes[i];
-			if (segment.collapsed && segment.key.startsWith("qg:")) {
-				nextQgTailKeys.set(segment.firstId, {
-					key: segment.key,
-					segmentIds: segment.segmentIds,
-				});
-				const mk = mountKeyOfFirst(segment);
-				if (mk) nextQgMountKeys.set(mk, segment.key);
-			}
-		}
-		internalEpisodeKeys.current = {
-			sessionId: conversation,
-			viewEpoch: transcript.viewEpoch,
-			evidence: captureInternalEpisodeIdentity(
-				episodes.map((segment) => ({
-					key: segment.key,
-					segmentIds: segment.segmentIds,
-					eligible:
-						segment.internal != null ||
-						segment.collapsed ||
-						(focusHold !== null &&
-							segment.segmentIds.includes(focusHold) &&
-							openRuns.has(segment.key)),
-				})),
-				openRuns,
-				focusedRecordId,
-				visibleIds(),
-			),
-			priorQgTailKeys: nextQgTailKeys,
-			priorQgMountKeys: nextQgMountKeys,
-		};
+			},
+		});
 		performance.mark("lop:transcript:plan:end");
 		performance.measure(
 			"lop:transcript:plan",
@@ -9074,7 +9135,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!onExpandSpan) return;
 		for (const run of collapse.runs) {
 			for (const segment of run.segments) {
-				if (!segment.collapsed || !openRuns.has(segment.key)) continue;
+				if (!segment.collapsed || !isSegmentOpen(segment, openRuns)) continue;
 				const spans =
 					segment.collapsedSpans ??
 					(segment.collapsedSpan ? [segment.collapsedSpan] : []);
@@ -10023,7 +10084,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					: "images" in first.record && Boolean(first.record.images?.length);
 			const open =
 				entry.kind === "bar"
-					? openRuns.has(entry.segment.key) || entry.segment.focusHeld === true
+					? isSegmentOpen(entry.segment, openRuns) ||
+						entry.segment.focusHeld === true
 					: false;
 			const active =
 				entry.kind === "bar"
@@ -10691,41 +10753,37 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	openBarRef.current = openBar;
 	const requestSpanExpandRef = useRef(requestSpanExpand);
 	requestSpanExpandRef.current = requestSpanExpand;
-	const barSpansByKeyRef = useRef(
-		new Map<string, readonly NonNullable<SegmentPlan["collapsedSpan"]>[]>(),
-	);
-	const barOpenHandlersRef = useRef(new Map<string, (next: boolean) => void>());
+	type BarDisclosure = {
+		keys: string | readonly string[];
+		spans: readonly CollapsedSpanRef[];
+		handle: (next: boolean) => void;
+	};
+	const barDisclosureByKeyRef = useRef(new Map<string, BarDisclosure>());
 	const barRetryHandlersRef = useRef(new Map<string, () => void>());
 	const barLoadMoreHandlersRef = useRef(new Map<string, () => void>());
 	const getBarOpenHandler = (
-		key: string,
-		firstId: string,
-		barSpans: readonly NonNullable<SegmentPlan["collapsedSpan"]>[],
+		{ key, firstId, disclosureKeys }: SegmentPlan,
+		spans: readonly CollapsedSpanRef[],
 	) => {
 		const cacheKey = `${key}\u0000${firstId}`;
-		if (barSpans.length > 0) {
-			if (barSpansByKeyRef.current.size > 1024) {
-				barSpansByKeyRef.current.clear();
-			}
-			barSpansByKeyRef.current.set(cacheKey, barSpans);
-		} else {
-			barSpansByKeyRef.current.delete(cacheKey);
+		const keys = disclosureKeys ?? key;
+		const cached = barDisclosureByKeyRef.current.get(cacheKey);
+		if (cached) {
+			cached.keys = keys;
+			cached.spans = spans;
+			return cached.handle;
 		}
-		let handler = barOpenHandlersRef.current.get(cacheKey);
-		if (!handler) {
-			if (barOpenHandlersRef.current.size > 256) {
-				barOpenHandlersRef.current.clear();
-			}
-			handler = (next: boolean) =>
-				openBarRef.current(
-					key,
-					firstId,
-					next,
-					barSpansByKeyRef.current.get(cacheKey) ?? [],
-				);
-			barOpenHandlersRef.current.set(cacheKey, handler);
+		const disclosure: BarDisclosure = {
+			keys,
+			spans,
+			handle: (next) =>
+				openBarRef.current(disclosure.keys, firstId, next, disclosure.spans),
+		};
+		if (barDisclosureByKeyRef.current.size > 1024) {
+			barDisclosureByKeyRef.current.clear();
 		}
-		return handler;
+		barDisclosureByKeyRef.current.set(cacheKey, disclosure);
+		return disclosure.handle;
 	};
 	const getBarRetryHandler = (key: string, firstId: string) => {
 		const cacheKey = `${key}\u0000${firstId}`;
@@ -10735,7 +10793,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				barRetryHandlersRef.current.clear();
 			}
 			handler = () => {
-				const spans = barSpansByKeyRef.current.get(cacheKey) ?? [];
+				const spans = barDisclosureByKeyRef.current.get(cacheKey)?.spans ?? [];
 				const erroredSpans = spans.filter(
 					(span) => spanStatusRef.current[span.spanStartId] === "error",
 				);
@@ -10762,7 +10820,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				barLoadMoreHandlersRef.current.clear();
 			}
 			handler = () => {
-				const spans = barSpansByKeyRef.current.get(cacheKey) ?? [];
+				const spans = barDisclosureByKeyRef.current.get(cacheKey)?.spans ?? [];
 				const continuationSpan = spans.find(
 					(span) => span.continuationAfterId !== undefined,
 				);
@@ -10953,12 +11011,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									}
 						}
 						open={
-							openRuns.has(entry.segment.key) ||
+							isSegmentOpen(entry.segment, openRuns) ||
 							entry.segment.focusHeld === true
 						}
 						onOpenChange={getBarOpenHandler(
-							entry.segment.key,
-							entry.segment.firstId,
+							entry.segment,
 							entry.segment.collapsedSpans ??
 								(entry.segment.collapsedSpan
 									? [entry.segment.collapsedSpan]
@@ -12000,8 +12057,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															agentName={agentName}
 															mediaScope={mediaScope}
 															onOpenChange={getBarOpenHandler(
-																entry.segment.key,
-																entry.segment.firstId,
+																entry.segment,
 																barSpans,
 															)}
 															hasSpans={hasSpans}

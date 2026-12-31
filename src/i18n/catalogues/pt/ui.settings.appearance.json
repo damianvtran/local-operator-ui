@@ -161,5 +161,7 @@
 	"ui.settings.appearance.contrast.background_ceiling": "O fundo deste tema já está o mais claro possível, então um contraste maior escurece o texto.",
 	"ui.settings.appearance.contrast.capped_hint": "Este tema atingiu seu limite de contraste mantendo o texto legível, então é exibida a configuração legível mais próxima.",
 	"ui.settings.appearance.accent.palette_override_notice": "Destaque: {theme}",
-	"ui.settings.appearance.layers.preview.sample_backdrop": "Fundo de exemplo"
+	"ui.settings.appearance.layers.preview.sample_backdrop": "Fundo de exemplo",
+	"ui.settings.appearance.settings_page.show_progress_updates": "Mostrar atualizações de progresso",
+	"ui.settings.appearance.settings_page.show_progress_updates_description": "Mantém visíveis as notas que o agente escreve entre as etapas depois que um turno termina. Quando esta opção está desativada, as notas são recolhidas na atividade do turno."
 }

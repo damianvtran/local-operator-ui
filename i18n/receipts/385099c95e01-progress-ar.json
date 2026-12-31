@@ -1,0 +1,45 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"date": "2026-12-29",
+	"auditor": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-6",
+	"instance": "385099c95e01-progress-ar",
+	"session": "385099c95e01",
+	"translator": {
+		"agent": "i18n-translator",
+		"model": "anthropic/claude-opus-5-6",
+		"job": "f81478a4a16f",
+		"note": "Provenance reported by the delegating manager session ec78130bbbfe; no child session id was available."
+	},
+	"independent": true,
+	"independence": "Separate agent context; did not author these translations. Same model as the translator.",
+	"locale": "ar",
+	"namespace": "ui.settings.appearance",
+	"status": "passed",
+	"source": "src/i18n/catalogues/en/ui.settings.appearance.json",
+	"target": "src/i18n/catalogues/ar/ui.settings.appearance.json",
+	"context": "src/i18n/catalogues/en/ui.settings.appearance.context.json",
+	"sha256": {
+		"en": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+		"ar": "e581437381b9265a58140e4a22a4dac04fc3b2b6e3ed2cfd3bd009b6347354ac"
+	},
+	"context_sha256": "40c8f06dbec20e86bc11862e16e9ab6a85427340bdd80380a5a24248ef2b9a8e",
+	"base": "6093bef1100ddc98460876b25e2924b932d42057",
+	"head": "537e9050a34e5bcf595183e2d6ceb48ccefd632f",
+	"references": {
+		"core": "a9d0c558bdff2e1e5e503adf0649a2603177dbca",
+		"glossary": "i18n/glossary.md",
+		"style": "i18n/style-guides/ar.md",
+		"glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+		"style_sha256": "4eecdbae55d645b97b475d5ba1aca41cb2a27549c3d82bc763e07ee9b74b8458"
+	},
+	"scope": "Two new keys only. All 163 prior key/value pairs equal HEAD, whose bytes match the previously audited ledger target hash. No re-audit of unchanged keys. Target bytes are uncommitted working tree.",
+	"keys_audited": [
+		"ui.settings.appearance.settings_page.show_progress_updates",
+		"ui.settings.appearance.settings_page.show_progress_updates_description"
+	],
+	"findings": [],
+	"review": "Label matches the shipped «إظهار استدلال الوكيل» pattern; الدور, الوكيل and the طي verb match shipped use.",
+	"checks": "Read against English and context, the glossary, searched rules of the locale style guide, and shipped copy. Key set, unchanged values, NFC and absence of control characters verified by script. No rendered-fit check."
+}

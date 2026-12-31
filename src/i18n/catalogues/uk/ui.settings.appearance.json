@@ -161,5 +161,7 @@
 	"ui.settings.appearance.contrast.background_ceiling": "Фон цієї теми вже досяг максимальної яскравості, тож вищий контраст затемнює текст.",
 	"ui.settings.appearance.contrast.capped_hint": "Ця тема досягла межі контрасту, зберігаючи читабельність тексту, тому показано найближче читабельне налаштування.",
 	"ui.settings.appearance.accent.palette_override_notice": "Акцент: {theme}",
-	"ui.settings.appearance.layers.preview.sample_backdrop": "Зразок тла"
+	"ui.settings.appearance.layers.preview.sample_backdrop": "Зразок тла",
+	"ui.settings.appearance.settings_page.show_progress_updates": "Показувати оновлення прогресу",
+	"ui.settings.appearance.settings_page.show_progress_updates_description": "Нотатки, які агент пише між кроками, залишаються на екрані після завершення ходу. Якщо параметр вимкнено, вони згортаються в активність ходу."
 }

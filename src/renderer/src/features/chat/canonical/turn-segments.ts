@@ -224,6 +224,17 @@ export function collapsedTriggerOf(
 }
 
 /**
+ * The same, for a span that says whether it holds the message itself. Core
+ * labels every span of a self-started reply after what started it, so a plain
+ * tool span reads `wake` too; only a stated `false` rules the label out.
+ */
+function heldTriggerOf(
+	record: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
+): TriggerKind | null {
+	return record.hasInternalOrigin === false ? null : collapsedTriggerOf(record);
+}
+
+/**
  * The rows that are a BOUNDARY of a turn rather than a step of it, and which
  * kind - the ONE place the transcript decides it.
  *
@@ -406,7 +417,10 @@ export function isTerminalMarker(record: TranscriptRecord): boolean {
 export function cyclesOf(
 	records: readonly TranscriptRecord[],
 	paints: (record: TranscriptRecord) => boolean,
+	/** Read spans by what they hold, not their label ("Show progress updates" off). */
+	heldTriggersOnly = false,
 ): TurnCycle[] {
+	const spanTriggerOf = heldTriggersOnly ? heldTriggerOf : collapsedTriggerOf;
 	const n = records.length;
 	const isClose: boolean[] = new Array(n).fill(false);
 	/*
@@ -434,7 +448,7 @@ export function cyclesOf(
 			// for prose before the span (the trigger came before the span's steps in
 			// raw order); an ordinary tool span with no leading trigger leaves
 			// `stepAhead = true` so preceding narration stays narration.
-			if (collapsedTriggerOf(record) !== null) {
+			if (spanTriggerOf(record) !== null) {
 				stepAhead = false;
 			} else if (record.isStep || record.closesQuietly) {
 				stepAhead = true;
@@ -462,9 +476,7 @@ export function cyclesOf(
 		for (let j = start; j < i; j += 1) {
 			const row = records[j];
 			const trigger =
-				row.kind === "collapsed_segment"
-					? collapsedTriggerOf(row)
-					: triggerOf(row);
+				row.kind === "collapsed_segment" ? spanTriggerOf(row) : triggerOf(row);
 			// For a collapsed_segment, its trigger precedes its steps, so record the
 			// trigger before marking `firstStepIndex` on the same record.
 			if (
@@ -495,7 +507,7 @@ export function cyclesOf(
 		// its leading trigger (`wake` / `peer`) and its closing `no_reply` in one
 		// record at `records[i]`, so check its trigger when no earlier step ran.
 		if (record.kind === "collapsed_segment" && firstStepIndex === -1) {
-			const selfTrigger = collapsedTriggerOf(record);
+			const selfTrigger = spanTriggerOf(record);
 			if (selfTrigger !== null) {
 				initiators.push(selfTrigger);
 			}
@@ -734,15 +746,26 @@ export function partitionRun(
 		pinned: (record: TranscriptRecord) => boolean;
 		/** In-flow UI after these rows ends a disclosure, but does not pin its anchor. */
 		inlineBoundaryAfter?: ReadonlySet<string>;
+		/** Keep originally separate disclosures apart when their open states differ. */
+		disclosureBoundaryAfter?: ReadonlySet<TranscriptRecord>;
 		/**
 		 * How the transcript draws this run. Omitted (or `by-turn`) is the shipped
 		 * condensation; `by-response` adds every settled text-bearing row to the
 		 * visible set. See this function's doc.
 		 */
 		mode?: TranscriptDisplayMode;
+		/**
+		 * Assistant rows the final pin below leaves to the bar ("Show progress
+		 * updates" off). V1, V2 and the answer still keep theirs.
+		 */
+		foldsNote?: (index: number) => boolean;
 	},
 ): RunPartition {
-	const cycles = cyclesOf(records, options.paints);
+	const cycles = cyclesOf(
+		records,
+		options.paints,
+		options.foldsNote !== undefined,
+	);
 	const answer = electAnswer(records, cycles, options);
 	const visible = new Set<number>();
 	records.forEach((record, index) => {
@@ -813,7 +836,7 @@ export function partitionRun(
 		if (index < options.from) return;
 		if (record.kind === "user") visible.add(index);
 		else if (record.kind === "assistant" && options.paints(record)) {
-			visible.add(index);
+			if (!options.foldsNote?.(index)) visible.add(index);
 		}
 	});
 
@@ -825,7 +848,10 @@ export function partitionRun(
 			open = null;
 		} else {
 			open ??= i;
-			if (options.inlineBoundaryAfter?.has(records[i].id)) {
+			if (
+				options.inlineBoundaryAfter?.has(records[i].id) ||
+				options.disclosureBoundaryAfter?.has(records[i])
+			) {
 				segments.push({ from: open, to: i });
 				open = null;
 			}

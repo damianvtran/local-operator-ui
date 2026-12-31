@@ -164,6 +164,8 @@ export type ToolRowProps = {
 	details?: ReactNode;
 	/** Open the disclosure initially (stories and measurement surfaces). */
 	defaultOpen?: boolean;
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
 	/** Extra classes on the row. */
 	className?: string;
 	/** Rendered under the row, inside its ground: tool-result screenshots. */
@@ -572,6 +574,8 @@ export const ToolRow = memo(function ToolRow({
 	removed = 0,
 	details,
 	defaultOpen = false,
+	open,
+	onOpenChange,
 	className,
 	media,
 }: ToolRowProps) {
@@ -853,6 +857,8 @@ export const ToolRow = memo(function ToolRow({
 			status={status}
 			wrap={summaryWrap}
 			defaultOpen={defaultOpen}
+			open={open}
+			onOpenChange={onOpenChange}
 		>
 			{details ? (
 				<>

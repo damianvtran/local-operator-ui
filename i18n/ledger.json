@@ -18089,30 +18089,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "2c419f27bab67a529c669f03467c5649332f823dce47f80c681bdfcb6bf19495",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "111aaf3a61e8542169ec98c4137bbaf01d4eef3ff76b900bcc1b8151019859c2",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-05",
-				"instance": "7843483f08e6"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-05",
-					"result": "clean",
-					"instance": "53718fab2aa2",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
+					"result": "clean-with-findings",
+					"instance": "385099c95e01-progress-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
-					"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
-					"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+					"receipt": "i18n/receipts/385099c95e01-progress-es.json",
+					"receipt_sha256": "f0581ba33bd9a7dcbf06748860824d1e7b91b4876a537339b5ceeaab27064a7f",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -18286,6 +18286,29 @@
 						"model": "deepseek/deepseek-flash",
 						"date": "2026-10-18"
 					}
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "2c419f27bab67a529c669f03467c5649332f823dce47f80c681bdfcb6bf19495",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-05",
+							"result": "clean",
+							"instance": "53718fab2aa2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
+							"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
+							"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -41930,30 +41953,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "085ccfd282eddd07cee6ce1c28f12c80d1c0199617f6647f0ce7f9c82c245260",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "9ecb3739f6d913dc94fbf20e9f06d29b3e31bbbbf1240993106978c2437964e7",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-05",
-				"instance": "7843483f08e6"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-05",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
 					"result": "clean",
-					"instance": "53718fab2aa2",
+					"instance": "385099c95e01-progress-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
-					"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
-					"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+					"receipt": "i18n/receipts/385099c95e01-progress-fr.json",
+					"receipt_sha256": "71702d96b95e120aebc6ef8b894df0ad9629a2ab0bc3dc0c57888a07453eeee5",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -42152,6 +42175,29 @@
 						"date": "2026-10-14",
 						"note": "10 keys translated by LLM reasoning, no translation service. Programme glossary and French style guide from core i18n/; existing UI French terminology retained. Source PR #1057 at c0212c00b8fcb5f028f2ea09b227889fec2b3ad9. Independent audit pending; no rendered French frame."
 					}
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "085ccfd282eddd07cee6ce1c28f12c80d1c0199617f6647f0ce7f9c82c245260",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-05",
+							"result": "clean",
+							"instance": "53718fab2aa2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
+							"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
+							"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -65739,30 +65785,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "23c6ee5ad9ccae6c7f8540ee68dd18c0aad7d7996798f165326fba7d03596d09",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "3c5de1641fe079cc621dd8cb8f6dee8bf505f3333e0319b844ef317f129a90e4",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-05",
-				"instance": "7843483f08e6"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-05",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
 					"result": "clean",
-					"instance": "53718fab2aa2",
+					"instance": "385099c95e01-progress-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
-					"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
-					"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+					"receipt": "i18n/receipts/385099c95e01-progress-hi.json",
+					"receipt_sha256": "b2d630088180f494f11c4c9a52f22df8ecc6cabb4ded61a39d3fd350881c9dae",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -65961,6 +66007,29 @@
 						"model": "openai/gpt-6.1-sol",
 						"date": "2026-10-19"
 					}
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "23c6ee5ad9ccae6c7f8540ee68dd18c0aad7d7996798f165326fba7d03596d09",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-05",
+							"result": "clean",
+							"instance": "53718fab2aa2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
+							"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
+							"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -89144,30 +89213,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "a47d1ab20e090fa70d19acc36a35061fb37821ea06259fca95ba3bb0fb749d8c",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "36b13134ca235541466c1d690541394c0c99946fed2c4b75f803f45edb6f976d",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-05",
-				"instance": "7843483f08e6"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-05",
-					"result": "clean",
-					"instance": "53718fab2aa2",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
+					"result": "clean-with-findings",
+					"instance": "385099c95e01-progress-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
-					"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
-					"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+					"receipt": "i18n/receipts/385099c95e01-progress-ru.json",
+					"receipt_sha256": "7de7e8aa95ac503e2e4bdbb878a098ad148d9766aff81f74870c82371d55c968",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -89344,6 +89413,29 @@
 						"date": "2026-10-18",
 						"note": "Committed translator receipt i18n/receipts/ui-ru-batch-2.json; SHA256 f1f87e85aef2c2414d7c54e0aee8a56dd0c2ce95f9405e1a83334de2b62c4845."
 					}
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "a47d1ab20e090fa70d19acc36a35061fb37821ea06259fca95ba3bb0fb749d8c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-05",
+							"result": "clean",
+							"instance": "53718fab2aa2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
+							"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
+							"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -112734,30 +112826,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "296e7c3f0da99b8660c082ff96bd2b4ac67618faabcf7011511240e072e88454",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "9568eae789d7e52b896237f8da1247be8e462edfaf4f79666feac7888153a6b5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-05",
-				"instance": "7843483f08e6"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-05",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
 					"result": "clean",
-					"instance": "53718fab2aa2",
+					"instance": "385099c95e01-progress-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
-					"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
-					"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+					"receipt": "i18n/receipts/385099c95e01-progress-ur.json",
+					"receipt_sha256": "35745d91b58ff15dbb8b500ac2fc67aef132d40c9fb0935392022cbefc1e10bc",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -112933,6 +113025,29 @@
 						"model": "openai/gpt-6.1-sol",
 						"date": "2026-10-19"
 					}
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "296e7c3f0da99b8660c082ff96bd2b4ac67618faabcf7011511240e072e88454",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-05",
+							"result": "clean",
+							"instance": "53718fab2aa2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
+							"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
+							"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -136641,30 +136756,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "f8fa1b620a61241f9fd530cc4d2f822e4d4342b55f145b3b4c0603afa9418fb8",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "c06e83f356c165e1a6fdd8ab294e7f50959782a5dc98c68ac8f9079274110304",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-05",
-				"instance": "7843483f08e6"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-05",
-					"result": "clean",
-					"instance": "53718fab2aa2",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
+					"result": "clean-with-findings",
+					"instance": "385099c95e01-progress-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
-					"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
-					"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+					"receipt": "i18n/receipts/385099c95e01-progress-vi.json",
+					"receipt_sha256": "05eae8da61144ce0a8a96be9850c0f99ad995a5ae4f0a6daa52cf4639e082521",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -136839,6 +136954,29 @@
 						"model": "openai/gpt-6.1-sol",
 						"date": "2026-10-18"
 					}
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "f8fa1b620a61241f9fd530cc4d2f822e4d4342b55f145b3b4c0603afa9418fb8",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-05",
+							"result": "clean",
+							"instance": "53718fab2aa2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
+							"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
+							"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -161073,30 +161211,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "43e8495cf4682910fd483a40a76efad4c4fa11853d15485be6a3090e7470e414",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "a7f4b9b5b89d259a8c9a0bc55761ba246d386e23af0c66dcafdd510d1eae66f0",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-11-05",
-				"instance": "7843483f08e6"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.1-sol",
-					"date": "2026-11-05",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
 					"result": "clean",
-					"instance": "53718fab2aa2",
+					"instance": "385099c95e01-progress-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
-					"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
-					"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+					"receipt": "i18n/receipts/385099c95e01-progress-zh-CN.json",
+					"receipt_sha256": "baa387e7f9f5a42db422fe4e58e5e00647c2416ca543aecaa6be183133819ea0",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -161271,6 +161409,29 @@
 						"model": "openai/gpt-6.1-sol",
 						"date": "2026-10-18"
 					}
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "43e8495cf4682910fd483a40a76efad4c4fa11853d15485be6a3090e7470e414",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.1-sol",
+							"date": "2026-11-05",
+							"result": "clean",
+							"instance": "53718fab2aa2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/settings-preview-caption-audit-53718fab2aa2.json",
+							"receipt_sha256": "f4d12d6d0023aefb0f45ab1916ff40e7c91923414b6f71a57014def7bd1f48a9",
+							"scope": "One new key only: ui.settings.appearance.layers.preview.sample_backdrop. All 162 prior key/value pairs per locale equal base 87295a6a2c562aabfe4001013ba8fabc5aeec1bc; retain prior audited namespace evidence by verified value identity. No unchanged-key language re-audit."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -177845,29 +178006,30 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "434d674f81118be4f9be9f26368fec8989bff56196dbc9d328b9146a2af08162",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "e581437381b9265a58140e4a22a4dac04fc3b2b6e3ed2cfd3bd009b6347354ac",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_settings_appearance",
+					"instance": "385099c95e01-progress-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_settings_appearance.json",
-					"receipt_sha256": "b4b4017b0d23c6399d93ac5051075a7601957e97f3a014401a5ff7ab58c87d0a",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 fc6943c883e8… certified by d500b4018780-ui-ar-ui_settings_appearance.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/385099c95e01-progress-ar.json",
+					"receipt_sha256": "81432099e0baffda56d53f2efd3e659c2d88534a26e2a659c7239e0d40b5d332",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -177891,6 +178053,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_settings_appearance.json",
 							"receipt_sha256": "b7bdf6e107be6c226c645604a2679f27b9b952e7e4b6c55d8c4d917f5fa13d00",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "434d674f81118be4f9be9f26368fec8989bff56196dbc9d328b9146a2af08162",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_settings_appearance",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_settings_appearance.json",
+							"receipt_sha256": "b4b4017b0d23c6399d93ac5051075a7601957e97f3a014401a5ff7ab58c87d0a",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 fc6943c883e8… certified by d500b4018780-ui-ar-ui_settings_appearance.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -189784,29 +189969,30 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "b7f9de7ae99fc8528c428227aca38f4f4c5bc6bbf0c28ca3b9f767b9900bbbd4",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "0440284d5a5b44eba6e74122c6b6c34e9cfe988d716cdab074d9d16be31b58a4",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_settings_appearance",
+					"instance": "385099c95e01-progress-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_settings_appearance.json",
-					"receipt_sha256": "2c409e8e9d863a28e1c2a009f63896e9080059152981a525c416a2dc7fcc617f",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 b6388694915e… certified by d500b4018780-ui-ko-ui_settings_appearance.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/385099c95e01-progress-ko.json",
+					"receipt_sha256": "134b91fdb2eb0619c1cd046a300fdbbf53f35da528e182fd5b1e0fb8612d4019",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -189830,6 +190016,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_settings_appearance.json",
 							"receipt_sha256": "3f7bceeefddff39287551528f83e21ed159f3bc9f657aaf0c6c56213ae20de54",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "b7f9de7ae99fc8528c428227aca38f4f4c5bc6bbf0c28ca3b9f767b9900bbbd4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_settings_appearance",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_settings_appearance.json",
+							"receipt_sha256": "2c409e8e9d863a28e1c2a009f63896e9080059152981a525c416a2dc7fcc617f",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 b6388694915e… certified by d500b4018780-ui-ko-ui_settings_appearance.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -201668,29 +201877,30 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "5b7951d7ea861864a7acc304d8978d1402eb33decc4b1409a6e508a13e045e13",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "b82a08ed151c43f9f2825af3d524fad45963f0bf6bccb40baf1026f0fd2573fe",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
-					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_settings_appearance",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
+					"result": "clean-with-findings",
+					"instance": "385099c95e01-progress-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_settings_appearance.json",
-					"receipt_sha256": "bd91230e5ee373cb7980acac46452f7380a54dd0c2d471a3179218f6036c0cd4",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 fef38e6d6590… certified by d500b4018780-ui-pt-ui_settings_appearance.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/385099c95e01-progress-pt.json",
+					"receipt_sha256": "3a1859ab633ee2eb87558bc9bc943e81773c266de499283598bf6b6eb7e09310",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -201714,6 +201924,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_settings_appearance.json",
 							"receipt_sha256": "44dbe57ee4e6e64f7a5d54e62251b4ebaef86238fb04089c63c23e3528f2868e",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "5b7951d7ea861864a7acc304d8978d1402eb33decc4b1409a6e508a13e045e13",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_settings_appearance",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_settings_appearance.json",
+							"receipt_sha256": "bd91230e5ee373cb7980acac46452f7380a54dd0c2d471a3179218f6036c0cd4",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 fef38e6d6590… certified by d500b4018780-ui-pt-ui_settings_appearance.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -213674,29 +213907,30 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.settings.appearance",
-			"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
-			"target_sha256": "5fdc05bac80fe4a22f8f8fb3917620b5c8e48897d9c865f800003dff7113a9c9",
+			"source_sha256": "66b467a23ec55609dd2f862dc6c1d1be02b2ce24d82c0fe9655f742407d7f609",
+			"target_sha256": "cd488b3dbf76f8b8cc03d6ffbf89c0fc6b4bf5896a9a1e06e0b739ccef18ce57",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-29",
+				"note": "Two progress-updates keys; job f81478a4a16f. Earlier keys keep their prior translators."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-29",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_settings_appearance",
+					"instance": "385099c95e01-progress-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_settings_appearance.json",
-					"receipt_sha256": "7621221fb9ce000052d4d56254826c3842842442a2490acdc326b76c3ee681f1",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 4f96897f918d… certified by d500b4018780-ui-uk-ui_settings_appearance.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/385099c95e01-progress-uk.json",
+					"receipt_sha256": "2705c91cb52c8a2fab6dc0015b8d3017e4b5149f8d02beff0db936f145a4d604",
+					"scope": "Two new progress-updates keys; prior keys equal previously audited bytes."
 				}
 			],
 			"status": "audited",
@@ -213720,6 +213954,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_settings_appearance.json",
 							"receipt_sha256": "fb7c0aa63e9e269e4f74fdded31c124808a5b61c8063ceacbb85485a1e49b0e2",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bbf7c83bd749d1153596fcc8dda33bbc667c8a74f58be2ba05856c0a8506ff00",
+					"target_sha256": "5fdc05bac80fe4a22f8f8fb3917620b5c8e48897d9c865f800003dff7113a9c9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_settings_appearance",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_settings_appearance.json",
+							"receipt_sha256": "7621221fb9ce000052d4d56254826c3842842442a2490acdc326b76c3ee681f1",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 4f96897f918d… certified by d500b4018780-ui-uk-ui_settings_appearance.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"

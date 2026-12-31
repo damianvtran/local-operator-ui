@@ -16,6 +16,7 @@ import type { ConfigUpdate } from "@shared/api/local-operator/types";
 import { EditableField } from "@shared/components/common/editable-field";
 import { RadientMark } from "@shared/components/common/radient-mark";
 import { Spinner } from "@shared/components/common/spinner";
+import { ToggleSetting } from "@shared/components/common/toggle-setting";
 import { HostingSelect } from "@shared/components/hosting/hosting-select";
 import { ModelSelect } from "@shared/components/hosting/model-select";
 import {
@@ -144,7 +145,12 @@ import {
 	type SettingsSearchHandle,
 	useSettingsSearchIndex,
 } from "./settings-search";
-import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
+import {
+	InfoGrid,
+	InfoItem,
+	SettingsHeadingRoleContext,
+	SettingsSection,
+} from "./settings-section";
 import { SettingsSidebar } from "./settings-sidebar";
 import { SettingsUsageChart } from "./settings-usage-chart";
 import { SpeechSection } from "./speech-section";
@@ -410,6 +416,12 @@ export const SettingsPage: FC = () => {
 	);
 	const setTranscriptDisplayMode = useUiPreferencesStore(
 		(state) => state.setTranscriptDisplayMode,
+	);
+	const showProgressUpdates = useUiPreferencesStore(
+		(state) => state.showProgressUpdates !== false,
+	);
+	const setShowProgressUpdates = useUiPreferencesStore(
+		(state) => state.setShowProgressUpdates,
 	);
 	const fontFamily = useUiPreferencesStore((state) => state.fontFamily);
 	const setFontFamily = useUiPreferencesStore((state) => state.setFontFamily);
@@ -1448,6 +1460,33 @@ export const SettingsPage: FC = () => {
 							/>
 						</div>
 					</SettingsSection>
+					{/* The panel has no title of its own, so it makes every section a
+					    lead; this one is a block under Appearance. */}
+					<SettingsHeadingRoleContext.Provider value="block">
+						<SettingsSection
+							title={t(
+								"ui.settings.navigation.settings_dialog.panel.advanced.label",
+							)}
+							icon={SlidersHorizontal}
+							className="mt-8"
+							searchSection="appearance"
+							searchSectionLabel={t(
+								"ui.settings.navigation.settings_sidebar.appearance",
+							)}
+						>
+							<ToggleSetting
+								searchRow="appearance.progress-updates"
+								value={showProgressUpdates}
+								label={t(
+									"ui.settings.appearance.settings_page.show_progress_updates",
+								)}
+								description={t(
+									"ui.settings.appearance.settings_page.show_progress_updates_description",
+								)}
+								onChange={async (show) => setShowProgressUpdates(show)}
+							/>
+						</SettingsSection>
+					</SettingsHeadingRoleContext.Provider>
 				</SettingsPanel>
 
 				<SettingsPanel id="notifications" active={panel === "notifications"}>

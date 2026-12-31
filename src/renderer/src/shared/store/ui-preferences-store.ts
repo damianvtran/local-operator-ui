@@ -874,6 +874,20 @@ type UiPreferencesState = {
 	setTranscriptDisplayMode: (mode: TranscriptDisplayMode) => void;
 
 	/**
+	 * Whether a finished turn keeps the agent's between-step notes on screen.
+	 * `true` (the default) is the shipped rendering; `false` folds them into the
+	 * turn's activity bar. This app only: the harness's `display.narration` is a
+	 * separate setting and neither reads nor writes it.
+	 *
+	 * Read as `=== false` / `!== false`, never as truthiness: rehydration bypasses
+	 * the setter, so a missing or junk value must keep the notes shown.
+	 */
+	showProgressUpdates: boolean;
+
+	/** Set whether finished turns keep their progress notes on screen. */
+	setShowProgressUpdates: (show: boolean) => void;
+
+	/**
 	 * How large the agent's picture is drawn in the chat window (the turn head and
 	 * the chat header): `small` (today's 20px), `medium` or `large`. An app-level
 	 * preference, not a per-agent one.
@@ -2125,6 +2139,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			isSidebarCollapsed: false,
 			sidebarOverflowExpanded: false,
 			transcriptDisplayMode: DEFAULT_TRANSCRIPT_DISPLAY_MODE,
+			showProgressUpdates: true,
 			agentAvatarSize: DEFAULT_AGENT_AVATAR_SIZE,
 			themeName: DEFAULT_THEME,
 			fontScale: DEFAULT_FONT_SCALE,
@@ -2333,6 +2348,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				set({
 					transcriptDisplayMode: mode,
 				});
+			},
+
+			setShowProgressUpdates: (show: boolean) => {
+				set({ showProgressUpdates: show });
 			},
 
 			setAgentAvatarSize: (size: AgentAvatarSize) => {
