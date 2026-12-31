@@ -1255,7 +1255,10 @@ export function retainedSentPrompt(
 	if (!id) return null;
 	for (let i = records.length - 1; i >= 0; i--) {
 		const row = records[i];
-		if (row.kind === "user") return row.id === id ? id : null;
+		// Keep the space reserved for a sent prompt through a runner's
+		// acknowledgement, but address the resulting slot by its durable id.
+		if (row.kind === "user")
+			return row.id === id || row.mountKey === id ? row.id : null;
 		// The paint holds raw records. A pane may already have authorized this
 		// exact receipt as its typed reply; it revalidates against projected
 		// user rows on mount, before measuring. Never infer a new send here.
@@ -1290,9 +1293,8 @@ function retainedScroll(
 			))
 			? place
 			: PINNED_SCROLL;
-	return retainedSentPrompt(records, sentPrompt)
-		? { ...anchor, sentPrompt }
-		: anchor;
+	const retained = retainedSentPrompt(records, sentPrompt);
+	return retained ? { ...anchor, sentPrompt: retained } : anchor;
 }
 
 /**

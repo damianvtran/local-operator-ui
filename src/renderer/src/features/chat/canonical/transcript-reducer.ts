@@ -339,6 +339,8 @@ type TranscriptPayloadRecord =
 			journalTs?: number;
 			/** View-only: a typed Ask reply keeps the journal receipt's identity. */
 			askReply?: { askId: string; question: string };
+			/** A runner may acknowledge an already visible local send under a new id. */
+			mountKey?: string;
 			id: string;
 			ts: number;
 			text: string;

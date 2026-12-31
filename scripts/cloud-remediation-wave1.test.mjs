@@ -34,7 +34,8 @@ const bundle = await build({
 		contents: [
 			'export { parseCloudHistoryPage, applyCloudHistoryPageToState, applyCloudSseFrameToState, CloudSseByteDecoder, createCloudTranscriptState, acceptCloudStreamVersion } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";',
 			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
-			'export { seedPendingSends, discardPendingSends } from "./src/renderer/src/shared/hooks/use-canonical-session";',
+			'export { seedPendingSends, discardPendingSends, pendingSendForView } from "./src/renderer/src/shared/hooks/use-canonical-session";',
+			'export { resynthesisePendingSend } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
 			'export { cloudRefusalView, cloudSessionBannerModel, uploadFailureBody, uploadItemStatusLabel, normalizePublicRepoUrl } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
 			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
@@ -623,7 +624,16 @@ test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and 
 		["Retry upload prompt"],
 		["Retry upload prompt"],
 	]);
-	assert.deepEqual(rows(), [], "a failed upload leaves no phantom send");
+	assert.deepEqual(
+		rows(),
+		["Retry upload prompt"],
+		"the retry row stays mounted",
+	);
+	assert.equal(
+		m.pendingSendForView(session),
+		null,
+		"a failed upload leaves no phantom send",
+	);
 	assert.equal(createCalls, 1);
 	assert.equal(steerCalls, 0, "no prompt steer while an upload failed");
 	assert.equal(
@@ -632,6 +642,14 @@ test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and 
 		"created session id stays bound on draft after upload failure",
 	);
 	const storeAfterFail = m.useCanonicalSessionsStore.getState();
+	// A reload restores the user's text and recovery controls, not a new wait.
+	m.discardPendingSends(session);
+	assert.equal(
+		m.resynthesisePendingSend(key, storeAfterFail.drafts[key]),
+		true,
+	);
+	assert.deepEqual(rows(), ["Retry upload prompt"]);
+	assert.equal(m.pendingSendForView(session), null);
 	assert.equal(storeAfterFail.drafts[key].submittedText, "Retry upload prompt");
 	const serializedRefusals = JSON.stringify(storeAfterFail.cloudRefusals);
 	assert.ok(!serializedRefusals.includes("LEAKY_BACKEND_UPLOAD_SECRET"));
@@ -645,6 +663,7 @@ test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and 
 	failUpload = false;
 	const r2 = await m.admitChatDraft(key, sendInput("Retry upload prompt"));
 	assert.equal(r2, "cloud:cs_b3retry");
+	assert.equal(m.pendingSendForView(session)?.text, "Retry upload prompt");
 	assert.deepEqual(
 		rows(),
 		["Retry upload prompt"],

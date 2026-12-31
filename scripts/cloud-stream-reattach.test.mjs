@@ -32,8 +32,9 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const bundle = await build({
 	stdin: {
 		contents: `
-export {paintPendingSend, discardPendingSends, pendingSendsForView} from "./src/renderer/src/shared/hooks/use-canonical-session";
+export {paintPendingSend, discardPendingSends, pendingSendsForView, settlePendingSend} from "./src/renderer/src/shared/hooks/use-canonical-session";
 export {useCanonicalSessionsStore} from "./src/renderer/src/shared/store/canonical-sessions-store";
+export {retainedSentPrompt} from "./src/renderer/src/shared/store/paint-cache";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
 export { cloudStreamNeedsRunnerReattach } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";`,
 		resolveDir: process.cwd(),
@@ -67,7 +68,9 @@ const {
 	useCloudCanonicalSession,
 	cloudStreamNeedsRunnerReattach,
 	paintPendingSend,
+	settlePendingSend,
 	pendingSendsForView,
+	retainedSentPrompt,
 	discardPendingSends,
 	useCanonicalSessionsStore,
 } = await import(path.href).finally(() => unlink(path));
@@ -394,6 +397,13 @@ test("the first echo survives provisioning, late snapshots and runner ID replace
 	);
 	assert.equal(records().length, 1);
 	assert.equal(records()[0].id, "runner");
+	assert.equal(
+		records()[0].mountKey,
+		"client",
+		"keep the visible prompt's identity",
+	);
+	assert.equal(retainedSentPrompt(records(), "client"), "runner");
+	const mounted = records()[0];
 	await hook.push(subscribers[0], snapshot("cold", 1, "provisioning"));
 	assert.equal(hook.latest().starting, false);
 	assert.equal(records().length, 1);
@@ -406,6 +416,32 @@ test("the first echo survives provisioning, late snapshots and runner ID replace
 	);
 	assert.equal(hook.latest().turnRunning, false);
 	assert.equal(records().length, 2);
+	assert.equal(
+		records()[0],
+		mounted,
+		"the same prompt survives streaming updates",
+	);
+	assert.equal(
+		records()[0].mountKey,
+		"client",
+		"later projections keep the same row",
+	);
+});
+
+test("a refused upload keeps its recovery row without waiting for an agent", async (t) => {
+	installWindow(t);
+	paintPendingSend(SESSION, { id: "retry", text: "Read the file", images: [] });
+	const hook = await mountHook(t);
+	const channel = subscribers[0];
+	await hook.push(channel, snapshot("e1", 1, "running"));
+	assert.equal(hook.latest().turnRunning, true);
+	settlePendingSend(SESSION, "retry");
+	await hook.push(channel, snapshot("e1", 2, "running"));
+	assert.equal(hook.latest().turnRunning, false);
+	assert.deepEqual(
+		hook.latest().handle.transcript.records.map((row) => row.text),
+		["Read the file"],
+	);
 });
 
 test("a silent runner connection heals with backoff and preserves content across epochs; idle is left alone", async (t) => {
@@ -486,6 +522,13 @@ test("a coalesced projection reconciles each queued owner exactly once, includin
 		hook.latest().handle.transcript.records.map((m) => m.id),
 		["old", "a", "b", "c"],
 	);
+	const records = hook.latest().handle.transcript.records;
+	assert.deepEqual(
+		records.map((row) => row.mountKey),
+		[undefined, "one", "two", "three"],
+	);
+	assert.equal(retainedSentPrompt(records, "one"), null);
+	assert.equal(retainedSentPrompt(records, "three"), "c");
 });
 
 test("one full projection can reconcile a cold start and all its steers", async (t) => {

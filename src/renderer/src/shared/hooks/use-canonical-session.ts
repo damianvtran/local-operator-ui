@@ -2161,7 +2161,7 @@ export function paintPendingSend(
 		/** Files the press already uploaded; absent means none. */
 		documents?: TranscriptDocument[];
 		onPainted?: () => void;
-		/** Only `resynthesisePendingSend`'s resolved arm passes this; see `settled`. */
+		/** A restored failure can keep its row without claiming a live turn. */
 		settled?: boolean;
 		opening?: boolean;
 		busy?: boolean;

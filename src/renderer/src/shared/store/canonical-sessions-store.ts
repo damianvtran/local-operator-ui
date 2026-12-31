@@ -2902,6 +2902,10 @@ export function resynthesisePendingSend(
 		 * fallback for the classes whose failure came before the seam.
 		 */
 		text: draft.submittedRendered ?? submittedText,
+		// A refused cloud send has a retry row, never an outstanding worker
+		// request. Restoring its text must not restart the wait on remount.
+		settled:
+			identity.startsWith(CLOUD_SESSION_PREFIX) || cloudTargetIsCloud(draft),
 		/* The press's clock anchor survives with the row; see `PendingSend`. */
 		submittedAt: draft.submittedAt,
 		...pendingMessageMedia(id, draft.submittedImages, draft.submittedFiles),
@@ -4930,10 +4934,7 @@ export async function admitChatDraft(
 			const phase = inFlight === "sessions.create" ? "create" : "steer";
 			const liveBoundId =
 				id ?? useCanonicalSessionsStore.getState().drafts[key]?.sessionId;
-			// A refused cloud send never gets a runner echo. Revoke its
-			// optimistic claim so the pane cannot stay in "waiting" on retry.
 			const identity = liveBoundId ?? paintIdentity;
-			if (identity) retractLocalEcho(identity, admissionRequestId);
 			const view = cloudRefusalView(error, {
 				phase,
 				sessionStatus: liveBoundId
@@ -4944,6 +4945,7 @@ export async function admitChatDraft(
 			// `session_deleting` (and other silent outcomes) paint NO banner/body and
 			// trigger only a quiet summary refetch (RFC §7.4 L570).
 			if (view.silent) {
+				if (identity) retractLocalEcho(identity, admissionRequestId);
 				store.setCloudRefusal(cloudRefusalKey(liveBoundId ?? null, key), null);
 				store.updateDraft(key, {
 					pending: false,
@@ -4956,6 +4958,9 @@ export async function admitChatDraft(
 				void quietRefetchCloudSummary(liveBoundId);
 				return null;
 			}
+			// Keep the existing prompt mounted for Send again / Edit. A
+			// refused upload or steer has no future runner echo to wait for.
+			if (identity) settlePendingSend(identity, admissionRequestId);
 			store.setCloudRefusal(cloudRefusalKey(liveBoundId ?? null, key), view);
 			const localised =
 				view.nextWakeOnly === true

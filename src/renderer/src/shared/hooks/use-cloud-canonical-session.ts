@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createStore, useStore } from "zustand";
 import type { LoadOlderOutcome } from "../../features/chat/canonical/load-older";
 import {
 	type CloudTranscriptState,
@@ -43,6 +44,7 @@ import {
 	pendingSendForView,
 	pendingSendsForView,
 	resolvePendingSend,
+	retainsPendingSend,
 	seedPendingSends,
 } from "./use-canonical-session";
 
@@ -68,8 +70,11 @@ export function useCloudCanonicalSession(
 } {
 	const bareId =
 		enabled && sessionId ? cloudUpstreamSessionId(sessionId) : null;
-	const [current, setState] = useState(createCloudTranscriptState);
-	const stateRef = useRef(current);
+	// Acknowledgements retire an echo in the same tick as catalogue updates.
+	// Publish the replacement on the same synchronous store boundary so a
+	// catalogue render cannot briefly see neither user row.
+	const [stream] = useState(() => createStore(createCloudTranscriptState));
+	const current = useStore(stream);
 	const owner = useRef(bareId);
 	// A pane can be reused for another session before passive cleanup runs.
 	// Never expose the previous transcript or usage in its first render.
@@ -82,12 +87,15 @@ export function useCloudCanonicalSession(
 	const clearStop = useRef<(() => void) | null>(null);
 	const stopRef = useRef<(() => void) | null>(null);
 	const pending = bareId ? pendingSendForView(sessionId) : null;
+	const settledOnly = !!bareId && !pending && retainsPendingSend(sessionId);
 	const lifecycle = state.status ?? catalogue?.status;
 	// A queue-only interrupt can leave a warm-up in progress with no
 	// remaining work for this pane. A subsequent send starts its own wait.
 	const [cancelledBoot, setCancelledBoot] = useState<string | null>(null);
 	const starting =
-		isStarting(lifecycle) && (cancelledBoot !== bareId || !!pending);
+		isStarting(lifecycle) &&
+		!settledOnly &&
+		(cancelledBoot !== bareId || !!pending);
 	const turnRunning =
 		!!bareId &&
 		(starting ||
@@ -124,8 +132,7 @@ export function useCloudCanonicalSession(
 
 		if (owner.current !== bareId) {
 			owner.current = bareId;
-			stateRef.current = createCloudTranscriptState();
-			setState(stateRef.current);
+			stream.setState(createCloudTranscriptState(), true);
 			setCancelledBoot(null);
 		}
 		setStatus("connecting");
@@ -135,14 +142,14 @@ export function useCloudCanonicalSession(
 
 		const commit = (next: CloudTranscriptState) => {
 			if (disposed) return;
-			const prev = stateRef.current;
-			stateRef.current = next;
+			const prev = stream.getState();
 			if (next.status !== prev.status && !isStarting(next.status))
 				setCancelledBoot(null);
 			// The runner assigns its own message IDs and can deliver several
 			// turns together on reconnect. Match each NEW owner row once, in
 			// order, so repeated prompts neither disappear nor leave ghosts.
 			const waiting = pendingSendsForView(sessionId);
+			let matched: typeof next.transcript.records | undefined;
 			if (next.status === "failed" || next.status === "deleting") {
 				for (const entry of waiting) resolvePendingSend(sessionId, entry.id);
 			} else if (waiting.length && next.messages !== prev.messages) {
@@ -155,12 +162,28 @@ export function useCloudCanonicalSession(
 							(entry) => entry.text.trim() === row.text.trim(),
 						);
 					if (at < 0) continue;
+					// Only a newly matched prompt needs a view key. Rebuilds
+					// retain it on the row itself, leaving runner ids authoritative.
+					const mountKey = waiting[at].id;
+					const index = next.transcript.index.get(row.id);
+					if (mountKey !== row.id && index !== undefined) {
+						const record = next.transcript.records[index];
+						if (record.kind === "user") {
+							matched ??= next.transcript.records.slice();
+							matched[index] = { ...record, mountKey };
+						}
+					}
 					resolvePendingSend(sessionId, waiting[at].id);
 					waiting.splice(at, 1);
 					if (!waiting.length) break;
 				}
 			}
-			setState(next);
+			stream.setState(
+				matched
+					? { ...next, transcript: { ...next.transcript, records: matched } }
+					: next,
+				true,
+			);
 			// Avoid republishing the entire sidebar on every token. A relay
 			// projection is a turn update, not a new title/pin snapshot.
 			const metadataChanged =
@@ -212,7 +235,7 @@ export function useCloudCanonicalSession(
 					return false;
 				}
 				commit(
-					applyCloudHistoryPageToState(stateRef.current, response.body, {
+					applyCloudHistoryPageToState(stream.getState(), response.body, {
 						older,
 					}),
 				);
@@ -270,7 +293,7 @@ export function useCloudCanonicalSession(
 			if (watchTimer) clearTimeout(watchTimer);
 			if (disposed || reconnectTimer) return;
 			const active =
-				stateRef.current.turnRunning || pendingSendForView(sessionId);
+				stream.getState().turnRunning || pendingSendForView(sessionId);
 			const delay =
 				streamStatus === null
 					? 12_000
@@ -295,10 +318,10 @@ export function useCloudCanonicalSession(
 				bareId,
 				(frame) => {
 					if (disposed || ticket !== generation) return;
-					const result = applyCloudSseFrameToState(stateRef.current, frame);
+					const result = applyCloudSseFrameToState(stream.getState(), frame);
 					if (result.action === "ignored") return;
 					const isProjection =
-						result.state.projection !== stateRef.current.projection;
+						result.state.projection !== stream.getState().projection;
 					if (isProjection) {
 						runnerSeen = true;
 						reconnectAttempt = 0;
@@ -382,7 +405,7 @@ export function useCloudCanonicalSession(
 					// Retire the entire interrupted queue, but never drafts submitted
 					// during the round trip. A reply can arrive after an idle frame.
 					for (const entry of atPress) resolvePendingSend(sessionId, entry.id);
-					const live = stateRef.current;
+					const live = stream.getState();
 					const status = live.status ?? catalogueRow()?.status;
 					if (body?.status && isStopped(body.status)) {
 						commit({ ...live, status: body.status, turnRunning: false });
@@ -425,7 +448,7 @@ export function useCloudCanonicalSession(
 			if (reconnectTimer) clearTimeout(reconnectTimer);
 			if (refetchTimer) clearTimeout(refetchTimer);
 		};
-	}, [enabled, bareId, sessionId, reloadSeq]);
+	}, [enabled, bareId, sessionId, reloadSeq, stream]);
 
 	const pendingId = pending?.id;
 	useEffect(() => {
@@ -437,9 +460,9 @@ export function useCloudCanonicalSession(
 	}, [turnRunning, stop]);
 
 	const loadOlder = useCallback(async (): Promise<boolean> => {
-		const cursor = stateRef.current.nextCursor;
+		const cursor = stream.getState().nextCursor;
 		if (
-			!stateRef.current.hasMore ||
+			!stream.getState().hasMore ||
 			!cursor ||
 			loadingOlderRef.current ||
 			!bareId
@@ -452,7 +475,7 @@ export function useCloudCanonicalSession(
 		} finally {
 			setLoadingOlder(false);
 		}
-	}, [bareId]);
+	}, [bareId, stream]);
 
 	const manualReload = useCallback(() => {
 		setReloadSeq((n) => n + 1);
@@ -461,26 +484,29 @@ export function useCloudCanonicalSession(
 	const onStop = useCallback(() => stopRef.current?.(), []);
 
 	const loadOlderDetailed = useCallback(async (): Promise<LoadOlderOutcome> => {
-		const had = stateRef.current.transcript.records.length;
+		const had = stream.getState().transcript.records.length;
 		const ok = await loadOlder();
 		if (!ok) {
-			return stateRef.current.hasMore
+			return stream.getState().hasMore
 				? { kind: "failed", reason: "request" }
 				: { kind: "nothing-to-load" };
 		}
 		return {
 			kind: "applied",
-			newRecords: Math.max(0, stateRef.current.transcript.records.length - had),
-			exhausted: !stateRef.current.hasMore,
+			newRecords: Math.max(
+				0,
+				stream.getState().transcript.records.length - had,
+			),
+			exhausted: !stream.getState().hasMore,
 		};
-	}, [loadOlder]);
+	}, [loadOlder, stream]);
 
 	const handle = useMemo<CanonicalSessionHandle>(
 		() => ({
 			...fallbackHandle,
 			status: bareId ? status : "live",
 			transcript:
-				sessionId && pending
+				sessionId && (pending || settledOnly)
 					? seedPendingSends(sessionId, state.transcript)
 					: state.transcript,
 			frontend: null,
@@ -516,6 +542,7 @@ export function useCloudCanonicalSession(
 			fallbackHandle,
 			sessionId,
 			pending,
+			settledOnly,
 			bareId,
 			status,
 			state.transcript,
