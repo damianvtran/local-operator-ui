@@ -1,10 +1,6 @@
 import { agentActionFailureMessage } from "@features/agents/utils/publication-failure";
 import { backendLoadErrorMessage } from "@shared/api/local-operator/backend-error";
-import {
-	BaseDialog,
-	PrimaryButton,
-	SecondaryButton,
-} from "@shared/components/common/base-dialog";
+import { ConfirmationModal } from "@shared/components/common/confirmation-modal";
 import { Spinner } from "@shared/components/common/spinner";
 import {
 	Alert,
@@ -23,12 +19,24 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { formatCalendarDate } from "@shared/utils/date-utils";
 import { formatDistanceToNowStrict } from "date-fns";
-import { ArrowLeft, Bot, Download, Heart, Star, Trash2 } from "lucide-react";
+import {
+	Archive,
+	ArchiveRestore,
+	ArrowLeft,
+	Bot,
+	Download,
+	Heart,
+	History,
+	Star,
+	Trash2,
+} from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { AgentTagsAndCategories } from "./components/agent-tags-and-categories";
+import { ArchivedBadge } from "./components/archived-badge";
 import { CommentsSection } from "./components/comments-section";
+import { HubRevisionHistoryDialog } from "./components/hub-revision-history-dialog";
 import { OrgOriginBadge } from "./components/org-origin-badge";
 import { hubDisplayName } from "./display-name";
 import { useAgentDetailsQuery } from "./hooks/use-agent-details-query";
@@ -38,9 +46,15 @@ import {
 	isAgentStatusKnown,
 	useAgentStatusesQuery,
 } from "./hooks/use-agent-statuses-query";
-import { useDelistAgentMutation } from "./hooks/use-delist-agent-mutation";
 import { useDownloadAgentMutation } from "./hooks/use-download-agent-mutation";
+import {
+	useArchiveHubItem,
+	usePermanentDeleteHubItem,
+	useRestoreHubItem,
+} from "./hooks/use-hub-lifecycle-mutations";
 import { useMembershipsQuery } from "./hooks/use-memberships-query";
+import { hubLifecycleAuthority } from "./hub-lifecycle";
+import { hubLifecycleErrorMessage } from "./hub-lifecycle-copy";
 
 /*
  * Like and favourite carry the `danger` and `warning` hues when active.
@@ -62,7 +76,7 @@ import { useMembershipsQuery } from "./hooks/use-memberships-query";
  * alert still speaking the old one.
  */
 function failureTitle(
-	action: "like" | "favourite" | "download" | "delist",
+	action: "like" | "favourite" | "download" | "archive" | "restore" | "delete",
 ): string {
 	switch (action) {
 		case "like":
@@ -71,8 +85,12 @@ function failureTitle(
 			return t("ui.hub.detail.failure.favourite");
 		case "download":
 			return t("ui.hub.detail.failure.download");
-		case "delist":
-			return t("ui.hub.detail.failure.delist");
+		case "archive":
+			return t("ui.hub.lifecycle.archive.failed");
+		case "restore":
+			return t("ui.hub.lifecycle.restore.failed");
+		case "delete":
+			return t("ui.hub.lifecycle.delete.failed");
 	}
 }
 
@@ -188,10 +206,16 @@ export const AgentDetailsPage: React.FC = () => {
 	const likeMutation = useAgentLikeMutation();
 	const favouriteMutation = useAgentFavouriteMutation();
 	const downloadMutation = useDownloadAgentMutation();
-	const delistMutation = useDelistAgentMutation();
+	const archiveMutation = useArchiveHubItem();
+	const restoreMutation = useRestoreHubItem();
+	const deleteMutation = usePermanentDeleteHubItem();
 
-	// State for the confirmation dialog
-	const [isDelistDialogOpen, setIsDelistDialogOpen] = useState(false);
+	// State for the lifecycle confirmation dialogs
+	const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
+	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+	const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
+	const [archiveRefusalSeq, setArchiveRefusalSeq] = useState(0);
+	const [deleteRefusalSeq, setDeleteRefusalSeq] = useState(0);
 	/*
 	 * Which action failed, so its sentence can sit where the control is. The
 	 * three card actions and the delist each report into this one slot: the hub's
@@ -199,12 +223,27 @@ export const AgentDetailsPage: React.FC = () => {
 	 * and this page had both.
 	 */
 	const [failedAction, setFailedAction] = useState<
-		"like" | "favourite" | "download" | "delist" | null
+		"like" | "favourite" | "download" | "archive" | "restore" | "delete" | null
 	>(null);
 
 	// Determine if the current user is the owner
 	const isOwner =
 		!!user && !!agent && user.radientUser?.account?.id === agent.account_id;
+	const orgRole = isOrgRow
+		? (memberships.find((row) => row.tenant_id === agent?.tenant_id)?.role ??
+			null)
+		: null;
+	const lifecycleScope =
+		isOrgRow && agent?.tenant_id
+			? ({ visibility: "org", tenantId: agent.tenant_id } as const)
+			: ({ visibility: "public" } as const);
+	const authority = hubLifecycleAuthority({
+		family: "agent",
+		visibility: isOrgRow ? "org" : "public",
+		role: orgRole,
+		isOwner,
+		archived: !!agent?.archived_at,
+	});
 
 	const handleLikeToggle = () => {
 		if (!agentId || !isAuthenticated || likeMutation.isPending) return;
@@ -233,14 +272,46 @@ export const AgentDetailsPage: React.FC = () => {
 		);
 	};
 
-	const handleDelist = () => {
-		if (!agentId || !isOwner || delistMutation.isPending) return;
+	const handleArchive = () => {
+		if (!agentId || archiveMutation.isPending) return;
 		setFailedAction(null);
-		delistMutation.mutate(
-			{ agentId },
-			{ onError: () => setFailedAction("delist") },
+		archiveMutation.mutate(
+			{ family: "agent", scope: lifecycleScope, itemId: agentId },
+			{
+				onSuccess: () => setArchiveDialogOpen(false),
+				onError: () => {
+					setFailedAction("archive");
+					setArchiveRefusalSeq((seq) => seq + 1);
+				},
+			},
 		);
-		setIsDelistDialogOpen(false);
+	};
+
+	const handleRestore = () => {
+		if (!agentId || restoreMutation.isPending) return;
+		setFailedAction(null);
+		restoreMutation.mutate(
+			{ family: "agent", scope: lifecycleScope, itemId: agentId },
+			{ onError: () => setFailedAction("restore") },
+		);
+	};
+
+	const handleDeletePermanently = () => {
+		if (!agentId || deleteMutation.isPending) return;
+		setFailedAction(null);
+		deleteMutation.mutate(
+			{ family: "agent", scope: lifecycleScope, itemId: agentId },
+			{
+				onSuccess: () => {
+					setDeleteDialogOpen(false);
+					navigate("/agent-hub", { state: { hubView: "agents" } });
+				},
+				onError: () => {
+					setFailedAction("delete");
+					setDeleteRefusalSeq((seq) => seq + 1);
+				},
+			},
+		);
 	};
 
 	const failure = !failedAction
@@ -263,13 +334,25 @@ export const AgentDetailsPage: React.FC = () => {
 							error: downloadMutation.error,
 							retry: handleDownload,
 						}
-					: // Delisting is confirmed through the dialog, so the failed attempt is
-						// reported and not silently repeated from here.
-						{
-							action: "delist" as const,
-							error: delistMutation.error,
-							retry: undefined,
-						};
+					: failedAction === "archive"
+						? {
+								action: "archive" as const,
+								error: archiveMutation.error,
+								retry: undefined,
+							}
+						: failedAction === "restore"
+							? {
+									action: "restore" as const,
+									error: restoreMutation.error,
+									retry: undefined,
+								}
+							: // Permanent delete is confirmed through the dialog, so the failed
+								// attempt is reported and not silently repeated from here.
+								{
+									action: "delete" as const,
+									error: deleteMutation.error,
+									retry: undefined,
+								};
 
 	const handleBack = () => {
 		if (location.state?.fromHub) navigate(-1);
@@ -357,6 +440,7 @@ export const AgentDetailsPage: React.FC = () => {
 						 * are absent rather than broken.
 						 */}
 						{isOrgRow && <OrgOriginBadge orgName={orgName} />}
+						{agent.archived_at && <ArchivedBadge />}
 					</div>
 				</div>
 				<div className="flex shrink-0 items-center gap-1">
@@ -449,21 +533,73 @@ export const AgentDetailsPage: React.FC = () => {
 						</span>
 					</Tooltip>
 
-					{isOwner && !isOrgRow && (
-						<Tooltip content={t("ui.hub.detail.delist_tooltip")}>
-							<span>
-								<Button
-									variant="ghost"
-									size="icon"
-									onClick={() => setIsDelistDialogOpen(true)}
-									disabled={delistMutation.isPending}
-									aria-label={t("ui.hub.detail.delist_aria")}
-									className="ms-1 text-danger hover:bg-danger-wash hover:text-danger"
-								>
-									<Trash2 />
-								</Button>
-							</span>
-						</Tooltip>
+					{authority.canViewHistory && (
+						<Button
+							variant="ghost"
+							size="icon"
+							onClick={() => setHistoryDialogOpen(true)}
+							aria-label={t("ui.hub.lifecycle.action.history_aria", {
+								name: displayName,
+							})}
+							title={t("ui.hub.lifecycle.action.history")}
+							className="ms-1"
+							data-testid="agent-history"
+						>
+							<History />
+						</Button>
+					)}
+					{authority.canArchive && (
+						<Button
+							variant="ghost"
+							size="icon"
+							onClick={() => {
+								archiveMutation.reset();
+								setArchiveDialogOpen(true);
+							}}
+							disabled={archiveMutation.isPending}
+							aria-label={t("ui.hub.lifecycle.action.archive_aria", {
+								name: displayName,
+							})}
+							title={t("ui.hub.lifecycle.action.archive")}
+							data-testid="agent-archive"
+						>
+							<Archive />
+						</Button>
+					)}
+					{authority.canRestore && (
+						<Button
+							variant="ghost"
+							size="icon"
+							onClick={handleRestore}
+							disabled={restoreMutation.isPending}
+							aria-busy={restoreMutation.isPending}
+							aria-label={t("ui.hub.lifecycle.action.restore_aria", {
+								name: displayName,
+							})}
+							title={t("ui.hub.lifecycle.action.restore")}
+							data-testid="agent-restore"
+						>
+							<ArchiveRestore />
+						</Button>
+					)}
+					{authority.canDeletePermanently && (
+						<Button
+							variant="ghost"
+							size="icon"
+							onClick={() => {
+								deleteMutation.reset();
+								setDeleteDialogOpen(true);
+							}}
+							disabled={deleteMutation.isPending}
+							aria-label={t("ui.hub.lifecycle.action.delete_aria", {
+								name: displayName,
+							})}
+							title={t("ui.hub.lifecycle.action.delete")}
+							className="ms-1 text-danger hover:bg-danger-wash hover:text-danger"
+							data-testid="agent-delete"
+						>
+							<Trash2 />
+						</Button>
 					)}
 				</div>
 			</div>
@@ -514,11 +650,15 @@ export const AgentDetailsPage: React.FC = () => {
 				>
 					<AlertTitle>{failureTitle(failedAction)}</AlertTitle>
 					<AlertDescription>
-						{agentActionFailureMessage(
-							failure.action,
-							failure.error,
-							displayName,
-						)}
+						{failure.action === "archive" ||
+						failure.action === "restore" ||
+						failure.action === "delete"
+							? hubLifecycleErrorMessage(failure.error)
+							: agentActionFailureMessage(
+									failure.action,
+									failure.error,
+									displayName,
+								)}
 					</AlertDescription>
 					{/* A sibling, never a child: `AlertDescription` is a `<p>`. */}
 					{failure.retry && (
@@ -583,68 +723,65 @@ export const AgentDetailsPage: React.FC = () => {
 			 */}
 			{!isOrgRow && <CommentsSection agentId={agent.id} />}
 
-			{/*
-			 * Not `ConfirmationModal`, because the confirm button here carries a
-			 * pending state the shared component has no prop for - but the same
-			 * shape as it, since a user meets both and should not have to work
-			 * out whether they are looking at the same kind of question.
-			 * `maxWidth="xs"` and `text-body` are that component's values.
-			 *
-			 * No alarm treatment: no `TriangleAlert`, and the confirm is a
-			 * primary rather than a danger button. The other six confirmations
-			 * guard something irreversible; this one is undone by uploading
-			 * again, which the copy now says. Painting it red as well would
-			 * tell the user two different things about how bad it is.
-			 */}
-			<BaseDialog
-				open={isDelistDialogOpen}
-				onClose={() => setIsDelistDialogOpen(false)}
-				title={t("ui.hub.detail.delist_title")}
-				maxWidth="xs"
-				actions={
+			<ConfirmationModal
+				open={archiveDialogOpen}
+				title={t("ui.hub.lifecycle.archive.title", { name: displayName })}
+				message={
 					<>
-						<SecondaryButton onClick={() => setIsDelistDialogOpen(false)}>
-							{t("ui.common.actions.cancel")}
-						</SecondaryButton>
-						<PrimaryButton
-							onClick={() => {
-								if (!agentId || !isOwner || delistMutation.isPending) return;
-								handleDelist();
-							}}
-							disabled={delistMutation.isPending}
-						>
-							{delistMutation.isPending ? (
-								<Spinner size="sm" label={t("ui.hub.detail.delisting")} />
-							) : (
-								t("ui.hub.detail.delist_confirm")
-							)}
-						</PrimaryButton>
+						<p>{t("ui.hub.lifecycle.archive.body", { name: displayName })}</p>
+						{archiveMutation.error && (
+							<p role="alert" className="pt-2 text-danger">
+								{hubLifecycleErrorMessage(archiveMutation.error)}
+							</p>
+						)}
 					</>
 				}
-				dialogProps={{
-					"aria-describedby": "delist-dialog-description",
-					/*
-					 * No `onOpenAutoFocus` override. It used to steer initial focus
-					 * onto the destructive button, on the belief that Radix would
-					 * otherwise land on the close X - measured against this
-					 * dialog's own DOM, Radix's tabbable order is [Cancel, Delist,
-					 * close], so the default is Cancel. The override existed only
-					 * to move Enter onto the dangerous control, which is the exact
-					 * hazard removed from the other six confirmation dialogs in
-					 * this release.
-					 */
+				confirmText={t("ui.hub.lifecycle.archive.confirm")}
+				busyText={t("ui.hub.lifecycle.archive.busy")}
+				busy={archiveMutation.isPending}
+				focusCancelSignal={archiveRefusalSeq}
+				onConfirm={handleArchive}
+				onCancel={() => {
+					if (archiveMutation.isPending) return;
+					archiveMutation.reset();
+					setArchiveDialogOpen(false);
 				}}
-			>
-				<div
-					id="delist-dialog-description"
-					className="text-body text-ink-muted"
-				>
-					{/* Not "cannot be undone" followed by "you can re-upload it
-					    later" - a reader cannot tell from that how bad this is,
-					    and telling them exactly that is the dialog's whole job. */}
-					{t("ui.hub.detail.delist_body", { name: displayName })}
-				</div>
-			</BaseDialog>
+			/>
+			<ConfirmationModal
+				open={deleteDialogOpen}
+				title={t("ui.hub.lifecycle.delete.title", { name: displayName })}
+				message={
+					<>
+						<p>{t("ui.hub.lifecycle.delete.body", { name: displayName })}</p>
+						{deleteMutation.error && (
+							<p role="alert" className="pt-2 text-danger">
+								{hubLifecycleErrorMessage(deleteMutation.error)}
+							</p>
+						)}
+					</>
+				}
+				confirmText={t("ui.hub.lifecycle.delete.confirm")}
+				busyText={t("ui.hub.lifecycle.delete.busy")}
+				busy={deleteMutation.isPending}
+				focusCancelSignal={deleteRefusalSeq}
+				isDangerous
+				onConfirm={handleDeletePermanently}
+				onCancel={() => {
+					if (deleteMutation.isPending) return;
+					deleteMutation.reset();
+					setDeleteDialogOpen(false);
+				}}
+			/>
+			{agentId && (
+				<HubRevisionHistoryDialog
+					family="agent"
+					scope={lifecycleScope}
+					itemId={agentId}
+					itemName={displayName}
+					open={historyDialogOpen}
+					onClose={() => setHistoryDialogOpen(false)}
+				/>
+			)}
 		</div>
 	);
 };

@@ -38,6 +38,10 @@ import { openSettings } from "../settings/settings-dialog-store";
 import { AgentCardContainer } from "./components/agent-card-container";
 import { AgentCategorySelect } from "./components/agent-categories-sidebar";
 import { categoryEntry } from "./components/agent-tags-and-categories";
+import {
+	ArchivedFilter,
+	type ArchivedFilterValue,
+} from "./components/archived-filter";
 import { DirectorySearch, galleryGrid } from "./components/hub-directory";
 import { HubPager } from "./components/hub-pager";
 import { HubSkillsLibrary } from "./components/hub-skills-library";
@@ -192,6 +196,7 @@ type BrowseSnapshot = {
 	searchText: string;
 	searchScope: (typeof SEARCH_SCOPES)[number]["value"];
 	sortValue: string;
+	archived: ArchivedFilterValue;
 	seenCategories: string[];
 	agentId: string;
 	expanded: boolean;
@@ -202,7 +207,7 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	initialView = "teams",
 }) => {
 	const navigate = useNavigate();
-	const { isAuthenticated } = useRadientAuth();
+	const { isAuthenticated, user } = useRadientAuth();
 	const { accountId, token: authorityToken } = useObservedRadientAuthority();
 	const location = useLocation();
 	const [saved] = useState<BrowseSnapshot | undefined>(() => {
@@ -221,6 +226,16 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	const [sortValue, setSortValue] = useState(
 		saved?.sortValue ?? SORT_OPTIONS[0].value,
 	);
+	const [agentsArchived, setAgentsArchived] = useState<ArchivedFilterValue>(
+		saved?.archived ?? "active",
+	);
+	const [teamsArchived, setTeamsArchived] =
+		useState<ArchivedFilterValue>("active");
+	const [skillsArchived, setSkillsArchived] =
+		useState<ArchivedFilterValue>("active");
+	const agentsArchivedActive = agentsArchived === "archived";
+	const teamsArchivedActive = teamsArchived === "archived";
+	const skillsArchivedActive = skillsArchived === "archived";
 	/*
 	 * WHICH NAMESPACE THE HUB IS SHOWING: the public hub, or one organization's
 	 * private workspace (design §8.4). The value is a tenant id, or the sentinel
@@ -248,6 +263,7 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 			searchText,
 			searchScope,
 			sortValue,
+			archived: agentsArchived,
 			seenCategories,
 			agentId,
 			expanded,
@@ -387,7 +403,10 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	 * must say nine. `null` is "no number yet" and renders nothing, exactly like
 	 * the other two counts; zero is a real total and renders `0`.
 	 */
-	const teamsQuery = useOrgTeamsQuery({ tenantId: orgScopeId });
+	const teamsQuery = useOrgTeamsQuery({
+		tenantId: orgScopeId,
+		archived: teamsArchivedActive,
+	});
 	const publicTeamsQuery = usePublicTeamsQuery({
 		page: 1,
 		perPage: PUBLIC_TEAMS_PER_PAGE,
@@ -399,7 +418,7 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 		 * the way back does not refetch either, because the cached entry is still
 		 * fresh (`staleTime`).
 		 */
-		enabled: scope === PUBLIC_SCOPE,
+		enabled: scope === PUBLIC_SCOPE && !teamsArchivedActive,
 	});
 	const orgTeamsCount =
 		orgScopeId && teamsQuery.isSuccess ? teamsQuery.teams.length : null;
@@ -415,11 +434,12 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	 * and the status line carries the filtered figure; the counts come back the
 	 * moment the filter is cleared.
 	 */
-	const teamsTabCount = hasFilters
-		? null
-		: scope === PUBLIC_SCOPE
-			? publicTeamsCount
-			: orgTeamsCount;
+	const teamsTabCount =
+		hasFilters || teamsArchivedActive
+			? null
+			: scope === PUBLIC_SCOPE
+				? publicTeamsCount
+				: orgTeamsCount;
 
 	/*
 	 * THE SKILLS READ ALSO RIDES SCOPE ENTRY, for the same reason the teams one
@@ -453,7 +473,10 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 		1,
 		skillsAvailable &&
 			skillsAccessible &&
-			(scope === PUBLIC_SCOPE || isAuthenticated),
+			(skillsArchivedActive
+				? isAuthenticated
+				: scope === PUBLIC_SCOPE || isAuthenticated),
+		skillsArchivedActive,
 	);
 	/*
 	 * `null` is "no number yet" and renders nothing, exactly like the other two
@@ -469,7 +492,10 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	 * blanking a fact this page holds would restore exactly the ambiguity the
 	 * count exists to remove.
 	 */
-	const skillsCount = skillsQuery.isSuccess ? skillsQuery.data.total : null;
+	const skillsCount =
+		skillsQuery.isSuccess && !skillsArchivedActive
+			? skillsQuery.data.total
+			: null;
 
 	/*
 	 * Publishing INTO an organization needs the admin rank or above (§4.4), so the
@@ -504,7 +530,10 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 		pagination,
 	} = usePublicAgentsQuery({
 		// Never replay a private search against Public during a cold membership read.
-		enabled: scopeIsAvailable,
+		enabled:
+			scopeIsAvailable &&
+			(!agentsArchivedActive || scope !== PUBLIC_SCOPE || isAuthenticated),
+		archived: agentsArchivedActive,
 		page,
 		perPage,
 		categories: selectedCategory ? [selectedCategory] : undefined,
@@ -684,7 +713,12 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	 * the records land.
 	 */
 	const browseControlsAreInert =
-		!isColdLoading && !hasFilters && (error !== null || agents.length === 0);
+		!agentsArchivedActive &&
+		!isColdLoading &&
+		!hasFilters &&
+		(error !== null || agents.length === 0);
+	const agentsArchivedSignedOut =
+		agentsArchivedActive && scope === PUBLIC_SCOPE && !isAuthenticated;
 
 	/*
 	 * Focus comes back to the control that was pressed, and only for a press this
@@ -736,6 +770,9 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 		setSearchText("");
 		setSelectedCategory(null);
 		setSeenCategories([]);
+		setAgentsArchived("active");
+		setTeamsArchived("active");
+		setSkillsArchived("active");
 	};
 
 	const scopeChips = useRef(new Map<string, HTMLButtonElement>());
@@ -760,7 +797,9 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	 * public hub"), which is where a filtered number belongs.
 	 */
 	const agentsTabCount =
-		pagination && !hasFilters ? pagination.totalRecords : null;
+		pagination && !hasFilters && !agentsArchivedActive
+			? pagination.totalRecords
+			: null;
 
 	/*
 	 * The one status sentence, for both views and every scope (see the element).
@@ -789,6 +828,15 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	} else if (view === "teams") {
 		if (teamsQuery.isLoading)
 			statusSentence = t("ui.hub.pages.status.loading_teams");
+		else if (teamsArchivedActive)
+			statusSentence = teamsQuery.isSuccess
+				? t("ui.hub.lifecycle.status.count.archived_teams", {
+						count: teamsQuery.teams.length,
+						scope: scopePhrase,
+					})
+				: t("ui.hub.lifecycle.status.archived_teams_scope", {
+						scope: scopePhrase,
+					});
 		else if (teamsTabCount !== null)
 			statusSentence = countPhrase(teamsTabCount, "team");
 		/*
@@ -799,8 +847,19 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 			statusSentence = t("ui.hub.pages.status.teams_scope", {
 				scope: scopePhrase,
 			});
+	} else if (agentsArchivedSignedOut) {
+		statusSentence = "";
 	} else if (isColdLoading) {
 		statusSentence = t("ui.hub.pages.status.loading_agents");
+	} else if (agentsArchivedActive) {
+		statusSentence = pagination
+			? t("ui.hub.lifecycle.status.count.archived_agents", {
+					count: pagination.totalRecords,
+					scope: scopePhrase,
+				})
+			: t("ui.hub.lifecycle.status.archived_agents_scope", {
+					scope: scopePhrase,
+				});
 	} else if (pagination) {
 		statusSentence = countPhrase(pagination.totalRecords, "agent");
 	} else {
@@ -987,73 +1046,85 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 						data-lo-pane-edge-cues=""
 						className="@container/hub min-h-0 min-w-0 flex-1 overflow-y-auto px-1 pt-1"
 					>
-						{view === "agents" && !browseControlsAreInert && (
-							<div className="mb-3 flex flex-wrap items-center gap-2">
-								<DirectorySearch
-									inputRef={searchRef}
-									value={searchText}
-									onChange={(event) => handleSearchChange(event.target.value)}
-									/*
-									 * ONE placeholder, and it does not name the scope: the segment to its
-									 * right already says which field is searched, and a placeholder
-									 * derived from it was the same sentence twice.
-									 */
-									placeholder={t("ui.hub.pages.search.placeholder")}
-									aria-label={t("ui.hub.pages.search.aria")}
-									data-testid="agent-hub-search"
-								>
-									<Select value={searchScope} onValueChange={handleScopeChange}>
+						{view === "agents" &&
+							(!browseControlsAreInert || agentsArchivedActive) && (
+								<div className="mb-3 flex flex-wrap items-center gap-2">
+									<DirectorySearch
+										inputRef={searchRef}
+										value={searchText}
+										onChange={(event) => handleSearchChange(event.target.value)}
+										/*
+										 * ONE placeholder, and it does not name the scope: the segment to its
+										 * right already says which field is searched, and a placeholder
+										 * derived from it was the same sentence twice.
+										 */
+										placeholder={t("ui.hub.pages.search.placeholder")}
+										aria-label={t("ui.hub.pages.search.aria")}
+										data-testid="agent-hub-search"
+									>
+										<Select
+											value={searchScope}
+											onValueChange={handleScopeChange}
+										>
+											<SelectTrigger
+												/*
+												 * Borderless except for the hairline that separates the segment
+												 * from the text: a decorative divider inside one control, not a
+												 * control's own boundary — the group's `border-control` edge is
+												 * that. `w-auto` because the trigger's own variant is full-width.
+												 */
+												className="w-auto shrink-0 border-y-0 border-s border-hairline border-e-0 bg-transparent ps-2 outline-none"
+												aria-label={t("ui.hub.pages.search.scope_aria")}
+												data-testid="agent-hub-search-scope"
+											>
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												{SEARCH_SCOPES.map((scope) => (
+													<SelectItem key={scope.value} value={scope.value}>
+														{t(scope.label)}
+													</SelectItem>
+												))}
+											</SelectContent>
+										</Select>
+									</DirectorySearch>
+									<AgentCategorySelect
+										selectedCategory={selectedCategory}
+										onSelectCategory={handleSelectCategory}
+										categories={seenCategories}
+									/>
+									<Select
+										value={sortValue}
+										onValueChange={(value) => {
+											setSortValue(value);
+											setPage(1);
+										}}
+									>
 										<SelectTrigger
-											/*
-											 * Borderless except for the hairline that separates the segment
-											 * from the text: a decorative divider inside one control, not a
-											 * control's own boundary — the group's `border-control` edge is
-											 * that. `w-auto` because the trigger's own variant is full-width.
-											 */
-											className="w-auto shrink-0 border-y-0 border-s border-hairline border-e-0 bg-transparent ps-2 outline-none"
-											aria-label={t("ui.hub.pages.search.scope_aria")}
-											data-testid="agent-hub-search-scope"
+											className="w-auto max-w-full"
+											aria-label={t("ui.hub.pages.sort.aria")}
+											data-testid="agent-hub-sort"
 										>
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent>
-											{SEARCH_SCOPES.map((scope) => (
-												<SelectItem key={scope.value} value={scope.value}>
-													{t(scope.label)}
+											{SORT_OPTIONS.map((option) => (
+												<SelectItem key={option.value} value={option.value}>
+													{t(option.label)}
 												</SelectItem>
 											))}
 										</SelectContent>
 									</Select>
-								</DirectorySearch>
-								<AgentCategorySelect
-									selectedCategory={selectedCategory}
-									onSelectCategory={handleSelectCategory}
-									categories={seenCategories}
-								/>
-								<Select
-									value={sortValue}
-									onValueChange={(value) => {
-										setSortValue(value);
-										setPage(1);
-									}}
-								>
-									<SelectTrigger
-										className="w-auto max-w-full"
-										aria-label={t("ui.hub.pages.sort.aria")}
-										data-testid="agent-hub-sort"
-									>
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										{SORT_OPTIONS.map((option) => (
-											<SelectItem key={option.value} value={option.value}>
-												{t(option.label)}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-							</div>
-						)}
+									<ArchivedFilter
+										section="agents"
+										value={agentsArchived}
+										onChange={(value) => {
+											setAgentsArchived(value);
+											setPage(1);
+										}}
+									/>
+								</div>
+							)}
 						{/*
 						 * One line for "how many" and "still loading", announced rather
 						 * than animated: a page change that keeps the previous records on
@@ -1071,7 +1142,8 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 							ref={statusRef}
 							aria-live="polite"
 							className={
-								view === "agents" && (hasFilters || isRefreshing)
+								view === "agents" &&
+								(hasFilters || isRefreshing || agentsArchivedActive)
 									? "mb-3 text-ink-dim text-meta"
 									: "sr-only"
 							}
@@ -1349,7 +1421,15 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 										)}
 									</Alert>
 								)}
-								{!isColdLoading && !error && (
+								{agentsArchivedSignedOut && (
+									<p
+										className="text-body-sm text-ink-muted"
+										data-testid="agent-hub-archived-sign-in"
+									>
+										{t("ui.hub.lifecycle.archived.sign_in")}
+									</p>
+								)}
+								{!agentsArchivedSignedOut && !isColdLoading && !error && (
 									<div
 										className={agents.length ? galleryGrid : "min-w-0"}
 										aria-busy={isRefreshing}
@@ -1379,15 +1459,19 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 												)}
 											>
 												<p className="text-heading text-ink">
-													{orgScopeId
-														? t("ui.hub.pages.empty.org.title")
-														: selectedCategory
+													{hasFilters
+														? selectedCategory
 															? t("ui.hub.pages.empty.category.title", {
 																	category:
 																		categoryEntry(selectedCategory).label,
 																})
-															: hasFilters
-																? t("ui.hub.pages.empty.search.title")
+															: t("ui.hub.pages.empty.search.title")
+														: agentsArchivedActive
+															? t(
+																	"ui.hub.lifecycle.empty.archived_agents.title",
+																)
+															: orgScopeId
+																? t("ui.hub.pages.empty.org.title")
 																: t("ui.hub.pages.empty.public.title")}
 												</p>
 												<p className="max-w-md text-body-sm text-ink-muted">
@@ -1403,17 +1487,19 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 													 * publication on a surface whose rows are visible to one organization
 													 * (design §8.4 keeps the two namespaces distinct).
 													 */}
-													{orgScopeId
-														? t("ui.hub.pages.empty.org.body", {
-																org:
-																	orgName ??
-																	t("ui.hub.pages.scope.org_unnamed"),
-															})
-														: selectedCategory
-															? t("ui.hub.pages.empty.category.body")
-															: hasFilters
-																? t("ui.hub.pages.empty.search.body")
-																: t("ui.hub.pages.empty.public.body")}
+													{agentsArchivedActive && !hasFilters
+														? t("ui.hub.lifecycle.empty.archived_agents.body")
+														: orgScopeId
+															? t("ui.hub.pages.empty.org.body", {
+																	org:
+																		orgName ??
+																		t("ui.hub.pages.scope.org_unnamed"),
+																})
+															: selectedCategory
+																? t("ui.hub.pages.empty.category.body")
+																: hasFilters
+																	? t("ui.hub.pages.empty.search.body")
+																	: t("ui.hub.pages.empty.public.body")}
 												</p>
 												<div className="mt-2 flex flex-wrap items-center justify-center gap-2">
 													{hasFilters ? (
@@ -1438,7 +1524,8 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 																? t("ui.hub.pages.clear.filter")
 																: t("ui.hub.pages.clear.search")}
 														</Button>
-													) : orgScopeId && !canPublishToOrg ? /*
+													) : agentsArchivedActive ||
+														(orgScopeId && !canPublishToOrg) ? /*
 													 * A MEMBER WHO CANNOT PUBLISH GETS NO CONTROL, rather than one the hub
 													 * would refuse: publishing into an org needs admin+ (§4.4), and the
 													 * sentence above already says whose job it is. `null` renders no action
@@ -1544,6 +1631,12 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 										scopeIsAvailable &&
 										(scope === PUBLIC_SCOPE || orgSurfaceReady(orgState))
 									}
+									archivedFilter={skillsArchived}
+									onArchivedFilterChange={(value) => {
+										setSkillsArchived(value);
+									}}
+									role={activeOrg?.role ?? null}
+									userId={user?.radientUser?.account?.id}
 								/>
 							) : (
 								<p className="text-body-sm text-warning">
@@ -1556,11 +1649,17 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 									key={activeOrg.tenant_id}
 									tenantId={activeOrg.tenant_id}
 									orgName={orgName}
+									role={activeOrg.role}
+									archivedFilter={teamsArchived}
+									onArchivedFilterChange={setTeamsArchived}
 								/>
 							) : (
 								<PublicTeamsLibrary
 									signedIn={isAuthenticated}
 									onOpenSettings={() => openSettings({ panel: "account" })}
+									archivedFilter={teamsArchived}
+									onArchivedFilterChange={setTeamsArchived}
+									userId={user?.radientUser?.account?.id}
 								/>
 							))}
 					</div>

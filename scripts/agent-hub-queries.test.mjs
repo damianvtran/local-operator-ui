@@ -65,8 +65,10 @@ const CARD_TAKES_STATUS = /status\?: AgentViewerStatus/;
 const CARD_TAKES_UNKNOWN_STATE = /viewerStateKnown\?: boolean/;
 const PER_CARD_READ = /useAgent(Like|Favourite|Download)(Count)?Query/;
 const TS_OR_TSX = /\.tsx?$/;
-const PAGE_TEAMS_READ = /useOrgTeamsQuery\(\{ tenantId: orgScopeId \}\)/;
-const ROSTER_TEAMS_READ = /useOrgTeamsQuery\(\{ tenantId \}\)/;
+const PAGE_TEAMS_READ =
+	/useOrgTeamsQuery\(\{\s*tenantId: orgScopeId,\s*archived: teamsArchivedActive,\s*\}\)/;
+const ROSTER_TEAMS_READ =
+	/useOrgTeamsQuery\(\{ tenantId, archived: archivedActive \}\)/;
 const TEAMS_NEEDS_TENANT = /enabled: enabled && !!tenantId/;
 const TEAMS_STALE_WINDOW = /staleTime: 5 \* 60 \* 1000/;
 

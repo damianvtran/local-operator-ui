@@ -639,11 +639,19 @@ test("the surfaces hide the public-only affordances for an org row", () => {
 		/\{!isOrgRow && <CommentsSection agentId=\{agent\.id\} \/>\}/,
 		"the comment thread is public-only and is not rendered for an org row",
 	);
-	assert.match(
+	assert.doesNotMatch(
 		details,
 		/\{isOwner && !isOrgRow && \(/,
-		"delisting an org row goes through the org route, which this app does not expose",
+		"the public-only delist button is gone",
 	);
+	assert.match(
+		details,
+		/visibility: isOrgRow \? "org" : "public"/,
+		"archive/restore/delete use the org route authority for an org row",
+	);
+	assert.match(details, /\{authority\.canArchive && \(/);
+	assert.match(details, /\{authority\.canRestore && \(/);
+	assert.match(details, /\{authority\.canDeletePermanently && \(/);
 	assert.match(
 		details,
 		/agentIds: agentId && !isOrgRow \? \[agentId\] : \[\]/,
@@ -1699,7 +1707,10 @@ test("the org capability notice is a warning, like its four siblings", () => {
  */
 test("each scope reads its own team list, and neither reads the other's", () => {
 	const page = read("src/renderer/src/features/agent-hub/agent-hub-page.tsx");
-	assert.match(page, /useOrgTeamsQuery\(\{ tenantId: orgScopeId \}\)/);
+	assert.match(
+		page,
+		/useOrgTeamsQuery\(\{\s*tenantId: orgScopeId,\s*archived: teamsArchivedActive,\s*\}\)/,
+	);
 	assert.equal(page.split("useOrgTeamsQuery(").length - 1, 1);
 	const hook = read(
 		"src/renderer/src/features/agent-hub/hooks/use-org-teams-query.ts",

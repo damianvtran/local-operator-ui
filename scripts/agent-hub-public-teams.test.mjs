@@ -1226,15 +1226,15 @@ test("the prose about a name paints the derived form too", async () => {
 	);
 	assert.match(
 		details,
-		/t\("ui\.hub\.detail\.delist_body", \{ name: displayName \}\)/,
-		"the delist confirmation is composed from the derived name",
+		/t\("ui\.hub\.lifecycle\.archive\.body", \{ name: displayName \}\)/,
+		"the archive confirmation is composed from the derived name",
 	);
-	const detailCopy = JSON.parse(
-		read("src/i18n/catalogues/en/ui.hub.detail.json"),
+	const lifecycleCopy = JSON.parse(
+		read("src/i18n/catalogues/en/ui.hub.lifecycle.json"),
 	);
 	assert.equal(
-		detailCopy["ui.hub.detail.delist_body"],
-		'This takes "{name}" off the hub straight away, and nobody will be able to download it. You can upload it again later.',
+		lifecycleCopy["ui.hub.lifecycle.archive.body"],
+		'"{name}" will be hidden from the active catalogue. You can restore it from Archived at any time.',
 	);
 	assert.match(
 		details,
@@ -1246,28 +1246,42 @@ test("the prose about a name paints the derived form too", async () => {
 			new RegExp(`onError: \\(\\) => setFailedAction\\("${action}"\\)`),
 			`the ${action} failure reaches the shared alert`,
 		);
-		assert.match(
-			details,
-			new RegExp(`failedAction === "${action}"`),
-			`the ${action} failure selects its own action prose`,
-		);
+		if (action !== "delete") {
+			assert.match(
+				details,
+				new RegExp(`failedAction === "${action}"`),
+				`the ${action} failure selects its own action prose`,
+			);
+		}
 	}
 	/*
-	 * DELIST IS THE CHAIN'S TERMINAL ARM, not a compared branch: it is confirmed
-	 * through the dialog, so the failed attempt is reported and never retried from
-	 * here, and it falls out of the last else. Pinning `failedAction === "delist"`
-	 * would pin a branch that does not exist; the arm's own `"delist" as const` is
-	 * what proves the delist failure reaches the shared alert, which is the claim
-	 * this loop exists to make for every action.
+	 * DELIST BECAME ARCHIVE (recoverable), with restore and permanent delete
+	 * only offered once archived. The lifecycle failures report through the same
+	 * shared alert slot, and the three new arms have their own titles.
 	 */
-	assert.match(details, /setFailedAction\("delist"\)/);
-	assert.match(details, /action: "delist" as const/);
-	// Every action's failure alert has its own title, delist included.
-	for (const action of ["like", "favourite", "download", "delist"]) {
+	for (const action of ["archive", "restore", "delete"]) {
+		assert.match(
+			details,
+			new RegExp(`setFailedAction\\("${action}"\\)`),
+			`the ${action} failure reaches the shared alert`,
+		);
+		if (action !== "delete") {
+			assert.match(
+				details,
+				new RegExp(`failedAction === "${action}"`),
+				`the ${action} failure selects its own action prose`,
+			);
+		}
+	}
+	for (const [action, key] of [
+		["archive", "ui.hub.lifecycle.archive.failed"],
+		["restore", "ui.hub.lifecycle.restore.failed"],
+		["delete", "ui.hub.lifecycle.delete.failed"],
+	]) {
 		assert.match(
 			details,
 			new RegExp(
-				`case "${action}":\\s*return t\\("ui\\.hub\\.detail\\.failure\\.${action}"\\)`,
+				`case "${action}":\\s*return t\\("${key.replace(/\./g, "\\.")}"\\)`,
 			),
 			`the ${action} failure has its own title`,
 		);
@@ -1276,6 +1290,10 @@ test("the prose about a name paints the derived form too", async () => {
 		details,
 		/t\("ui\.hub\.detail\.delist_body", \{ name: agent\.name \}\)/,
 	);
+	assert.match(details, /data-testid="agent-archive"/);
+	assert.match(details, /data-testid="agent-restore"/);
+	assert.match(details, /data-testid="agent-delete"/);
+	assert.match(details, /data-testid="agent-history"/);
 
 	const container = read(
 		"src/renderer/src/features/agent-hub/components/agent-card-container.tsx",

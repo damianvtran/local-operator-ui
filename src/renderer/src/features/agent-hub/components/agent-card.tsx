@@ -10,6 +10,7 @@ import { useState } from "react";
 import { commentAge } from "../comment-age";
 import { hubDisplayName } from "../display-name";
 import { categoryEntry } from "./agent-tags-and-categories";
+import { ArchivedBadge } from "./archived-badge";
 import { hubArt } from "./hub-art";
 import { GalleryItem } from "./hub-directory";
 import { OrgOriginBadge } from "./org-origin-badge";
@@ -161,6 +162,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
 				meta={
 					<span className="flex flex-wrap items-center gap-2 text-meta text-ink-dim">
 						{isOrgRow && <OrgOriginBadge orgName={orgName} />}
+						{agent.archived_at && <ArchivedBadge />}
 						{agent.download_count != null && (
 							<span className="inline-flex items-center gap-1 tabular-nums">
 								<Download aria-hidden="true" className="size-3.5" />

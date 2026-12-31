@@ -23,7 +23,10 @@ import { orgTeamDisplayName } from "../display-name";
 import { useOrgTeamsQuery } from "../hooks/use-org-teams-query";
 import { useTeamPullMutation } from "../hooks/use-team-pull-mutation";
 import { orgRefusalFromError } from "../org-access";
+import { ArchivedBadge } from "./archived-badge";
+import { ArchivedFilter, type ArchivedFilterValue } from "./archived-filter";
 import { DirectorySearch, galleryGrid } from "./hub-directory";
+import { HubItemLifecycleControls } from "./hub-item-lifecycle-controls";
 import { matchingTeams } from "./team-directory";
 import { TeamGalleryItem } from "./team-gallery-item";
 import { buildOrgTeamCatalogue } from "./team-roster-tree";
@@ -85,10 +88,20 @@ const ROSTER_ACTIONS: readonly PublicationAction[] = [
 export const OrgTeamsList: React.FC<{
 	tenantId: string;
 	orgName: string | null;
-}> = ({ tenantId, orgName }) => {
+	role?: string | null;
+	archivedFilter?: ArchivedFilterValue;
+	onArchivedFilterChange?: (value: ArchivedFilterValue) => void;
+}> = ({
+	tenantId,
+	orgName,
+	role = null,
+	archivedFilter = "active",
+	onArchivedFilterChange = () => {},
+}) => {
 	const locale = useI18nLocale();
+	const archivedActive = archivedFilter === "archived";
 	const { teams, isLoading, isFetching, isError, error, refetch } =
-		useOrgTeamsQuery({ tenantId });
+		useOrgTeamsQuery({ tenantId, archived: archivedActive });
 	/* The refusal the read is answered with, when it is one (§2.2). */
 	const refusal = orgRefusalFromError(error);
 	const pull = useTeamPullMutation();
@@ -196,7 +209,7 @@ export const OrgTeamsList: React.FC<{
 			})}
 			data-testid="org-teams"
 		>
-			<div className="mb-3 flex">
+			<div className="mb-3 flex flex-wrap items-center gap-2">
 				<DirectorySearch
 					inputRef={searchRef}
 					value={search}
@@ -204,6 +217,11 @@ export const OrgTeamsList: React.FC<{
 					placeholder={t("ui.hub.pages.teams.search")}
 					aria-label={t("ui.hub.teams.public.search_aria")}
 					data-testid="agent-hub-org-teams-search"
+				/>
+				<ArchivedFilter
+					section="teams"
+					value={archivedFilter}
+					onChange={onArchivedFilterChange}
 				/>
 			</div>
 			{isLoading && (
@@ -336,9 +354,11 @@ export const OrgTeamsList: React.FC<{
 					className="p-4 text-body-sm text-ink-muted"
 					data-testid="org-teams-empty"
 				>
-					{t("ui.hub.teams.org.empty", {
-						org: orgName ?? t("ui.hub.pages.scope.org_unnamed"),
-					})}
+					{archivedActive
+						? t("ui.hub.lifecycle.empty.archived_teams")
+						: t("ui.hub.teams.org.empty", {
+								org: orgName ?? t("ui.hub.pages.scope.org_unnamed"),
+							})}
 				</p>
 			)}
 
@@ -367,28 +387,41 @@ export const OrgTeamsList: React.FC<{
 							<TeamGalleryItem
 								team={team}
 								orgCatalogue={orgCatalogue}
+								meta={(archivedActive || team.archived_at) && <ArchivedBadge />}
 								actions={
-									<Button
-										ref={(node) => {
-											if (node) pullButtons.current.set(team.id, node);
-											else pullButtons.current.delete(team.id);
-										}}
-										variant="tonal"
-										size="sm"
-										onClick={() => handlePull(team)}
-										disabled={pull.isPending}
-										aria-busy={pullingTeamId === team.id}
-										/*
-										 * Match the tile's display name; the node's identity stays the hub's id.
-										 */
-										aria-label={t("ui.hub.pages.teams.add_named", {
-											name: orgTeamDisplayName(team),
-										})}
-									>
-										{pullingTeamId === team.id
-											? t("ui.hub.pages.teams.adding")
-											: t("ui.hub.pages.teams.add")}
-									</Button>
+									<>
+										{!archivedActive && (
+											<Button
+												ref={(node) => {
+													if (node) pullButtons.current.set(team.id, node);
+													else pullButtons.current.delete(team.id);
+												}}
+												variant="tonal"
+												size="sm"
+												onClick={() => handlePull(team)}
+												disabled={pull.isPending}
+												aria-busy={pullingTeamId === team.id}
+												/*
+												 * Match the tile's display name; the node's identity stays the hub's id.
+												 */
+												aria-label={t("ui.hub.pages.teams.add_named", {
+													name: orgTeamDisplayName(team),
+												})}
+											>
+												{pullingTeamId === team.id
+													? t("ui.hub.pages.teams.adding")
+													: t("ui.hub.pages.teams.add")}
+											</Button>
+										)}
+										<HubItemLifecycleControls
+											family="team"
+											scope={{ visibility: "org", tenantId }}
+											itemId={team.id}
+											itemName={orgTeamDisplayName(team)}
+											archived={archivedActive || !!team.archived_at}
+											role={role}
+										/>
+									</>
 								}
 								feedback={
 									failedTeamId === team.id && (

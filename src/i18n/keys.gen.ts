@@ -370,6 +370,7 @@ import enUiHubCard from "./catalogues/en/ui.hub.card.json";
 import enUiHubComments from "./catalogues/en/ui.hub.comments.json";
 import enUiHubDetail from "./catalogues/en/ui.hub.detail.json";
 import enUiHub from "./catalogues/en/ui.hub.json";
+import enUiHubLifecycle from "./catalogues/en/ui.hub.lifecycle.json";
 import enUiHubPages from "./catalogues/en/ui.hub.pages.json";
 import enUiHubTaxonomy from "./catalogues/en/ui.hub.taxonomy.json";
 import enUiHubTeams from "./catalogues/en/ui.hub.teams.json";
@@ -2760,6 +2761,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiHubComments,
 	...enUiHubDetail,
 	...enUiHub,
+	...enUiHubLifecycle,
 	...enUiHubPages,
 	...enUiHubTaxonomy,
 	...enUiHubTeams,
@@ -13326,6 +13328,83 @@ export type MessageParams = {
 	"ui.hub.subscriptions.subscribe_description_blocked_unsourced": undefined;
 	"ui.hub.subscriptions.subscribe_description_unsourced": undefined;
 	"ui.hub.subscriptions.unsupported": undefined;
+	"ui.hub.lifecycle.action.archive": undefined;
+	"ui.hub.lifecycle.action.archive_aria": { name: string };
+	"ui.hub.lifecycle.action.archiving": undefined;
+	"ui.hub.lifecycle.action.delete": undefined;
+	"ui.hub.lifecycle.action.delete_aria": { name: string };
+	"ui.hub.lifecycle.action.deleting": undefined;
+	"ui.hub.lifecycle.action.history": undefined;
+	"ui.hub.lifecycle.action.history_aria": { name: string };
+	"ui.hub.lifecycle.action.restore": undefined;
+	"ui.hub.lifecycle.action.restore_aria": { name: string };
+	"ui.hub.lifecycle.action.restoring": undefined;
+	"ui.hub.lifecycle.archive.body": { name: string };
+	"ui.hub.lifecycle.archive.busy": undefined;
+	"ui.hub.lifecycle.archive.confirm": undefined;
+	"ui.hub.lifecycle.archive.failed": undefined;
+	"ui.hub.lifecycle.archive.title": { name: string };
+	"ui.hub.lifecycle.archived.sign_in": undefined;
+	"ui.hub.lifecycle.badge.archived": undefined;
+	"ui.hub.lifecycle.delete.body": { name: string };
+	"ui.hub.lifecycle.delete.busy": undefined;
+	"ui.hub.lifecycle.delete.confirm": undefined;
+	"ui.hub.lifecycle.delete.failed": undefined;
+	"ui.hub.lifecycle.delete.title": { name: string };
+	"ui.hub.lifecycle.empty.archived_agents.body": undefined;
+	"ui.hub.lifecycle.empty.archived_agents.title": undefined;
+	"ui.hub.lifecycle.empty.archived_skills": undefined;
+	"ui.hub.lifecycle.empty.archived_teams": undefined;
+	"ui.hub.lifecycle.filter.active": undefined;
+	"ui.hub.lifecycle.filter.archived": undefined;
+	"ui.hub.lifecycle.filter.legend": undefined;
+	"ui.hub.lifecycle.history.actor": { actor: string };
+	"ui.hub.lifecycle.history.close": undefined;
+	"ui.hub.lifecycle.history.current": undefined;
+	"ui.hub.lifecycle.history.empty": undefined;
+	"ui.hub.lifecycle.history.failed": undefined;
+	"ui.hub.lifecycle.history.loading": undefined;
+	"ui.hub.lifecycle.history.operation": { operation: string };
+	"ui.hub.lifecycle.history.revision": { revision: string };
+	"ui.hub.lifecycle.history.rollback_action": undefined;
+	"ui.hub.lifecycle.history.rollback_body": { revision: string };
+	"ui.hub.lifecycle.history.rollback_busy": undefined;
+	"ui.hub.lifecycle.history.rollback_confirm": undefined;
+	"ui.hub.lifecycle.history.rollback_failed": undefined;
+	"ui.hub.lifecycle.history.rollback_title": { revision: string };
+	"ui.hub.lifecycle.history.saved": { date: string };
+	"ui.hub.lifecycle.history.select": undefined;
+	"ui.hub.lifecycle.history.title": undefined;
+	"ui.hub.lifecycle.history.title_named": { name: string };
+	"ui.hub.lifecycle.history.version": { version: string };
+	"ui.hub.lifecycle.refusal.already_current_revision": undefined;
+	"ui.hub.lifecycle.refusal.archive_required": undefined;
+	"ui.hub.lifecycle.refusal.generic": undefined;
+	"ui.hub.lifecycle.refusal.insufficient_role": undefined;
+	"ui.hub.lifecycle.refusal.item_archived": undefined;
+	"ui.hub.lifecycle.refusal.not_a_member": undefined;
+	"ui.hub.lifecycle.refusal.not_owner": undefined;
+	"ui.hub.lifecycle.refusal.precondition_required": undefined;
+	"ui.hub.lifecycle.refusal.remote_revision_changed": undefined;
+	"ui.hub.lifecycle.refusal.revision_bundle_unavailable": undefined;
+	"ui.hub.lifecycle.refusal.revision_not_found": undefined;
+	"ui.hub.lifecycle.restore.failed": undefined;
+	"ui.hub.lifecycle.status.archived_agents_scope": { scope: string };
+	"ui.hub.lifecycle.status.archived_skills": { count: number };
+	"ui.hub.lifecycle.status.archived_skills_shared": {
+		count: number;
+		organization: string;
+	};
+	"ui.hub.lifecycle.status.archived_teams_scope": { scope: string };
+	"ui.hub.lifecycle.status.count.archived_agents": {
+		count: number;
+		scope: string;
+	};
+	"ui.hub.lifecycle.status.count.archived_teams": {
+		count: number;
+		scope: string;
+	};
+	"ui.hub.lifecycle.unsupported": undefined;
 	"ui.hub.pages.agent.details": undefined;
 	"ui.hub.pages.agent.preview": { name: string };
 	"ui.hub.pages.browse_aria": undefined;

@@ -65,8 +65,11 @@ import {
 	skillRowInScope,
 	skillSubscribeAct,
 } from "../hub-skill-state";
+import { ArchivedBadge } from "./archived-badge";
+import { ArchivedFilter, type ArchivedFilterValue } from "./archived-filter";
 import { hubArt } from "./hub-art";
 import { DirectorySearch, GalleryItem, galleryGrid } from "./hub-directory";
+import { HubItemLifecycleControls } from "./hub-item-lifecycle-controls";
 import { HubPager } from "./hub-pager";
 import { HubSkillAdoption } from "./hub-skill-adoption";
 import { SkillMarkChip, skillMark, stateSentence } from "./hub-skill-mark";
@@ -120,8 +123,25 @@ export function HubSkillsLibrary({
 	scope,
 	signedIn,
 	accessible = true,
-}: { scope: HubSkillScope; signedIn: boolean; accessible?: boolean }) {
+	archivedFilter = "active",
+	onArchivedFilterChange = () => {},
+	role = null,
+	userId,
+}: {
+	scope: HubSkillScope;
+	signedIn: boolean;
+	accessible?: boolean;
+	archivedFilter?: ArchivedFilterValue;
+	onArchivedFilterChange?: (value: ArchivedFilterValue) => void;
+	role?: string | null;
+	userId?: string;
+}) {
 	useI18nLocale();
+	const archivedActive = archivedFilter === "archived";
+	const lifecycleScope =
+		scope.visibility === "org" && scope.tenantId
+			? ({ visibility: "org", tenantId: scope.tenantId } as const)
+			: ({ visibility: "public" } as const);
 	const id = useId();
 	const [page, setPage] = useState(1);
 	const [filter, setFilter] = useState("");
@@ -150,7 +170,9 @@ export function HubSkillsLibrary({
 	const catalogue = useRemoteSkills(
 		scope,
 		page,
-		accessible && (scope.visibility === "public" || signedIn),
+		accessible &&
+			(archivedActive ? signedIn : scope.visibility === "public" || signedIn),
+		archivedActive,
 	);
 	const supported = hubSkillsSupported(catalogue.data?.contract);
 	const detail = useRemoteSkill(scope, selected, supported && accessible);
@@ -472,16 +494,26 @@ export function HubSkillsLibrary({
 	 * line - like the tab's - would state it as the catalogue's total, silently.
 	 */
 	const totalSkills = catalogue.data?.total ?? scopedRows.length;
-	const countLine = catalogue.error
-		? null
-		: catalogue.isLoading
-			? t("ui.hub.skills.loading")
-			: scope.organization
-				? t("ui.hub.skills.count_shared", {
-						count: totalSkills,
-						organization: scope.organization,
-					})
-				: t("ui.hub.skills.count", { count: totalSkills });
+	const countLine =
+		catalogue.error || (archivedActive && !signedIn)
+			? null
+			: catalogue.isLoading
+				? t("ui.hub.skills.loading")
+				: archivedActive
+					? scope.organization
+						? t("ui.hub.lifecycle.status.archived_skills_shared", {
+								count: totalSkills,
+								organization: scope.organization,
+							})
+						: t("ui.hub.lifecycle.status.archived_skills", {
+								count: totalSkills,
+							})
+					: scope.organization
+						? t("ui.hub.skills.count_shared", {
+								count: totalSkills,
+								organization: scope.organization,
+							})
+						: t("ui.hub.skills.count", { count: totalSkills });
 
 	return (
 		<section className="flex min-w-0 flex-col gap-3" data-hub-skills-library>
@@ -501,6 +533,15 @@ export function HubSkillsLibrary({
 							onChange={(event) => {
 								setFilter(event.target.value);
 								if (selected) selectSkill(null);
+							}}
+						/>
+						<ArchivedFilter
+							section="skills"
+							value={archivedFilter}
+							onChange={(value) => {
+								onArchivedFilterChange(value);
+								selectSkill(null);
+								setPage(1);
 							}}
 						/>
 						{(catalogue.data?.pages ?? 1) > 1 && (
@@ -524,6 +565,14 @@ export function HubSkillsLibrary({
 							</Button>
 						)}
 					</div>
+					{archivedActive && !signedIn && (
+						<p
+							className="text-body-sm text-ink-muted"
+							data-testid="hub-skill-archived-sign-in"
+						>
+							{t("ui.hub.lifecycle.archived.sign_in")}
+						</p>
+					)}
 					{countLine !== null && (
 						<p
 							aria-live="polite"
@@ -573,7 +622,9 @@ export function HubSkillsLibrary({
 									{t(
 										filter
 											? "ui.hub.skills.search_empty"
-											: "ui.hub.skills.remote_empty",
+											: archivedActive
+												? "ui.hub.lifecycle.empty.archived_skills"
+												: "ui.hub.skills.remote_empty",
 									)}
 								</p>
 							)}
@@ -670,6 +721,9 @@ export function HubSkillsLibrary({
 															}}
 															meta={
 																<span className="flex flex-wrap items-center gap-2 text-meta text-ink-dim">
+																	{(archivedActive || row.archived_at) && (
+																		<ArchivedBadge />
+																	)}
 																	{stateSentence(
 																		joined.state,
 																		inventoryUnknown,
@@ -1060,6 +1114,22 @@ export function HubSkillsLibrary({
 											</Button>
 										</div>
 									)}
+									<div
+										className="flex flex-wrap items-center gap-2"
+										data-testid="hub-skill-lifecycle"
+									>
+										<HubItemLifecycleControls
+											family="skill"
+											scope={lifecycleScope}
+											itemId={detail.data.id}
+											itemName={hubDisplayName(detail.data.name)}
+											archived={archivedActive || !!detail.data.archived_at}
+											isOwner={!!userId && detail.data.account_id === userId}
+											role={role}
+											labeled
+											onDeleted={() => selectSkill(null)}
+										/>
+									</div>
 								</>
 							)}
 						/>

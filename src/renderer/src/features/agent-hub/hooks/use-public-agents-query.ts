@@ -28,6 +28,8 @@ export type PublicAgentFilters = {
 	description?: string;
 	sort: PublicAgentSort;
 	order: "asc" | "desc";
+	/** Read the caller's archived rows instead of the active catalogue. */
+	archived?: boolean;
 };
 
 export type PublicAgentSort =
@@ -66,6 +68,7 @@ export const publicAgentKeys = {
 				description: filters.description ?? undefined,
 				sort: filters.sort,
 				order: filters.order,
+				archived: filters.archived === true ? true : undefined,
 			},
 		] as const,
 };
@@ -96,6 +99,7 @@ export const orgAgentKeys = {
 				description: filters.description ?? undefined,
 				sort: filters.sort,
 				order: filters.order,
+				archived: filters.archived === true ? true : undefined,
 			},
 		] as const,
 };
@@ -193,6 +197,7 @@ export const usePublicAgentsQuery = ({
 	description,
 	sort = DEFAULT_PUBLIC_AGENT_SORT,
 	order = "desc",
+	archived = false,
 	tenantId,
 }: UsePublicAgentsQueryParams = {}) => {
 	const filters: PublicAgentFilters = {
@@ -203,6 +208,7 @@ export const usePublicAgentsQuery = ({
 		description,
 		sort,
 		order,
+		...(archived ? { archived: true } : {}),
 	};
 
 	/*
@@ -231,6 +237,7 @@ export const usePublicAgentsQuery = ({
 			if (description) params.description = description;
 			params.sort = sort;
 			params.order = order;
+			if (archived) params.archived = "true";
 
 			const response = tenantId
 				? await listOrgAgents(tenantId, page, perPage, params)

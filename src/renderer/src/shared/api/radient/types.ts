@@ -577,6 +577,9 @@ export type Agent = {
 	 * against a field that is never `"public"`.
 	 */
 	visibility?: "org";
+	/** Set while the row is archived (hidden from active listings). */
+	archived_at?: string;
+	archived_by?: string;
 };
 
 /**
@@ -903,6 +906,8 @@ export type HubTeam = {
 	document_version?: number;
 	created_date: string;
 	updated_at: string;
+	archived_at?: string;
+	archived_by?: string;
 };
 
 export type HubTeamsResult = {
