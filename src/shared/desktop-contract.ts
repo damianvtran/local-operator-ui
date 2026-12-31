@@ -1942,6 +1942,54 @@ const cloudBffSessionId = z
 	.max(128)
 	.regex(/^(?:cloud:)?[A-Za-z0-9_-]+$/);
 
+/*
+ * THE RENDERER'S BOUNDED OPEN RECEIPT (`interactions.receipt`).
+ *
+ * One fire-and-forget POST after a conversation open settles, carrying only
+ * numbers, ids and a closed delivery label -- no conversation content, no
+ * free text. The desktop main process validates it here and forwards it to
+ * `POST /v1/desktop/interactions/receipt`, whose pydantic model refuses the
+ * same shapes; the server appends one `op:"receipt"` row keyed by `streamId`
+ * beside the `op:"switch"` row of the same first-paint open.
+ *
+ * Epoch-ms stamps are bounded to 1e14 (~year 5138) and spans to an hour, so a
+ * clock glitch or a hostile value is refused at the transport before any
+ * socket opens. `clickMs`/`settledMs` are the two anchors the derived
+ * click->painted->settled number needs; the rest ride when observed.
+ */
+const receiptEpochMs = z.number().finite().min(0).max(1e14);
+const receiptSpanMs = z.number().finite().min(0).max(3_600_000);
+const interactionReceiptRequest = z
+	.object({
+		op: z.literal("interactions.receipt"),
+		streamId: z.string().regex(/^[0-9a-f]{32}$/),
+		sessionId,
+		clickMs: receiptEpochMs,
+		settledMs: receiptEpochMs,
+		routedMs: receiptEpochMs.optional(),
+		parsedMs: receiptEpochMs.optional(),
+		paintedMs: receiptEpochMs.optional(),
+		sendableMs: receiptEpochMs.optional(),
+		rendererEntryMs: receiptEpochMs.optional(),
+		mainFetchStartMs: receiptEpochMs.optional(),
+		mainHeadersMs: receiptEpochMs.optional(),
+		mainFirstDataMs: receiptEpochMs.optional(),
+		mainRecordMs: receiptEpochMs.optional(),
+		mainSendMs: receiptEpochMs.optional(),
+		preloadReceiptMs: receiptEpochMs.optional(),
+		mainFoldMs: receiptSpanMs.optional(),
+		mainObserverMs: receiptSpanMs.optional(),
+		mainEmitMs: receiptSpanMs.optional(),
+		preloadReadyMs: receiptSpanMs.optional(),
+		chars: z.number().int().min(0).max(100_000_000).optional(),
+		delivery: z.enum(["direct", "live", "replay"]).optional(),
+	})
+	.strict();
+/** The receipt member of `DesktopRequest`, typed for the payload builder. */
+export type InteractionReceiptRequest = z.infer<
+	typeof interactionReceiptRequest
+>;
+
 const desktopRequestUnion = z.discriminatedUnion("op", [
 	...communityRequestMembers,
 	z.object({ op: z.literal("capabilities") }).strict(),
@@ -3429,6 +3477,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			completionToken: z.string().uuid(),
 		})
 		.strict(),
+	// The renderer's settled open receipt: bounded numbers and ids only.
+	interactionReceiptRequest,
 	// Registry writes and assignments carry desired state, making retries idempotent.
 	z
 		.object({ op: z.literal("tags.list") })
@@ -13934,6 +13984,23 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "POST",
 				body: { completion_token: request.completionToken },
 			};
+		case "interactions.receipt": {
+			// The route's body is snake_case like every route in that module; the
+			// mapping is mechanical (camelCase receipt field -> snake_case body
+			// key) so a new bounded stamp cannot be added to the schema and then
+			// silently dropped on the wire (the server model forbids extras).
+			const { op: _op, streamId, sessionId: session, ...fields } = request;
+			const body: Record<string, unknown> = {
+				stream_id: streamId,
+				session_id: session,
+			};
+			for (const [key, value] of Object.entries(fields)) {
+				if (value !== undefined)
+					body[key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)] =
+						value;
+			}
+			return { path: "/v1/desktop/interactions/receipt", method: "POST", body };
+		}
 		case "tags.list":
 			return { path: "/v1/desktop/tags", method: "GET" };
 		case "tags.replace":
