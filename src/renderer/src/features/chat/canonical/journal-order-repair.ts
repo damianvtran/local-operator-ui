@@ -110,7 +110,12 @@ export function journalRepairPlan(
 			? {
 					...common,
 					op: "sessions.get" as const,
-					...(peer ? { peerJournalSource: true } : {}),
+					// Local authority reconciles only consume journal-order metadata
+					// (`applyJournalOrderMetadata`), so opt into the backend's
+					// coordinate-only fast path (`order_only=1`) to skip building the
+					// full uncondensed transcript. Peer sessions bypass `order_only` on
+					// the server anyway, so omit it there to save query-budget bytes.
+					...(peer ? { peerJournalSource: true } : { orderOnly: true }),
 				}
 			: {
 					...common,

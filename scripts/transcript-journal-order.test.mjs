@@ -560,8 +560,13 @@ const repairDeps = (getState, setState, read) => ({
 	},
 });
 
-test("journal repair seals only IDs the actual endpoint sends, with every inline UI and peer flag", async () => {
-	for (const kind of ["authority", "lookup", "payload"]) {
+test("journal repair seals only IDs the actual endpoint sends, with every inline UI, order_only, and peer flag", async () => {
+	for (const [kind, peer] of [
+		["authority", false],
+		["authority", true],
+		["lookup", true],
+		["payload", true],
+	]) {
 		for (const login of [true, false]) {
 			const backlog = Array.from({ length: 837 }, (_, i) =>
 				String(i).padStart(i % 7 ? 32 : 36, "0"),
@@ -571,7 +576,7 @@ test("journal repair seals only IDs the actual endpoint sends, with every inline
 				kind,
 				"aaaaaaaaaaaa",
 				login,
-				kind !== "authority",
+				peer,
 				"domain-A",
 			);
 			while (sent.length < backlog.length) {
@@ -588,12 +593,197 @@ test("journal repair seals only IDs the actual endpoint sends, with every inline
 					query.has("inline_ui_provider_login"),
 					login && kind !== "lookup",
 				);
+				const expectsOrderOnly = kind === "authority" && !peer;
+				assert.equal(query.has("order_only"), expectsOrderOnly);
+				if (expectsOrderOnly) {
+					assert.equal(query.get("order_only"), "1");
+					assert.ok(
+						path.indexOf("journal_order=1&order_only=1") <
+							path.indexOf("order_ids="),
+						path,
+					);
+				}
+				assert.equal(query.has("peer_journal_source"), peer);
 				assert.deepEqual(query.getAll("order_ids"), orderIds);
 				sent.push(...orderIds);
 			}
 			assert.deepEqual(sent, backlog);
 		}
 	}
+});
+
+test("local authority repair converges identically on order_only=1 minimal snapshots and legacy full snapshots", async () => {
+	const sessionId = "aaaaaaaaaaaa";
+	const buildInitialState = () => {
+		let s = R.applyHistoryPage(R.EMPTY_TRANSCRIPT, {
+			entries: [row("cached-0", undefined, 10), row("cached-1", undefined, 20)],
+			has_more: true,
+			cursor_missing: false,
+		});
+		s = R.applyHistoryPage(s, page([row("tail", 20, 100)]), {
+			authoritative: true,
+		});
+		s = R.appendPendingUser(s, "pending-send", "user send", [], 200);
+		s = R.applyEvent(s, {
+			type: "message_start",
+			message: msg("live-reply", "assistant", "assistant reply"),
+		});
+		return { ...s, orderNeedsReconcile: true };
+	};
+
+	const serverOrdinals = {
+		"cached-0": 1,
+		"cached-1": 5,
+		tail: 20,
+		"pending-send": 21,
+		"live-reply": 22,
+	};
+	const serverEntryTimes = {
+		"cached-0": 10,
+		"cached-1": 20,
+		"pending-send": 200,
+		"live-reply": 201,
+	};
+
+	const runMode = async (mode) => {
+		let state = buildInitialState();
+		const dispatchedPaths = [];
+		const outcome = await R.repairJournalOrder({
+			getTranscript: () => state,
+			isCurrent: () => true,
+			lookupPath: `/v1/desktop/sessions/${sessionId}`,
+			sweep: () => R.journalRepairPlan("authority", sessionId, true, false),
+			read: async (orderIds, kind) => {
+				assert.equal(kind, "authority");
+				const { request } = R.journalRepairPlan(kind, sessionId, true, false);
+				const endpoint = R.desktopEndpoint({ ...request, orderIds });
+				dispatchedPaths.push(endpoint.path);
+				const ordinals = Object.fromEntries(
+					orderIds
+						.filter((id) => Object.hasOwn(serverOrdinals, id))
+						.map((id) => [id, serverOrdinals[id]]),
+				);
+				const entryTimes = Object.fromEntries(
+					orderIds
+						.filter((id) => Object.hasOwn(serverEntryTimes, id))
+						.map((id) => [id, serverEntryTimes[id]]),
+				);
+				if (mode === "order_only") {
+					return {
+						session_id: sessionId,
+						epoch: "ep-1",
+						seq: 4,
+						type: "snapshot",
+						payload: {
+							frontend: {
+								state_version: 2,
+								epoch: "ep-1",
+								sequence: 4,
+								snapshot: {
+									state_version: 2,
+									session_id: sessionId,
+									epoch: "ep-1",
+									sequence: 4,
+								},
+							},
+							history: {
+								entries: [],
+								has_more: false,
+								cursor_missing: false,
+								journal_order_state: "ready",
+								journal_generation: "scope-A",
+								journal_ordinals: ordinals,
+								journal_missing_ids: [],
+								journal_entry_times: entryTimes,
+								reconcile: false,
+							},
+							cold: false,
+							cold_reason: null,
+							attaching: false,
+							temporary: null,
+						},
+					};
+				}
+				// Legacy server: ignores order_only=1 and returns a full snapshot with entries.
+				return {
+					session_id: sessionId,
+					epoch: "ep-1",
+					seq: 4,
+					type: "snapshot",
+					payload: {
+						frontend: {
+							state_version: 2,
+							epoch: "ep-1",
+							sequence: 4,
+							snapshot: {
+								state_version: 2,
+								session_id: sessionId,
+								epoch: "ep-1",
+								sequence: 4,
+								model: "claude-sonnet-4-5",
+								status: "idle",
+							},
+						},
+						history: {
+							entries: [
+								row("cached-0", 1, 10),
+								row("cached-1", 5, 20),
+								row("tail", 20, 100),
+							],
+							has_more: true,
+							cursor_missing: false,
+							journal_order_state: "ready",
+							journal_generation: "scope-A",
+							journal_ordinals: ordinals,
+							journal_missing_ids: [],
+							journal_entry_times: entryTimes,
+						},
+					},
+				};
+			},
+			page: (frame) => frame.payload.history,
+			commit: (frame, revision, orderRead) => {
+				if (R.currentOrderRevision(state) === revision) {
+					state = R.applyJournalOrderMetadata(
+						state,
+						frame.payload.history,
+						orderRead,
+					);
+				}
+			},
+		});
+		return { outcome, state, dispatchedPaths };
+	};
+
+	const fast = await runMode("order_only");
+	const legacy = await runMode("legacy");
+
+	assert.equal(fast.outcome.kind, "complete");
+	assert.equal(legacy.outcome.kind, "complete");
+	assert.equal(fast.dispatchedPaths.length, 1);
+	assert.deepEqual(fast.dispatchedPaths, legacy.dispatchedPaths);
+	assert.ok(
+		fast.dispatchedPaths[0].includes("journal_order=1&order_only=1&order_ids="),
+		fast.dispatchedPaths[0],
+	);
+	assert.deepEqual(
+		fast.outcome.transcript.journalPositions,
+		legacy.outcome.transcript.journalPositions,
+	);
+	assert.deepEqual(ids(fast.outcome.transcript), [
+		"cached-0",
+		"cached-1",
+		"tail",
+		"pending-send",
+		"live-reply",
+	]);
+	assert.deepEqual(
+		ids(fast.outcome.transcript),
+		ids(legacy.outcome.transcript),
+	);
+	assert.equal(fast.outcome.transcript.journalGeneration, "scope-A");
+	assert.equal(fast.outcome.transcript.orderNeedsReconcile, false);
+	assert.deepEqual(R.journalLookupIds(fast.outcome.transcript), []);
 });
 
 test("more than 512 cached identities resolve in bounded same-domain batches; missing IDs do not spin", async () => {
