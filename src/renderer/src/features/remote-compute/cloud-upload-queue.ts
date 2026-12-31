@@ -184,8 +184,10 @@ export function takeQueuedCloudUploads(key: string): File[] {
 	return items;
 }
 
-export function clearQueuedCloudUploads(key: string): void {
-	queues.delete(key);
+export function clearQueuedCloudUploads(key: string | null): void {
+	// A workspace picker may stage files without an admission or draft row.
+	if (key === null) queues.clear();
+	else queues.delete(key);
 	emitQueueChange();
 }
 

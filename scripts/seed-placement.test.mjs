@@ -258,7 +258,8 @@ const bundle = await build({
 						export class UserFacingError extends Error {};
 						export const userFacingMessage = (error) => String(error?.message ?? error);
 						export const desktopResult = (request) => globalThis.__seedRequest(request);
-						export const subscribeDesktopStream = (args, onEvent) => globalThis.__seedSubscribe(args, onEvent);`,
+						export const subscribeDesktopStream = (args, onEvent) => globalThis.__seedSubscribe(args, onEvent);
+						export const sendDesktopDiagnostics = () => {};`,
 					loader: "js",
 					resolveDir: process.cwd(),
 				}));

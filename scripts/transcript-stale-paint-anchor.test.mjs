@@ -437,13 +437,10 @@ for (const plan of [false, true]) {
 		const writes = [];
 		const clamps = [];
 		let y = 0;
+		let secondTop = 1580;
 		const extent = () => {
-			const floor = content.style.minHeight;
-			const height = floor.includes("1580px")
-				? 2180
-				: floor.includes("1400px")
-					? 2000
-					: 1680;
+			const floor = SEND_FLOOR_PREFIX_PX.exec(content.style.minHeight);
+			const height = floor ? Number(floor[1]) + 600 : 1680;
 			if (y > height - 800) {
 				y = height - 800;
 				clamps.push(y);
@@ -476,7 +473,7 @@ for (const plan of [false, true]) {
 				if (this.querySelector('[data-record-id="first"]'))
 					return { ...box, top: 1400 - y };
 				if (this.querySelector('[data-record-id="second"]'))
-					return { ...box, top: 1580 - y };
+					return { ...box, top: secondTop - y };
 				return box;
 			},
 		);
@@ -534,6 +531,13 @@ for (const plan of [false, true]) {
 			if (at === 760) render(next, true);
 			flushFrames(1);
 			frames.push(sample());
+			if (at === 760 && plan) {
+				// Journal order places a previous answer above the already moving
+				// echo. Check the commit itself, not just the next flight frame.
+				secondTop += 320;
+				render([...next.slice(0, -1), answerRecord("late"), next.at(-1)], true);
+				assert.equal(sample(), frames.at(-1), "no reverse frame at handoff");
+			}
 		}
 		assert.deepEqual(clamps, [], `writes ${writes}, frames ${frames}`);
 		assert.equal(frames[0], 380);
@@ -993,6 +997,69 @@ test("a send from distant history measures its prompt before the virtual window 
 		"the measurement itself doesn't move a reader",
 	);
 });
+
+for (const cached of [false, true]) {
+	test(`a pinned ${cached ? "return" : "send"} follows the measured floor without waiting for a column resize`, (t) => {
+		// Model an 800px scrollport, 180px of prompt + short answer and a
+		// prefix that grows when a previous turn omitted from paint arrives.
+		// The pager sees the natural extent first. A floor write may not get a
+		// column observation until the NEXT frame, so never deliver one here.
+		let prefix = 1200;
+		const proto = window.Element.prototype;
+		t.mock.getter(proto, "clientHeight", function () {
+			return this.hasAttribute("data-lo-transcript-scroll") ? 800 : 0;
+		});
+		t.mock.getter(proto, "scrollHeight", function () {
+			if (!this.hasAttribute("data-lo-transcript-scroll")) return 0;
+			const floor = column(this)?.style.minHeight ?? "";
+			const match = SEND_FLOOR_PREFIX_PX.exec(floor);
+			return Math.max(prefix + 180, match ? Number(match[1]) + 600 : 0);
+		});
+		const rect = proto.getBoundingClientRect;
+		t.mock.method(proto, "getBoundingClientRect", function () {
+			const box = rect.call(this);
+			return this.hasAttribute("data-lo-transition-phase") &&
+				this.querySelector('[data-record-id="mine"]')
+				? { ...box, top: prefix }
+				: box;
+		});
+		const mine = userRecord("mine");
+		const reply = answerRecord("reply");
+		const pane = cached
+			? mount([...SHORT, mine, reply], {
+					stale: true,
+					restoredScroll: { pinned: true, sentPrompt: mine.id },
+				})
+			: mount(SHORT);
+		t.after(pane.unmount);
+		if (!cached) pane.confirm({}, [...SHORT, { ...mine, local: true }]);
+		const region = pane.containerRef.current;
+		const promptY = () => prefix - region.scrollTop;
+		assert.equal(promptY(), 200, "first commit");
+
+		prefix += 320;
+		pane.confirm({ stale: false, restoredScroll: null }, [
+			...SHORT,
+			answerRecord("late"),
+			mine,
+			reply,
+		]);
+		assert.equal(promptY(), 200, "history handoff");
+		const entries = region.querySelector("[data-lo-transcript-entries]");
+		prefix += 140;
+		deliverResize([entries]);
+		assert.equal(promptY(), 200, "same delivery as a prefix reflow");
+		act(() => {
+			region.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -120 }));
+			region.scrollTop -= 120;
+			region.dispatchEvent(new window.Event("scroll"));
+		});
+		const away = region.scrollTop;
+		prefix += 90;
+		deliverResize([entries]);
+		assert.equal(region.scrollTop, away, "a real reader departure wins");
+	});
+}
 
 test("a switch back restores the local followup's room through paint and live confirmation", (t) => {
 	__resetPaintCache();

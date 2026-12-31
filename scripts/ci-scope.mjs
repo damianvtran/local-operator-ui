@@ -563,6 +563,7 @@ export const FLAGS = [
 	"pack",
 	"parity",
 	"release_contracts",
+	"rust_companion",
 ];
 
 /**
@@ -585,6 +586,7 @@ export const JOB_FLAGS = {
 	audit: ["audit"],
 	"check-types": ["types"],
 	"release-contracts": ["release_contracts"],
+	"rust-companion": ["rust_companion"],
 	guards: ["unit"],
 	"browser-owner-finish": ["unit"],
 	"bytecode-build": ["bytecode"],
@@ -605,6 +607,7 @@ export const CHECK_HOST_JOB = {
 	audit: "ci-gate",
 	"check-types": "ci-gate",
 	"release-contracts": "ci-gate",
+	"rust-companion": "ci-gate",
 	guards: "ci-gate",
 	"browser-owner-finish": "ci-gate",
 	"bytecode-build": "bytecode-build",
@@ -684,16 +687,17 @@ export const JOB_COMMANDS = {
 	],
 	"check-types": ["pnpm check-types", "pnpm check-edit-diffs"],
 	// Path-scoped release/CI/workflow contracts: only run when workflows,
-	// manifests, build config, or release/CI scripts change.
+	// manifests, build config, or release/CI scripts change. All contract test
+	// files run concurrently in a single `node --test` invocation.
 	"release-contracts": [
 		"node scripts/test-validate-release.mjs",
-		"node --test scripts/test-release-safety.mjs scripts/test-publish-workflow.mjs scripts/test-version-bump-guard.mjs scripts/ci-scope.test.mjs scripts/native-bytecode-artifact.test.mjs",
-		"node --test scripts/mac-build-arch.test.mjs",
-		"node --test scripts/appimage-update-info.test.mjs",
-		"node --test scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs",
-		"node --test scripts/upload-release.test.mjs",
-		"node --test scripts/computer-pack.test.mjs scripts/computer-sign.test.mjs scripts/computer-companion.test.mjs scripts/computer-host.test.mjs",
+		"node --test scripts/test-release-safety.mjs scripts/test-publish-workflow.mjs scripts/test-version-bump-guard.mjs scripts/ci-scope.test.mjs scripts/native-bytecode-artifact.test.mjs scripts/mac-build-arch.test.mjs scripts/appimage-update-info.test.mjs scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs scripts/upload-release.test.mjs scripts/computer-pack.test.mjs scripts/computer-sign.test.mjs scripts/computer-companion.test.mjs",
 		'bash scripts/require-report.sh "Build environment contracts" node scripts/check-build-env.mjs',
+	],
+	// Rust companion crate unit tests: only run when `native/computer/rust/**`
+	// (or workflows/manifest) change.
+	"rust-companion": [
+		"cargo test --locked --manifest-path native/computer/rust/Cargo.toml",
 	],
 	// The guard list, not the suite: a pull request's unit evidence is the
 	// targeted `pnpm test:affected --run --evidence`, chosen from the diff.
@@ -747,6 +751,8 @@ export const FLAG_REASONS = {
 		"a source the condense parity pin declares in its own `modelSources` or `sources` (the model files it bundles and the suites it harvests shape literals from), the pin's fixture, manifest and generator inputs, or a file in the model's own directory `src/renderer/src/features/chat/canonical/` (a module added beside the model is a source the next regeneration names)",
 	release_contracts:
 		"a workflow (`.github/**`), install manifest/lockfile (`package.json` non-bump, `pnpm-lock.yaml`, `pnpm-workspace.yaml`), build config (`electron.vite.config.js`, `scripts/vite-plugins/**`, `build/**`), release/CI/contract script, or an unrecognised path (fail-open)",
+	rust_companion:
+		"a path under `native/computer/rust/**`, a non-bump `package.json` edit, or `.github/**` (every flag is true there)",
 };
 
 /** A flag could not be rendered as `true`/`false`. See `flagValue`. */
@@ -935,6 +941,9 @@ export function flagsFor(categories, paths, releaseBump) {
 	);
 	const release_contracts =
 		manifest || cats.has(CAT_LOCK) || releaseContractsPaths;
+	const rust_companion =
+		manifest ||
+		[...pathSet].some((path) => path.startsWith("native/computer/rust/"));
 
 	return {
 		lint: live,
@@ -950,6 +959,7 @@ export function flagsFor(categories, paths, releaseBump) {
 		audit: manifest || cats.has(CAT_LOCK),
 		pack: live,
 		release_contracts,
+		rust_companion,
 		release_bump: false,
 	};
 }

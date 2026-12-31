@@ -620,6 +620,7 @@ export function normalizeCloudSession(
 export function normalizeCloudSessionList(raw: unknown): {
 	sessions: CloudSessionSummary[];
 	nextCursor: string | null;
+	partial: boolean;
 } {
 	const body = asRecord(unwrapCloudBody(raw));
 	const arr = Array.isArray(body?.summaries)
@@ -630,17 +631,27 @@ export function normalizeCloudSessionList(raw: unknown): {
 				? (body?.items as unknown[])
 				: Array.isArray(raw)
 					? (raw as unknown[])
-					: [];
+					: null;
 	const sessions: CloudSessionSummary[] = [];
-	for (const entry of arr) {
+	for (const entry of arr ?? []) {
 		const s = normalizeCloudSession(entry);
 		if (s) sessions.push(s);
 	}
+	const cursor = body?.next_cursor ?? body?.nextCursor;
+	const nextCursor = asStr(cursor);
 	return {
 		sessions,
-		nextCursor:
-			(body ? (asStr(body.next_cursor) ?? asStr(body.nextCursor)) : null) ??
-			null,
+		nextCursor: nextCursor && nextCursor.length <= 512 ? nextCursor : null,
+		// Losing a malformed row or cursor is not proof of a deletion.
+		partial:
+			!arr ||
+			sessions.length !== arr.length ||
+			(cursor != null &&
+				cursor !== "" &&
+				(!nextCursor || nextCursor.length > 512)) ||
+			body?.truncated === true ||
+			body?.degraded === true ||
+			body?.partial === true,
 	};
 }
 

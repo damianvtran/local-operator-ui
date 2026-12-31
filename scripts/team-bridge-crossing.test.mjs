@@ -22,6 +22,7 @@ import { test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 	url: "http://localhost/",
@@ -89,9 +90,10 @@ export { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 	bundle: true,
 	platform: "node",
 	format: "cjs",
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	loader: { ".css": "empty", ".png": "dataurl" },
 	define: { "import.meta.env": "{}" },
-	external: ["react", "react-dom"],
 	tsconfig: "tsconfig.app.json",
 	write: false,
 	logLevel: "silent",
@@ -112,7 +114,10 @@ function mountNode(element) {
 	document.body.appendChild(host);
 	const root = createRoot(host);
 	const qc = new m.QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	act(() => {
 		root.render(
@@ -2962,7 +2967,10 @@ test("Wave 1 remediation: empty candidateTenants vs undefined, declineTenantId p
 	document.body.appendChild(host);
 	const root = createRoot(host);
 	const qc = new m.QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	const tenantA = {
 		tenant_id: "ten_a",

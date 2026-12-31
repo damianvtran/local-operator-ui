@@ -418,6 +418,8 @@ export type ScrollPagingHandle = {
 	 * alone is what makes "the clock is the only thing left" decidable.
 	 */
 	followingTail: () => boolean;
+	/** Let the existing scroll owner apply a measured change above the prompt. */
+	syncTailLayout: (promptShift?: number) => void;
 	/**
 	 * Acknowledge a write to the scroller's offset that THIS HOOK did not make,
 	 * so the `scroll` event it fires is read as our own motion rather than as
@@ -862,6 +864,7 @@ export function useScrollPaging({
 	 * could not claim (the browser's anchoring shift, -661 vs our -606).
 	 */
 	const flying = useRef(false);
+	const shiftEcho = useRef<((delta: number) => void) | undefined>(undefined);
 	const reserveLocked = useRef(false);
 	const reserveView = useRef({ sessionKey, viewEpoch, cached: false });
 	const [compactStartSlot, setCompactStartSlot] = useState(false);
@@ -2205,25 +2208,29 @@ export function useScrollPaging({
 		return clearSuspendedPin;
 	}, [sessionKey, viewEpoch, clearSuspendedPin]);
 
+	// Share the same ownership checks for React, resize delivery and a late
+	// send-floor measurement. writeLayout also checks undispatched travel.
+	const syncTailLayout = useCallback(
+		(promptShift = 0) => {
+			if (navigating.current) return;
+			if (flying.current) {
+				if (promptShift) shiftEcho.current?.(promptShift);
+			} else if (pinnedRef.current) writeLayout("tail");
+		},
+		[writeLayout],
+	);
+
 	// Pre-paint tail snap on mount, view switches, content appearance, and row
 	// arrivals — strictly dependency-scoped so per-token streaming renders never
 	// force layout inside an unconditional commit effect.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: intentionally triggered on view/content/row changes only
-	useLayoutEffect(() => {
-		const el = containerRef.current;
-		if (!el || !pinnedRef.current || flying.current || navigating.current) {
-			return;
-		}
-		// `writeLayout` owns the departure race guard and the no-op skip.
-		writeLayout("tail");
-	}, [
-		containerRef,
+	useLayoutEffect(syncTailLayout, [
 		sessionKey,
 		viewEpoch,
 		rowCount,
 		hiddenRows,
 		contentKey,
-		writeLayout,
+		syncTailLayout,
 	]);
 
 	const hasOpeningRows = rowCount > 0;
@@ -2372,9 +2379,10 @@ export function useScrollPaging({
 				publishStart(false);
 				clearReaderSettle();
 			},
-			setFlight: (active) => {
+			setFlight: (active, shift) => {
 				if (active) clearSuspendedPin();
 				flying.current = active;
+				shiftEcho.current = shift;
 				// Re-check backfill when scroll-to-tail finishes: a penultimate eased
 				// frame can round scrollTop to the tail while `flying` is still true,
 				// so the final write emits no scroll event after landing.
@@ -3021,8 +3029,7 @@ export function useScrollPaging({
 			// Follow the live tail without a commit (a streamed token changes the
 			// content's size and nothing else). `writeLayout` yields to a reader
 			// the compositor has already moved; see its departure race guard.
-			if (pinnedRef.current && !flying.current && !navigating.current)
-				writeLayout("tail");
+			syncTailLayout();
 			correctAnchor();
 			if (startVisit.current || visitedStart.current) {
 				observeStart(el, distanceFromTop(el), "resize");
@@ -3038,7 +3045,7 @@ export function useScrollPaging({
 		observeStart,
 		schedule,
 		contentKey,
-		writeLayout,
+		syncTailLayout,
 	]);
 
 	// Geometry the policy reads can change without any event at all — a durable
@@ -3266,6 +3273,7 @@ export function useScrollPaging({
 		requestOlder,
 		mayAutoWalk,
 		followingTail,
+		syncTailLayout,
 		acknowledgeOwnWrite,
 	};
 }

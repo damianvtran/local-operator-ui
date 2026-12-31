@@ -50,7 +50,7 @@ async function importBundle(result, label) {
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/main/desktop-transport"; export * from "./src/main/desktop-ipc"; export * from "./src/main/viewer-record"; export * from "./src/main/picker-directory"; export * from "./src/main/supplement-mounts"; export * from "./src/shared/supplement-frame-url"; export {desktopRequestByteBudget, desktopRequestDeadlineMs, desktopRequestDeadlineDetail, DESKTOP_DEADLINE_EXCEEDED_CODE, MAX_DESKTOP_REQUEST_BYTES, MAX_DESKTOP_ENVELOPE_BYTES, MAX_DESKTOP_ENVELOPE_OVERHEAD_BYTES, DESKTOP_REQUEST_TOO_LARGE_DETAIL, desktopEndpoint, desktopRequestSchema} from "./src/shared/desktop-contract"; export { desktopResult } from "./src/renderer/src/shared/api/local-operator/desktop-api"; export { refusalDetail, jobCancelNotFoundCopy } from "./src/renderer/src/features/chat/components/run-details/job-controls-model"; export { requestDesktopMediaOutcome } from "./src/main/desktop-media"; export { DESKTOP_REFUSAL_CODE } from "./src/shared/desktop-contract";',
+			'export * from "./src/main/desktop-transport"; export * from "./src/main/desktop-ipc"; export * from "./src/main/viewer-record"; export * from "./src/main/picker-directory"; export * from "./src/main/supplement-mounts"; export * from "./src/shared/supplement-frame-url"; export {desktopRequestByteBudget, desktopRequestDeadlineMs, desktopRequestDeadlineDetail, DESKTOP_DEADLINE_EXCEEDED_CODE, MAX_DESKTOP_REQUEST_BYTES, MAX_DESKTOP_ENVELOPE_BYTES, MAX_DESKTOP_ENVELOPE_OVERHEAD_BYTES, DESKTOP_REQUEST_TOO_LARGE_DETAIL, desktopEndpoint, desktopRequestSchema} from "./src/shared/desktop-contract"; export { desktopResult } from "./src/renderer/src/shared/api/local-operator/desktop-api"; export { refusalDetail, jobCancelNotFoundCopy } from "./src/renderer/src/features/chat/components/run-details/job-controls-model"; export { requestDesktopMediaOutcome } from "./src/main/desktop-media"; export { DESKTOP_REFUSAL_CODE } from "./src/shared/desktop-contract"; export { dropHeadlessOpenReceipt } from "./src/main/desktop-ipc";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -91,6 +91,7 @@ const {
 	SupplementFrameMounts,
 	supplementMountUrl,
 	guardForegroundReceipts,
+	dropHeadlessOpenReceipt,
 	desktopEndpoint,
 	rememberPickedDirectory,
 	withRememberedDirectory,
@@ -5305,4 +5306,80 @@ test("sessions.get orderOnly pairs strictly with journalOrder and serializes bef
 			`${JSON.stringify(request)} -> ${path}`,
 		);
 	}
+});
+
+test("interactions.receipt maps to the server route and is dropped only in headless launches", () => {
+	const request = {
+		op: "interactions.receipt",
+		streamId: "a".repeat(32),
+		sessionId: "123456abcdef",
+		clickMs: 1700000000000,
+		settledMs: 1700000000120.5,
+		parsedMs: 1700000000080,
+		mainFoldMs: 12.3,
+		chars: 4096,
+		delivery: "live",
+	};
+	assert.equal(jobsCancelSchema.safeParse(request).success, true);
+	assert.deepEqual(desktopEndpoint(request), {
+		path: "/v1/desktop/interactions/receipt",
+		method: "POST",
+		body: {
+			stream_id: "a".repeat(32),
+			session_id: "123456abcdef",
+			click_ms: 1700000000000,
+			settled_ms: 1700000000120.5,
+			parsed_ms: 1700000000080,
+			main_fold_ms: 12.3,
+			chars: 4096,
+			delivery: "live",
+		},
+	});
+	// The same strict schema refuses text fields, unknown keys, bad ids and
+	// non-finite/unbounded numbers before any socket opens.
+	for (const bad of [
+		{ ...request, streamId: "A".repeat(32) },
+		{ ...request, sessionId: "not-a-session" },
+		{ ...request, text: "conversation" },
+		{ ...request, clickMs: Number.NaN },
+		{ ...request, clickMs: Number.POSITIVE_INFINITY },
+		{ ...request, clickMs: 1e15 },
+		{ ...request, mainFoldMs: -1 },
+		{ ...request, chars: 1.5 },
+		{ ...request, delivery: "free text" },
+		{
+			op: "interactions.receipt",
+			streamId: "a".repeat(32),
+			sessionId: "123456abcdef",
+		},
+	]) {
+		assert.equal(
+			jobsCancelSchema.safeParse(bad).success,
+			false,
+			`${JSON.stringify(bad)} must be refused`,
+		);
+	}
+	assert.equal(
+		dropHeadlessOpenReceipt(request, { headless: true, optedIn: false }),
+		true,
+	);
+	assert.equal(
+		dropHeadlessOpenReceipt(request, { headless: true, optedIn: true }),
+		false,
+	);
+	assert.equal(
+		dropHeadlessOpenReceipt(request, { headless: false, optedIn: false }),
+		false,
+	);
+	assert.equal(
+		dropHeadlessOpenReceipt(
+			{ op: "capabilities" },
+			{ headless: true, optedIn: false },
+		),
+		false,
+	);
+	assert.equal(
+		dropHeadlessOpenReceipt(null, { headless: true, optedIn: false }),
+		false,
+	);
 });

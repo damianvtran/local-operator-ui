@@ -72,6 +72,7 @@ import { test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 /*
  * ONE ZONE FOR THE WHOLE FILE, set before anything formats a date. The day
@@ -170,10 +171,10 @@ const bundle = await build({
 	bundle: true,
 	format: "cjs",
 	platform: "node",
-	external: ["react", "react-dom"],
+	packages: "external",
 	loader: { ".css": "empty" },
 	tsconfig: "tsconfig.app.json",
-	plugins: [chatSidebarStub],
+	plugins: [chatSidebarStub, ...fastTestBundlePlugins()],
 	write: false,
 });
 const compiledPath = `${process.cwd()}/scripts/team-bridge-owner-audit-render-runtime.cjs`;
@@ -492,7 +493,10 @@ async function renderView(element) {
 	document.body.append(host);
 	const root = createRoot(host);
 	const client = new m.QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	function RouteProbe() {
 		const { pathname, search } = m.useLocation();
@@ -3215,7 +3219,14 @@ test("a channel renders byte-identically with the audit props omitted", async ()
 	const markup = renderToStaticMarkup(
 		h(
 			m.QueryClientProvider,
-			{ client: new m.QueryClient() },
+			{
+				client: new m.QueryClient({
+					defaultOptions: {
+						queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+						mutations: { gcTime: Number.POSITIVE_INFINITY },
+					},
+				}),
+			},
 			h(m.TeamBridgeMessageList, {
 				messages: [
 					channelMessage(

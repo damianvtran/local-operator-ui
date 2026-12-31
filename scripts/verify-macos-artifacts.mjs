@@ -16,7 +16,7 @@ import { spawn, spawnSync } from "node:child_process";
  * Every check is a hard failure: a release that cannot be opened is worse than a
  * release that is late.
  *
- * Usage: node scripts/verify-macos-artifacts.mjs [--dist dist] [--app path] [--dmg path] [--jobs N]
+ * Usage: node scripts/verify-macos-artifacts.mjs [--dist dist] [--app path] [--dmg path] [--jobs N] [--only-zip | --only-dmg] [--skip-unpacked-app]
  * Exit: 0 when every check passes, 1 otherwise (including when an artifact is missing).
  */
 import {
@@ -2099,6 +2099,9 @@ function parseArgs(argv) {
 		app: null,
 		dmg: null,
 		jobs: parseJobsValue(process.env.LOCAL_OPERATOR_UI_VERIFY_JOBS),
+		onlyZip: false,
+		onlyDmg: false,
+		skipUnpackedApp: false,
 		workerKind: null,
 		workerPath: null,
 		jsonOut: null,
@@ -2108,6 +2111,9 @@ function parseArgs(argv) {
 		if (argv[index] === "--app") args.app = argv[index + 1];
 		if (argv[index] === "--dmg") args.dmg = argv[index + 1];
 		if (argv[index] === "--jobs") args.jobs = parseJobsValue(argv[index + 1]);
+		if (argv[index] === "--only-zip") args.onlyZip = true;
+		if (argv[index] === "--only-dmg") args.onlyDmg = true;
+		if (argv[index] === "--skip-unpacked-app") args.skipUnpackedApp = true;
 		if (argv[index] === "--worker-kind") args.workerKind = argv[index + 1];
 		if (argv[index] === "--worker-path") args.workerPath = argv[index + 1];
 		if (argv[index] === "--json-out") args.jsonOut = argv[index + 1];
@@ -2294,26 +2300,115 @@ function printVerificationReport(results, log) {
 	return { ok, results };
 }
 
+/**
+ * Resolve which artifact targets to verify and which post-container metadata
+ * checks apply for a verification invocation.
+ *
+ * Modes:
+ * - Default (`onlyZip=false, onlyDmg=false`): verifies unpacked `.app`(s),
+ *   `.dmg`(s), `.zip`(s), and `finalMetadataChecks`. When `skipUnpackedApp` is
+ *   set and BOTH `.dmg` and `.zip` containers are present (and no explicit
+ *   `--app` was requested), skips the intermediate unpacked `dist/mac/*.app`
+ *   bundle because both final shipped containers run the complete `createCheckApp`
+ *   suite (with stricter architecture cross-checks) on the actual shipped bytes.
+ * - `--only-zip`: verifies ONLY `.zip` containers (designed to overlap with
+ *   `notarize-dmg` while Apple Notary Service processes the `.dmg`). Defers
+ *   `finalMetadataChecks` until after `notarize-dmg` rewrites post-staple hashes.
+ * - `--only-dmg`: verifies ONLY `.dmg` containers plus `finalMetadataChecks`
+ *   over both `.dmg` and `.zip` containers (and enforces `final-zip-required`).
+ */
+function resolveVerificationPlan({
+	dist = "dist",
+	app = null,
+	dmg = null,
+	onlyZip = false,
+	onlyDmg = false,
+	skipUnpackedApp = false,
+}) {
+	if (onlyZip && onlyDmg) {
+		return {
+			problems: ["--only-zip and --only-dmg are mutually exclusive"],
+			items: [],
+			dmgPaths: [],
+			zipPaths: [],
+			checkMetadata: false,
+		};
+	}
+	const discovered = discoverArtifacts(dist);
+	const zipPaths = discovered.zips ?? [];
+	const dmgPaths = dmg ? [dmg] : discovered.dmgs;
+	const rawAppPaths = app ? [app] : discovered.apps;
+
+	const problems = [];
+	for (const error of discovered.errors) {
+		problems.push(`An artifact under ${dist} could not be read: ${error}`);
+	}
+
+	if (onlyZip) {
+		if (zipPaths.length === 0)
+			problems.push(`No update ZIP found under ${dist}`);
+		return {
+			problems,
+			items: zipPaths.map((path) => ({ kind: "zip", path })),
+			dmgPaths,
+			zipPaths,
+			checkMetadata: false,
+		};
+	}
+
+	if (onlyDmg) {
+		if (dmgPaths.length === 0)
+			problems.push(`No disk image found under ${dist}`);
+		return {
+			problems,
+			items: dmgPaths.map((path) => ({ kind: "dmg", path })),
+			dmgPaths,
+			zipPaths,
+			checkMetadata: !app && !dmg,
+		};
+	}
+
+	const dropIntermediateApp =
+		skipUnpackedApp && !app && dmgPaths.length > 0 && zipPaths.length > 0;
+	const appPaths = dropIntermediateApp ? [] : rawAppPaths;
+
+	if (!dropIntermediateApp && appPaths.length === 0)
+		problems.push(`No packaged app found under ${dist}`);
+	if (dmgPaths.length === 0) problems.push(`No disk image found under ${dist}`);
+
+	return {
+		problems,
+		items: [
+			...appPaths.map((path) => ({ kind: "app", path })),
+			...dmgPaths.map((path) => ({ kind: "dmg", path })),
+			...zipPaths.map((path) => ({ kind: "zip", path })),
+		],
+		dmgPaths,
+		zipPaths,
+		checkMetadata: !app && !dmg,
+	};
+}
+
 export function verifyArtifacts({
 	dist = "dist",
 	app = null,
 	dmg = null,
+	onlyZip = false,
+	onlyDmg = false,
+	skipUnpackedApp = false,
 	run = spawnRunner,
 	log = console.log,
 } = {}) {
-	const discovered = discoverArtifacts(dist);
-	const appPaths = app ? [app] : discovered.apps;
-	const dmgPaths = dmg ? [dmg] : discovered.dmgs;
-
-	const problems = [];
-	if (appPaths.length === 0)
-		problems.push(`No packaged app found under ${dist}`);
-	if (dmgPaths.length === 0) problems.push(`No disk image found under ${dist}`);
-	for (const error of discovered.errors) {
-		problems.push(`An artifact under ${dist} could not be read: ${error}`);
-	}
-	if (problems.length > 0) {
-		for (const problem of problems) log(problem);
+	const plan = resolveVerificationPlan({
+		dist,
+		app,
+		dmg,
+		onlyZip,
+		onlyDmg,
+		skipUnpackedApp,
+	});
+	if (plan.problems.length > 0) {
+		for (const problem of plan.problems) log(problem);
 		return { ok: false, results: [] };
 	}
 
@@ -2328,22 +2423,18 @@ export function verifyArtifacts({
 	 * there is.
 	 */
 	const results = [];
-	for (const appPath of appPaths) {
-		const item = verifySingleItem({ kind: "app", path: appPath, run, log });
+	for (const entry of plan.items) {
+		const item = verifySingleItem({
+			kind: entry.kind,
+			path: entry.path,
+			run,
+			log,
+		});
 		if (item.missing) return { ok: false, results: [] };
 		results.push(...item.results);
 	}
-	for (const dmgPath of dmgPaths) {
-		const item = verifySingleItem({ kind: "dmg", path: dmgPath, run, log });
-		if (item.missing) return { ok: false, results: [] };
-		results.push(...item.results);
-	}
-	for (const zip of discovered.zips ?? []) {
-		const item = verifySingleItem({ kind: "zip", path: zip, run, log });
-		results.push(...item.results);
-	}
-	if (!app && !dmg) {
-		if (!discovered.zips?.length)
+	if (plan.checkMetadata) {
+		if (!plan.zipPaths.length)
 			results.push({
 				id: "final-zip-required",
 				passed: false,
@@ -2351,7 +2442,7 @@ export function verifyArtifacts({
 				output: "No ZIP found",
 			});
 		results.push(
-			...finalMetadataChecks(dist, [...dmgPaths, ...(discovered.zips ?? [])]),
+			...finalMetadataChecks(dist, [...plan.dmgPaths, ...plan.zipPaths]),
 		);
 	}
 
@@ -2450,36 +2541,39 @@ export async function verifyArtifactsParallel({
 	dist = "dist",
 	app = null,
 	dmg = null,
+	onlyZip = false,
+	onlyDmg = false,
+	skipUnpackedApp = false,
 	jobs = 1,
 	log = console.log,
 	scriptPath = fileURLToPath(import.meta.url),
 	hostArch = hostArchitecture(),
 } = {}) {
-	const discovered = discoverArtifacts(dist);
-	const appPaths = app ? [app] : discovered.apps;
-	const dmgPaths = dmg ? [dmg] : discovered.dmgs;
-	const zipPaths = discovered.zips ?? [];
-
-	const problems = [];
-	if (appPaths.length === 0)
-		problems.push(`No packaged app found under ${dist}`);
-	if (dmgPaths.length === 0) problems.push(`No disk image found under ${dist}`);
-	for (const error of discovered.errors) {
-		problems.push(`An artifact under ${dist} could not be read: ${error}`);
-	}
-	if (problems.length > 0) {
-		for (const problem of problems) log(problem);
+	const plan = resolveVerificationPlan({
+		dist,
+		app,
+		dmg,
+		onlyZip,
+		onlyDmg,
+		skipUnpackedApp,
+	});
+	if (plan.problems.length > 0) {
+		for (const problem of plan.problems) log(problem);
 		return { ok: false, results: [] };
 	}
 
-	const items = [
-		...appPaths.map((path) => ({ kind: "app", path })),
-		...dmgPaths.map((path) => ({ kind: "dmg", path })),
-		...zipPaths.map((path) => ({ kind: "zip", path })),
-	];
+	const { items, dmgPaths, zipPaths, checkMetadata } = plan;
 	const concurrency = Math.max(1, Math.min(parseJobsValue(jobs), items.length));
 	if (concurrency <= 1) {
-		return verifyArtifacts({ dist, app, dmg, log });
+		return verifyArtifacts({
+			dist,
+			app,
+			dmg,
+			onlyZip,
+			onlyDmg,
+			skipUnpackedApp,
+			log,
+		});
 	}
 
 	const MAX_CAPTURE_BYTES = 16 * 1024;
@@ -2687,7 +2781,7 @@ export async function verifyArtifactsParallel({
 			if (output.missing) return { ok: false, results: [] };
 			results.push(...(output.results ?? []));
 		}
-		if (!app && !dmg) {
+		if (checkMetadata) {
 			if (!zipPaths.length)
 				results.push({
 					id: "final-zip-required",
@@ -2709,6 +2803,10 @@ export async function verifyArtifactsParallel({
 // pass — a failing gate becoming a passing one.
 if (isEntryPoint(import.meta.url)) {
 	const args = parseArgs(process.argv.slice(2));
+	if (args.onlyZip && args.onlyDmg) {
+		console.error("Error: --only-zip and --only-dmg are mutually exclusive.");
+		process.exit(2);
+	}
 	const workerFlags = [args.workerKind, args.workerPath, args.jsonOut];
 	if (workerFlags.some(Boolean)) {
 		if (!workerFlags.every(Boolean)) {

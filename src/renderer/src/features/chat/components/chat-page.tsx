@@ -2678,6 +2678,12 @@ function SessionPanel({
 		const key = paneDraftKey(draftKey, sessionId, store.drafts);
 		if (!key) return false;
 		const previous = store.drafts[key];
+		// File encoding and the validation window both precede admission. Do not
+		// rebind a held Cloud press (including an unborn draft) after sign-out.
+		const staleCloudPress = () =>
+			(isCloudSessionPane || previous?.computeTarget?.kind === "cloud") &&
+			store.cloudAccessGeneration !==
+				useCanonicalSessionsStore.getState().cloudAccessGeneration;
 		/*
 		 * THE ANSWER TO A PRESS THIS SCREEN CANNOT TAKE YET, in the app's own words and
 		 * register, chosen by the one rule (`pressLockCopy`). Both refusals below use
@@ -2925,6 +2931,7 @@ function SessionPanel({
 				remoteOwned,
 				imageRefs,
 			});
+			if (staleCloudPress()) return false;
 			/*
 			 * An attachment the send could not read, reported before admission for the
 			 * same reason as the budget refusal below: the file is not in the message
@@ -3292,6 +3299,7 @@ function SessionPanel({
 				} finally {
 					queuedSend.current = false;
 				}
+				if (staleCloudPress()) return false;
 				if (outcome !== "ready") {
 					if (outcome === "failed") {
 						setSendError(
@@ -3391,7 +3399,7 @@ function SessionPanel({
 					admitSeam,
 				),
 			);
-			if (!id) return false;
+			if (!id || staleCloudPress()) return false;
 			/*
 			 * The composer's own attachments, written to the Files panel here because
 			 * this is the only place they exist. They are NOT on the wire: a canonical

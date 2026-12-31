@@ -103,6 +103,7 @@ const CHECK_STEP_ID = {
 	audit: "check_audit",
 	"check-types": "check_types",
 	"release-contracts": "check_release_contracts",
+	"rust-companion": "check_rust_companion",
 	guards: "check_guards",
 	"browser-owner-finish": "check_browser_owner_finish",
 };
@@ -2529,6 +2530,21 @@ test("A18: this suite is wired into a CI step and the desktop list", () => {
 		classify(["some-new-root-config.toml"]).release_contracts,
 		true,
 		"unrecognised paths fail open to run release contracts",
+	);
+	assert.equal(
+		classify(["scripts/ci-scope.mjs"]).rust_companion,
+		false,
+		"non-Rust script edits skip compiling/testing the Rust companion crate",
+	);
+	assert.equal(
+		classify(["native/computer/rust/src/main.rs"]).rust_companion,
+		true,
+		"Rust companion edits trigger rust_companion",
+	);
+	assert.equal(
+		classify([".github/workflows/ci.yml"]).rust_companion,
+		true,
+		"workflow edits always run rust_companion",
 	);
 	// Defect (PR #2181 round 1, BLOCKER-1): any workflow job that uses
 	// `sparse-checkout` AND runs `pnpm install` must check out every patch

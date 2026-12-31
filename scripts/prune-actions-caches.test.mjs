@@ -62,6 +62,28 @@ test("cacheFamily normalizes hashes, SHAs, and stable/prerelease Electron versio
 		),
 		"macos-bundled-runtime-v1",
 	);
+	assert.equal(
+		cacheFamily(
+			"macos-computer-companion-v1-0123456789abcdef0123456789abcdef01234567",
+		),
+		"macos-computer-companion-v1",
+	);
+	assert.equal(
+		cacheFamily(
+			"windows-computer-companion-v1-0123456789abcdef0123456789abcdef01234567",
+		),
+		"windows-computer-companion-v1",
+	);
+	assert.equal(
+		cacheFamily(
+			"linux-computer-companion-v1-0123456789abcdef0123456789abcdef01234567",
+		),
+		"linux-computer-companion-v1",
+	);
+	assert.equal(
+		cacheFamily("electron-runtime-Windows-X64-45.1.0-dual-arch"),
+		"electron-runtime-Windows-X64-dual-arch",
+	);
 	assert.equal(isTagRef("refs/tags/v0.65.0"), true);
 	assert.equal(isTagRef("refs/heads/refs/tags/v0.65.0"), true);
 	assert.equal(isTagRef("refs/heads/main"), false);
@@ -219,18 +241,42 @@ test("CLI parser and planCachePrune reject NaN, negative, non-integer, and missi
 	assert.throws(() => planCachePrune([], { nowMs: NOW, keepMainPerFamily: 0 }));
 });
 
-test("expectedReleaseCacheKeys and planReleaseCacheWarming compute exact LF/CRLF keys and skip warm platforms (B2, M4)", () => {
+test("expectedReleaseCacheKeys and planReleaseCacheWarming compute exact LF/CRLF/tree keys and skip warm platforms (B2, M4)", () => {
 	const expected = expectedReleaseCacheKeys();
-	assert.equal(expected.macos.length, 3);
-	assert.equal(expected.windows.length, 3);
-	assert.equal(expected.linux.length, 3);
+	assert.equal(expected.macos.length, 4);
+	assert.equal(expected.windows.length, 4);
+	assert.equal(expected.linux.length, 4);
+	assert.ok(
+		expected.macos.some((k) =>
+			/^macos-computer-companion-v1-[0-9a-f]{40}$/.test(k),
+		),
+		"macos expected keys must include macos-computer-companion-v1-<tree>",
+	);
+	assert.ok(
+		expected.windows.some((k) =>
+			/^electron-runtime-Windows-X64-.+-dual-arch$/.test(k),
+		),
+		"windows expected keys must include dual-arch Electron runtime",
+	);
+	assert.ok(
+		expected.windows.some((k) =>
+			/^windows-computer-companion-v1-[0-9a-f]{40}$/.test(k),
+		),
+		"windows expected keys must include windows-computer-companion-v1-<tree>",
+	);
+	assert.ok(
+		expected.linux.some((k) =>
+			/^linux-computer-companion-v1-[0-9a-f]{40}$/.test(k),
+		),
+		"linux expected keys must include linux-computer-companion-v1-<tree>",
+	);
 	// LF and CRLF hashes of pnpm-lock.yaml must differ on a multi-line file.
 	assert.notEqual(
 		computeGitHubHashFiles(["pnpm-lock.yaml"], { crlf: false }),
 		computeGitHubHashFiles(["pnpm-lock.yaml"], { crlf: true }),
 	);
 
-	// All 9 keys present on refs/heads/main -> zero warmers needed.
+	// All 12 keys present on refs/heads/main -> zero warmers needed.
 	const allPresent = [
 		...expected.macos,
 		...expected.windows,
@@ -270,7 +316,7 @@ test("listAllCaches deduplicates by id and listOpenPrNumbers fails closed on tru
 	assert.equal(truncated, null);
 });
 
-test("cache-maintenance.yml warms both arm64 and x64 Electron on macOS and probes exact main keys (B2, B3)", () => {
+test("cache-maintenance.yml warms dual-arch Electron on macOS & Windows, caches companions, and probes exact main keys (B2, B3)", () => {
 	const wf = parse(
 		readFileSync(
 			new URL("../.github/workflows/cache-maintenance.yml", import.meta.url),
@@ -282,6 +328,8 @@ test("cache-maintenance.yml warms both arm64 and x64 Electron on macOS and probe
 		false,
 		"package.json is not part of any release cache key and must not trigger warming",
 	);
+	assert.ok(wf.on.push.paths.includes("native/computer/macos/**"));
+	assert.ok(wf.on.push.paths.includes("native/computer/rust/**"));
 	const probeStep = wf.jobs["check-release-caches"].steps.find((s) =>
 		s.run?.includes("--check-release-caches"),
 	);
@@ -293,4 +341,22 @@ test("cache-maintenance.yml warms both arm64 and x64 Electron on macOS and probe
 		x64Step,
 		"warm-macos must fetch x64 Electron before saving the -dual-arch cache",
 	);
+	const winArm64Step = wf.jobs["warm-windows"].steps.find((s) =>
+		s.run?.includes("npm_config_arch=arm64 node ./bin/ensure-electron.js"),
+	);
+	assert.ok(
+		winArm64Step,
+		"warm-windows must fetch arm64 Electron before saving the -dual-arch cache",
+	);
+	for (const [jobId, prefix] of [
+		["warm-macos", "macos-computer-companion-v1-"],
+		["warm-windows", "windows-computer-companion-v1-"],
+		["warm-linux", "linux-computer-companion-v1-"],
+	]) {
+		const step = wf.jobs[jobId].steps.find((s) =>
+			String(s.with?.key || "").startsWith(prefix),
+		);
+		assert.ok(step, `${jobId} must warm ${prefix}*`);
+		assert.equal(step.uses, "actions/cache@v4");
+	}
 });

@@ -313,6 +313,45 @@ struct CompanionHitTestAndBudgetTests {
     }
 
     @MainActor
+    @Test("A card clamped over the displaced controls yields even when it misses the drag")
+    func hudPointerPassThroughClampedCard() {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let area = NSRect(x: 0, y: 56, width: 640, height: 400)
+        let home = NSRect(x: 144, y: 408, width: 352, height: 40)
+        let pill = PillPanel(contentRect: home)
+        let state = HUDPointerPassThroughState(primaryDisplayHeight: { 480 }, workArea: { _ in area })
+        let path = InputEngine.interpolatePolyline(start: CGPoint(x: 320, y: 44), waypoints: [],
+            end: CGPoint(x: 320, y: 300), totalSteps: 32)
+        let drag = state.begin(forQuartzPoints: path, visiblePanels: [pill])
+
+        // A short reply fits below the Pill. A longer one clamps against the bottom edge.
+        func frame(_ anchor: NSRect, text: String = "One\nTwo\nThree") -> NSRect {
+            ResponseCardController.computeCardFrame(pillFrame: anchor, visibleFrame: area,
+                backingScale: 1, text: text, step: nil, speaking: false)
+        }
+        let tall = frame(pill.frame)
+        let short = frame(pill.frame, text: "One")
+        #expect(tall.intersects(pill.frame) && !short.intersects(pill.frame))
+        #expect(!HUDPointerPassThrough.anyPoint(path, overlapsAppKitFrame: tall, primaryDisplayHeight: 480))
+        let card = ResponseCardPanel(contentRect: tall)
+        defer { card.close(); pill.close() }
+        state.onPillMove = { [weak state] anchor in state?.layout(card, at: frame(anchor)) }
+        state.layout(card, at: tall) // First shown mid-drag, before ordering front.
+        #expect(card.ignoresMouseEvents && card.alphaValue == 0)
+        state.layout(card, at: short)
+        #expect(!card.ignoresMouseEvents && card.alphaValue == 1)
+        state.layout(card, at: tall)
+        #expect(card.ignoresMouseEvents && card.alphaValue == 0)
+        let nested = state.begin(forQuartzPoints: [CGPoint(x: 320, y: 380)], visiblePanels: [pill, card])
+        state.end(nested)
+        #expect(card.ignoresMouseEvents && card.alphaValue == 0)
+        #expect(!pill.ignoresMouseEvents && pill.alphaValue == 1)
+        state.end(drag)
+        #expect(pill.frame == home && card.frame == frame(home))
+        #expect(!card.ignoresMouseEvents && card.alphaValue == 1 && state.activePanelCountForTesting == 0)
+    }
+
+    @MainActor
     @Test("A five-second horizontal drag keeps the microphone and controls reachable through overlapping bursts")
     func hudPointerPassThroughSustainedOverlap() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)

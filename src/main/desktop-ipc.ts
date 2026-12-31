@@ -204,6 +204,29 @@ export function guardForegroundReceipts(
 }
 
 /**
+ * Whether this launch must DROP the renderer's open receipt (`interactions.receipt`)
+ * at the transport.
+ *
+ * A `headless` launch is an agent/QA harness, not a person using the app, so
+ * its settled-open receipts would only pollute the durable interaction log a
+ * real measurement reads. A driven run that WANTS them opts in explicitly
+ * (`openReceiptsOptedIn` in `index.ts`, read from the launch env). Nothing else
+ * is dropped: every other window mode sends normally, and an older server
+ * without the route answers 404, which the fire-and-forget sender ignores.
+ */
+export function dropHeadlessOpenReceipt(
+	input: unknown,
+	options: { headless: boolean; optedIn: boolean },
+): boolean {
+	if (!options.headless || options.optedIn) return false;
+	return (
+		input !== null &&
+		typeof input === "object" &&
+		(input as { op?: unknown }).op === "interactions.receipt"
+	);
+}
+
+/**
  * Settle the byte channel of the media relay to a view `Blob` accepts.
  *
  * Preload sends a structured-clone `Uint8Array`, but `BlobPart` admits only

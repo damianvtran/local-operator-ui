@@ -156,7 +156,7 @@ export function planTailScroll(
 export type ScrollerWriteSink = {
 	acknowledge: (before: number, after: number) => void;
 	releaseHold: () => void;
-	setFlight?: (active: boolean) => void;
+	setFlight?: (active: boolean, shiftEcho?: (delta: number) => void) => void;
 	pinToTail?: () => void;
 	releaseTailPin?: () => void;
 };
@@ -307,6 +307,17 @@ export function scrollToTail(
 	 * resize observer incorporates it into the minimum.
 	 */
 	let start = 0;
+	let lastFrame = el.scrollTop;
+	// If the same echo moves (e.g. an earlier answer lands above it), move
+	// both ends of the flight together. The live target already includes the
+	// displacement. Shift the origin and replay this frame at the same phase,
+	// not from a scrollTop Blink may already have adjusted or clamped.
+	const shiftEcho = (delta: number) => {
+		if (settled) return;
+		start += delta;
+		lastFrame += delta;
+		write(lastFrame);
+	};
 	let duration = 0;
 	let handle = 0;
 	let t0: number | null = null;
@@ -331,7 +342,8 @@ export function scrollToTail(
 		const target = tailTop(el);
 		if (t0 === null) {
 			t0 = now;
-			start = origin?.() ?? el.scrollTop;
+			// Retain any prefix shift between takeoff and this first frame.
+			start += origin?.() ?? el.scrollTop;
 			duration = tailScrollDurationMs(Math.max(0, target - start));
 		}
 		const elapsed = now - t0;
@@ -346,14 +358,15 @@ export function scrollToTail(
 		 * leave the hook believing the reader is still wherever its last unclaimed
 		 * event put them.
 		 */
-		write(tailOffsetAt(start, target, elapsed, duration), !landing);
+		lastFrame = tailOffsetAt(start, target, elapsed, duration);
+		write(lastFrame, !landing);
 		if (landing) {
 			stop("landed");
 			return;
 		}
 		handle = env.raf(frame);
 	};
-	sinks.get(el)?.setFlight?.(true);
+	sinks.get(el)?.setFlight?.(true, origin ? shiftEcho : undefined);
 	for (const type of CANCEL_EVENTS)
 		el.addEventListener(type, onInput, { passive: true });
 	handle = env.raf(frame);

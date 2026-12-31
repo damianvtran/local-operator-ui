@@ -21,6 +21,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { Profiler, act } from "react";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -37,6 +38,57 @@ const nativeElementMatches = bootstrap.window.Element.prototype.matches;
 bootstrap.window.Element.prototype.matches = function matches(selector) {
 	if (TOP_LAYER_QUERIES.has(selector)) return false;
 	return nativeElementMatches.call(this, selector);
+};
+/*
+ * Virtualise Radix HoverCard's `window.setTimeout` debounce timers (>= 50 ms,
+ * e.g. openDelay=250 / closeDelay=180) without touching Node's global
+ * `setTimeout` used by React's `act()` or sub-50 ms layout/RAF callbacks.
+ * That keeps exact numeric delay semantics while eliminating ~13 s of wall
+ * sleeps across 47 hover open/close checks.
+ */
+const nativeWindowSetTimeout = bootstrap.window.setTimeout.bind(
+	bootstrap.window,
+);
+const nativeWindowClearTimeout = bootstrap.window.clearTimeout.bind(
+	bootstrap.window,
+);
+let hoverClockNow = 0;
+let hoverTimerSeq = 1_000_000;
+const hoverTimers = new Map();
+bootstrap.window.setTimeout = (fn, delay = 0, ...args) => {
+	const ms = Number(delay) || 0;
+	if (ms < 50 || typeof fn !== "function") {
+		return nativeWindowSetTimeout(fn, delay, ...args);
+	}
+	const id = ++hoverTimerSeq;
+	hoverTimers.set(id, { fn, args, dueAt: hoverClockNow + ms });
+	return id;
+};
+bootstrap.window.clearTimeout = (id) => {
+	if (hoverTimers.delete(id)) return;
+	nativeWindowClearTimeout(id);
+};
+const advanceHoverTimers = async (ms) => {
+	const target = hoverClockNow + ms;
+	while (true) {
+		let nextId = null;
+		let nextEntry = null;
+		for (const [id, entry] of hoverTimers) {
+			if (
+				entry.dueAt <= target &&
+				(nextEntry === null || entry.dueAt < nextEntry.dueAt)
+			) {
+				nextId = id;
+				nextEntry = entry;
+			}
+		}
+		if (nextEntry === null) break;
+		hoverTimers.delete(nextId);
+		hoverClockNow = nextEntry.dueAt;
+		nextEntry.fn(...nextEntry.args);
+	}
+	hoverClockNow = target;
+	await new Promise((resolveTick) => setTimeout(resolveTick, 0));
 };
 const savedGlobals = {
 	Event: globalThis.Event,
@@ -127,9 +179,7 @@ const {
 } = parserMod;
 
 // Bundle shipped renderer components into a temp file under `node_modules/.cache`
-// so externalized React/ReactDOM imports resolve to this process's React copy.
-const EXTERNAL_REACT = /^(react|react-dom)(\/.*)?$/;
-const BARE_SPECIFIER = /^[^./]/;
+// so externalized packages resolve from `node_modules` and share this process's React copy.
 const CACHE_ROOT = join(ROOT, "node_modules", ".cache");
 mkdirSync(CACHE_ROOT, { recursive: true });
 const CACHE = mkdtempSync(
@@ -168,6 +218,7 @@ const uiBundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	packages: "external",
 	jsx: "automatic",
 	mainFields: ["module", "main"],
 	conditions: ["import", "module", "default"],
@@ -176,18 +227,7 @@ const uiBundle = await build({
 		js: 'const __viteEnv = { VITE_LOCAL_OPERATOR_API_URL: "http://127.0.0.1:45998" };',
 	},
 	write: false,
-	plugins: [
-		{
-			name: "react-stays-out",
-			setup(builder) {
-				builder.onResolve({ filter: BARE_SPECIFIER }, (args) =>
-					EXTERNAL_REACT.test(args.path)
-						? { path: args.path, external: true }
-						: null,
-				);
-			},
-		},
-	],
+	plugins: fastTestBundlePlugins(),
 	alias: {
 		"@shared": join(ROOT, "src/renderer/src/shared"),
 		"@features": join(ROOT, "src/renderer/src/features"),
@@ -268,6 +308,7 @@ const unmountAll = async () => {
 		container.remove();
 	}
 	document.body.innerHTML = "";
+	hoverTimers.clear();
 	seedSessions([]);
 	act(() => {
 		useCanonicalSessionsStore.setState({ temporaryChats: false });
@@ -686,14 +727,14 @@ test("Bridge duplicate chips share a preview refresh and refusal even after blur
 		wire.denied = denied;
 		act(() => pills()[0].focus());
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 300));
+			await advanceHoverTimers(300);
 		});
 		await settle();
 		assert.ok(document.querySelector("[data-lo-floating]"));
 		both(denied ? undefined : "resolved");
 		act(() => pills()[0].blur());
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await advanceHoverTimers(200);
 		});
 		assert.equal(document.querySelector("[data-lo-floating]"), null);
 		both(denied ? undefined : "resolved");
@@ -729,7 +770,7 @@ test("a late inline response cannot overwrite the newer reply preview or cache i
 	];
 	act(() => pills()[1].focus());
 	await act(async () => {
-		await new Promise((done) => setTimeout(done, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	assert.equal(calls.length, 2);
@@ -743,7 +784,7 @@ test("a late inline response cannot overwrite the newer reply preview or cache i
 	await settle();
 	act(() => pills()[1].blur());
 	await act(async () => {
-		await new Promise((done) => setTimeout(done, 200));
+		await advanceHoverTimers(200);
 	});
 	for (const pill of pills().slice(0, 2))
 		assert.equal(pill.dataset.alertStatus, "resolved");
@@ -998,7 +1039,7 @@ test("O(1) message lookup resolves 2-segment reply links (member alert + human t
 	// Hovering 2-segment alert reply renders sender + reply excerpt + live alert status, never error copy.
 	act(() => pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	const card0 = document.querySelector("[data-lo-floating]");
@@ -1009,7 +1050,7 @@ test("O(1) message lookup resolves 2-segment reply links (member alert + human t
 	assert.ok(!card0.textContent.includes("Messages could not be loaded."));
 	act(() => pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 
 	// Hovering non-alert 2-segment human reply shows reply excerpt + sender + reply count and Reply icon.
@@ -1019,7 +1060,7 @@ test("O(1) message lookup resolves 2-segment reply links (member alert + human t
 	);
 	act(() => pills()[1].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	const card1 = document.querySelector("[data-lo-floating]");
@@ -1027,7 +1068,7 @@ test("O(1) message lookup resolves 2-segment reply links (member alert + human t
 	assert.ok(card1?.textContent.includes("Mira"));
 	act(() => pills()[1].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 
 	// Clicking 2-segment reply chip navigates to true root thread + reply message!
@@ -1124,7 +1165,7 @@ test("O(1) lookup resolves 3-segment deep-thread reply in 1 call, keeps duplicat
 	msg.alert_meta.status = "resolved";
 	act(() => pills()[2].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	assert.equal(calls.length, 2);
@@ -1146,7 +1187,7 @@ test("O(1) lookup resolves 3-segment deep-thread reply in 1 call, keeps duplicat
 	);
 	act(() => pills()[2].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 	// Blur keeps resolved status and triggers zero extra calls!
 	assert.equal(calls.length, 2);
@@ -1162,7 +1203,7 @@ test("O(1) lookup resolves 3-segment deep-thread reply in 1 call, keeps duplicat
 	returnMismatchedRoot = true;
 	act(() => pills()[3].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	const errCard = document.querySelector("[data-lo-floating]");
@@ -1177,7 +1218,7 @@ test("O(1) lookup resolves 3-segment deep-thread reply in 1 call, keeps duplicat
 	);
 	act(() => pills()[3].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 	assert.deepEqual(
 		pills()
@@ -1649,7 +1690,7 @@ test("Cold-start team_bridge.status refreshes capabilities once, promotes 2-segm
 	// Hover preview works cleanly after recovery (zero error copy).
 	act(() => cold.pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await cold.settle();
 	const recoveredCard = document.querySelector("[data-lo-floating]");
@@ -1660,7 +1701,7 @@ test("Cold-start team_bridge.status refreshes capabilities once, promotes 2-segm
 	);
 	act(() => cold.pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 
 	// Click navigates to the resolved true root thread + reply message.
@@ -1777,7 +1818,7 @@ test("3-segment reply 404 and root mismatch isolate error to hovered card while 
 	for (const badIndex of [1, 2]) {
 		act(() => pills()[badIndex].focus());
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 300));
+			await advanceHoverTimers(300);
 		});
 		await settle();
 		const card = document.querySelector("[data-lo-floating]");
@@ -1795,7 +1836,7 @@ test("3-segment reply 404 and root mismatch isolate error to hovered card while 
 		);
 		act(() => pills()[badIndex].blur());
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await advanceHoverTimers(200);
 		});
 		assert.equal(document.querySelector("[data-lo-floating]"), null);
 		assert.equal(
@@ -1821,13 +1862,13 @@ test("3-segment reply 404 and root mismatch isolate error to hovered card while 
 	wire.denied = true;
 	act(() => pills()[1].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	assert.equal(pills()[0].dataset.alertStatus, undefined);
 	act(() => pills()[1].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 	assert.equal(pills()[0].dataset.alertStatus, undefined);
 	await unmountAll();
@@ -1865,7 +1906,7 @@ test("3-segment reply 404 and root mismatch isolate error to hovered card while 
 	coldHover.wire.hold = null;
 	act(() => coldHover.pills()[1].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await coldHover.settle();
 	await act(async () => initialGate.resolve());
@@ -1882,7 +1923,7 @@ test("3-segment reply 404 and root mismatch isolate error to hovered card while 
 	);
 	act(() => coldHover.pills()[1].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 	await unmountAll();
 
@@ -1898,12 +1939,12 @@ test("3-segment reply 404 and root mismatch isolate error to hovered card while 
 	rapid.wire.hold = null;
 	act(() => rapid.pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 260));
+		await advanceHoverTimers(260);
 	});
 	act(() => rapid.pills()[0].blur());
 	await act(async () => rapidGate.resolve());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 250));
+		await advanceHoverTimers(250);
 	});
 	await rapid.settle();
 	assert.equal(
@@ -1988,7 +2029,7 @@ test("Fallback thread reader handles member 422 legacy retry, bounded multi-page
 	});
 	act(() => descRun.pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await descRun.settle();
 	assert.ok(
@@ -2008,7 +2049,7 @@ test("Fallback thread reader handles member 422 legacy retry, bounded multi-page
 	);
 	act(() => descRun.pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 	await unmountAll();
 
@@ -2064,7 +2105,7 @@ test("Fallback thread reader handles member 422 legacy retry, bounded multi-page
 	});
 	act(() => legacyRun.pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await legacyRun.settle();
 	assert.ok(
@@ -2084,7 +2125,7 @@ test("Fallback thread reader handles member 422 legacy retry, bounded multi-page
 	);
 	act(() => legacyRun.pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 	await unmountAll();
 
@@ -2119,7 +2160,7 @@ test("Fallback thread reader handles member 422 legacy retry, bounded multi-page
 		});
 		act(() => cappedRun.pills()[0].focus());
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 300));
+			await advanceHoverTimers(300);
 		});
 		await cappedRun.settle();
 		const pagedCalls = cappedRun.calls.filter(
@@ -2134,7 +2175,7 @@ test("Fallback thread reader handles member 422 legacy retry, bounded multi-page
 		);
 		act(() => cappedRun.pills()[0].blur());
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await advanceHoverTimers(200);
 		});
 		await unmountAll();
 	}
@@ -2550,7 +2591,7 @@ test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, sy
 	// Hover/focus previews admitted agent message on chip 0.
 	act(() => pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	const card0 = document.querySelector("[data-lo-floating]");
@@ -2559,7 +2600,7 @@ test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, sy
 	assert.ok(card0.textContent.includes(wire.root.body));
 	act(() => pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 	assert.equal(document.querySelector("[data-lo-floating]"), null);
 
@@ -2567,7 +2608,7 @@ test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, sy
 	wire.legacyReplies = true;
 	act(() => pills()[1].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	const card1 = document.querySelector("[data-lo-floating]");
@@ -2579,7 +2620,7 @@ test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, sy
 	assert.ok(replyCalls.some((c) => c.order === undefined && c.limit === 50));
 	act(() => pills()[1].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 
 	// Held, rejected, unscreened, and null-body audit rows MUST NOT leak into hover preview.
@@ -2612,7 +2653,7 @@ test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, sy
 	};
 	act(() => pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	assert.ok(
@@ -2623,7 +2664,7 @@ test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, sy
 	);
 	act(() => pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 
 	// Duplicate-chip sync + error clearing on refusal (with alert status on root).
@@ -2647,7 +2688,7 @@ test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, sy
 	wire.denied = true;
 	act(() => pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	assert.deepEqual(
@@ -2657,7 +2698,7 @@ test("Owner Audit agent-to-agent DM resolves, shares lookup, previews safely, sy
 	);
 	act(() => pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 
 	// Clicking chip navigates to the Owner Audit route!
@@ -2855,7 +2896,7 @@ test("Owner Audit 2-segment reply link resolves via O(1) lookup, navigates to tr
 	// Admitted reply previews sender + body excerpt on hover without error copy.
 	act(() => pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	const card = document.querySelector("[data-lo-floating]");
@@ -2864,7 +2905,7 @@ test("Owner Audit 2-segment reply link resolves via O(1) lookup, navigates to tr
 	assert.ok(!card?.textContent.includes("Messages could not be loaded."));
 	act(() => pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 
 	// Cache isolation: no bodies in Owner Audit cache, zero entries in member cache.
@@ -2891,7 +2932,7 @@ test("Owner Audit 2-segment reply link resolves via O(1) lookup, navigates to tr
 	};
 	act(() => pills()[0].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await settle();
 	assert.ok(
@@ -2902,7 +2943,7 @@ test("Owner Audit 2-segment reply link resolves via O(1) lookup, navigates to tr
 	);
 	act(() => pills()[0].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 
 	// Click navigates to Owner Audit path with true root thread + reply message!
@@ -2958,7 +2999,7 @@ test("Owner Audit 2-segment reply link resolves via O(1) lookup, navigates to tr
 	assert.equal(auditIsolation.pills()[0].dataset.alertStatus, "firing");
 	act(() => auditIsolation.pills()[1].focus());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 300));
+		await advanceHoverTimers(300);
 	});
 	await auditIsolation.settle();
 	assert.ok(
@@ -2973,7 +3014,7 @@ test("Owner Audit 2-segment reply link resolves via O(1) lookup, navigates to tr
 	);
 	act(() => auditIsolation.pills()[1].blur());
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await advanceHoverTimers(200);
 	});
 	assert.equal(
 		auditIsolation.pills()[0].dataset.alertStatus,
@@ -4132,7 +4173,7 @@ test("keyboard navigation (ArrowDown -> Copy, Escape -> trigger) and capture-pha
 		trigger.focus();
 	});
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 300));
+		await advanceHoverTimers(300);
 	});
 	const card = document.querySelector("[data-lo-floating]");
 	assert.ok(card, "focusing pill opens hover card");
@@ -4166,7 +4207,7 @@ test("keyboard navigation (ArrowDown -> Copy, Escape -> trigger) and capture-pha
 	assert.equal(document.querySelector("[data-lo-floating]"), null);
 	assert.equal(document.activeElement, trigger);
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 300));
+		await advanceHoverTimers(300);
 	});
 	assert.equal(
 		document.querySelector("[data-lo-floating]"),
@@ -4181,7 +4222,7 @@ test("keyboard navigation (ArrowDown -> Copy, Escape -> trigger) and capture-pha
 		trigger.focus();
 	});
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 300));
+		await advanceHoverTimers(300);
 	});
 	assert.ok(document.querySelector("[data-lo-floating]"));
 	act(() => {
@@ -4202,7 +4243,7 @@ test("keyboard navigation (ArrowDown -> Copy, Escape -> trigger) and capture-pha
 		trigger.focus();
 	});
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 300));
+		await advanceHoverTimers(300);
 	});
 	assert.ok(document.querySelector("[data-lo-floating]"));
 	act(() => {
@@ -4234,7 +4275,7 @@ test("keyboard navigation (ArrowDown -> Copy, Escape -> trigger) and capture-pha
 		);
 	});
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 300));
+		await advanceHoverTimers(300);
 	});
 	assert.ok(
 		document.querySelector("[data-lo-floating]"),
@@ -4294,7 +4335,7 @@ test("opening a SessionMentionPill closes an open CodeRequestPill and vice versa
 		sessionTrigger.focus();
 	});
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 300));
+		await advanceHoverTimers(300);
 	});
 	let openCards = document.querySelectorAll("[data-lo-floating]");
 	assert.equal(openCards.length, 1);
@@ -4305,7 +4346,7 @@ test("opening a SessionMentionPill closes an open CodeRequestPill and vice versa
 		prTrigger.focus();
 	});
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 300));
+		await advanceHoverTimers(300);
 	});
 	openCards = document.querySelectorAll("[data-lo-floating]");
 	assert.equal(
@@ -4320,7 +4361,7 @@ test("opening a SessionMentionPill closes an open CodeRequestPill and vice versa
 		sessionTrigger.focus();
 	});
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 300));
+		await advanceHoverTimers(300);
 	});
 	openCards = document.querySelectorAll("[data-lo-floating]");
 	assert.equal(openCards.length, 1);

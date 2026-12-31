@@ -11,6 +11,7 @@ import {
 	ratio,
 } from "../src/shared/theme-engine/color.mjs";
 import { loadPalettes } from "./palette-source.mjs";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 const ON_SUNKEN_DARK_MIX_RE =
 	/color-mix\(in oklab, var\(--lo-ink\) ([\d.]+)%, var\(--lo-elevated\)\)/;
@@ -172,7 +173,8 @@ const bundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
-	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	jsx: "automatic",
 	alias: {
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,

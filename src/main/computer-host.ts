@@ -2405,6 +2405,11 @@ export interface ComputerHostManagerOptions {
 	thinkingFallbackDelayMs?: number;
 	/** Optional override for the 10 s `verifying` live-cue recovery watchdog (used in tests). */
 	voiceVerifyingWatchdogMs?: number;
+	/** Optional timer scheduler for the `verifying` watchdog (defaults to global `setTimeout`/`clearTimeout`; injected in tests so long-envelope checks do not sleep real wall clock). */
+	voiceWatchdogScheduler?: {
+		setTimeout: typeof setTimeout;
+		clearTimeout: typeof clearTimeout;
+	};
 	/** Optional override for the press probe budget (used in tests). */
 	voiceLiveProbePressBudgetMs?: number;
 	/** Optional override for the 120 s assistant reply timeout (used in tests). */
@@ -2709,6 +2714,10 @@ export class ComputerHostManager {
 	/** Last time a self-dismissing live outcome note (`refused`) was posted. */
 	private voiceOutcomeNoteAtMs = 0;
 	private readonly voiceVerifyingWatchdogMs: number;
+	private readonly voiceWatchdogScheduler: {
+		setTimeout: typeof setTimeout;
+		clearTimeout: typeof clearTimeout;
+	};
 	private readonly voiceLiveProbePressBudgetMs: number;
 	private voiceVerifyingWatchdogTimer: ReturnType<typeof setTimeout> | null =
 		null;
@@ -2769,6 +2778,10 @@ export class ComputerHostManager {
 		this.liveFlushDrainMs = options.liveFlushDrainMs;
 		this.voiceVerifyingWatchdogMs =
 			options.voiceVerifyingWatchdogMs ?? VOICE_VERIFYING_WATCHDOG_MS;
+		this.voiceWatchdogScheduler = options.voiceWatchdogScheduler ?? {
+			setTimeout: globalThis.setTimeout.bind(globalThis),
+			clearTimeout: globalThis.clearTimeout.bind(globalThis),
+		};
 		this.voiceLiveProbePressBudgetMs =
 			options.voiceLiveProbePressBudgetMs ?? VOICE_LIVE_PROBE_PRESS_BUDGET_MS;
 		this.installedAppDirs = options.installedAppDirs;
@@ -6472,7 +6485,9 @@ export class ComputerHostManager {
 
 	private clearVoiceVerifyingWatchdog(): void {
 		if (this.voiceVerifyingWatchdogTimer) {
-			clearTimeout(this.voiceVerifyingWatchdogTimer);
+			this.voiceWatchdogScheduler.clearTimeout(
+				this.voiceVerifyingWatchdogTimer,
+			);
 			this.voiceVerifyingWatchdogTimer = null;
 		}
 		this.voiceVerifyingWatchdogBindingId = null;
@@ -6482,7 +6497,7 @@ export class ComputerHostManager {
 		this.clearVoiceVerifyingWatchdog();
 		if (this.voiceVerifyingWatchdogMs <= 0) return;
 		this.voiceVerifyingWatchdogBindingId = bindingId;
-		const timer = setTimeout(() => {
+		const timer = this.voiceWatchdogScheduler.setTimeout(() => {
 			if (this.voiceVerifyingWatchdogTimer !== timer) return;
 			this.voiceVerifyingWatchdogTimer = null;
 			const targetBinding = this.voiceVerifyingWatchdogBindingId;

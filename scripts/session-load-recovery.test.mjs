@@ -107,6 +107,8 @@ export function desktopResult(request) {
 export function subscribeDesktopStream(args, onEvent) {
 	return globalThis.__hookTest.subscribe(args, onEvent);
 }
+/* The settled-open receipt diagnostic: a no-op in this transport fixture. */
+export const sendDesktopDiagnostics = () => {};
 `;
 
 const bundle = await build({

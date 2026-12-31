@@ -273,7 +273,10 @@ test("signed-update-candidate.yml fails closed when provenance fails even with u
 		"proof-gate must declare provenance in needs",
 	);
 
-	const evalIf = (expr, { provenance, build, useReleaseAssets }) => {
+	const evalIf = (
+		expr,
+		{ provenance, buildArm64, buildX64, useReleaseAssets },
+	) => {
 		const code = String(expr)
 			.replace(/!cancelled\(\)/g, "true")
 			.replace(/always\(\)/g, "true")
@@ -292,18 +295,20 @@ test("signed-update-candidate.yml fails closed when provenance fails even with u
 				{
 					derive: { outputs: { use_release_assets: useReleaseAssets } },
 					provenance: { result: provenance },
-					build: { result: build },
+					"build-arm64": { result: buildArm64 },
+					"build-x64": { result: buildX64 },
 				},
 			),
 		);
 	};
 
 	// Negative controls: any non-success provenance MUST block both jobs even
-	// when `use_release_assets == 'true'` causes `build` to be `skipped`.
+	// when `use_release_assets == 'true'` causes both build jobs to be `skipped`.
 	for (const provenance of ["failure", "skipped", "cancelled"]) {
 		const state = {
 			provenance,
-			build: "skipped",
+			buildArm64: "skipped",
+			buildX64: "skipped",
 			useReleaseAssets: "true",
 		};
 		assert.equal(
@@ -320,19 +325,63 @@ test("signed-update-candidate.yml fails closed when provenance fails even with u
 
 	// Positive controls: release-asset reuse and manual built candidate paths.
 	for (const state of [
-		{ provenance: "success", build: "skipped", useReleaseAssets: "true" },
-		{ provenance: "success", build: "success", useReleaseAssets: "false" },
+		{
+			provenance: "success",
+			buildArm64: "skipped",
+			buildX64: "skipped",
+			useReleaseAssets: "true",
+		},
+		{
+			provenance: "success",
+			buildArm64: "success",
+			buildX64: "success",
+			useReleaseAssets: "false",
+		},
 	]) {
 		assert.equal(evalIf(exactUpdate.if, state), true, JSON.stringify(state));
 		assert.equal(evalIf(proofGate.if, state), true, JSON.stringify(state));
 	}
 
-	// Failed manual build must block both jobs.
-	const failedBuild = {
-		provenance: "success",
-		build: "failure",
-		useReleaseAssets: "false",
-	};
-	assert.equal(evalIf(exactUpdate.if, failedBuild), false);
-	assert.equal(evalIf(proofGate.if, failedBuild), false);
+	// Any failed manual build leg must block both jobs.
+	for (const failedBuild of [
+		{
+			provenance: "success",
+			buildArm64: "failure",
+			buildX64: "success",
+			useReleaseAssets: "false",
+		},
+		{
+			provenance: "success",
+			buildArm64: "success",
+			buildX64: "failure",
+			useReleaseAssets: "false",
+		},
+	]) {
+		assert.equal(evalIf(exactUpdate.if, failedBuild), false);
+		assert.equal(evalIf(proofGate.if, failedBuild), false);
+	}
+
+	// Candidate code must NEVER write caches into `refs/heads/main`'s scope:
+	// every cache action in signed-update-candidate.yml must be read-only.
+	for (const [jobId, job] of Object.entries(workflow.jobs)) {
+		for (const s of job.steps ?? []) {
+			assert.notEqual(
+				s.uses,
+				"actions/cache@v4",
+				`${jobId} step '${s.name}' must never write caches from candidate code`,
+			);
+			assert.notEqual(
+				s.uses,
+				"./.github/actions/electron-runtime",
+				`${jobId} must use actions/cache/restore@v4 instead of electron-runtime composite (which writes on main)`,
+			);
+			if (s.uses?.startsWith("actions/setup-node")) {
+				assert.equal(
+					s.with?.cache,
+					undefined,
+					`${jobId} setup-node must not use built-in cache: pnpm`,
+				);
+			}
+		}
+	}
 });

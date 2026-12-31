@@ -29,6 +29,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { muiNodeEntrypointsPlugin } from "./test-bundle-plugins.mjs";
 
 // DOM first, the way scripts/team-bridge-owner-audit-render.test.mjs stands it
 // up: Radix picks its layout-effect hook when its module LOADS, so a bundle
@@ -75,7 +76,8 @@ const bundle = await build({
 	bundle: true,
 	format: "cjs",
 	platform: "node",
-	external: ["react", "react-dom"],
+	packages: "external",
+	plugins: [muiNodeEntrypointsPlugin()],
 	loader: { ".css": "empty" },
 	tsconfig: "tsconfig.app.json",
 	write: false,

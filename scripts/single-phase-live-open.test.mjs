@@ -144,6 +144,7 @@ const hookBundle = await build({
 						export const userFacingMessage = (error) => String(error?.message ?? error);
 						export const desktopResult = (request) => globalThis.__spRequest(request);
 						export const subscribeDesktopStream = (args, onEvent) => globalThis.__spSubscribe(args, onEvent);
+						export const sendDesktopDiagnostics = () => {};
 					`,
 					loader: "js",
 					resolveDir: process.cwd(),
@@ -2735,6 +2736,7 @@ test("openConversation prewarms with deltaResume=true when paint-cache entry is 
 							export const userFacingMessage = (e) => String(e?.message ?? e);
 							export const desktopResult = async () => ({});
 							export const subscribeDesktopStream = () => () => {};
+							export const sendDesktopDiagnostics = () => {};
 							export const prewarmSessionStream = (id, opts) => globalThis.__spPrewarm(id, opts);
 							export const discardPrewarmedStream = () => {};
 							export const discardHoverPrewarmedStream = () => {};

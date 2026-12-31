@@ -157,6 +157,24 @@ export type OpenOutcome =
 	| "left"
 	| "timeout";
 
+/**
+ * The bounded end-of-trace summary handed to `onEnd` listeners: the trace's
+ * numeric stamps, converted to epoch milliseconds so a receiver can join them
+ * to the main process's `[snapshot-receipt]` stamps (which use the same epoch
+ * bridge) without knowing this module's monotonic clock. Absent stages are
+ * omitted; `settledMs` exists only for a trace that actually settled.
+ */
+export interface OpenTraceEnd {
+	token: number;
+	outcome: OpenOutcome;
+	clickMs?: number;
+	routedMs?: number;
+	snapshotMs?: number;
+	paintedMs?: number;
+	sendableMs?: number;
+	settledMs?: number;
+}
+
 /** Where a pane's first committed rows came from. See the header's paint fields. */
 export type PaintSource = "cache" | "none" | "empty";
 /**
@@ -258,7 +276,7 @@ interface Trace {
 	fallbacks: Partial<Record<OpenStage, number>>;
 	timer: unknown;
 	frameRequested: boolean;
-	endListeners: Array<() => void>;
+	endListeners: Array<(end: OpenTraceEnd) => void>;
 }
 
 export interface OpenTracer {
@@ -313,7 +331,7 @@ export interface OpenTracer {
 	 * once if it already has. Lets the `sendable` watcher drop its store
 	 * subscription the moment its trace is done instead of on the next write.
 	 */
-	onEnd(token: number, listener: () => void): void;
+	onEnd(token: number, listener: (end: OpenTraceEnd | null) => void): void;
 }
 
 export function formatOpenTraceLine(
@@ -391,7 +409,26 @@ export function createOpenTracer(deps: OpenTraceDeps): OpenTracer {
 				trace.stages[stage] = trace.fallbacks[stage];
 		}
 		deps.log(formatOpenTraceLine(trace, outcome, supersededBy));
-		for (const listener of trace.endListeners.splice(0)) listener();
+		const epochOf = (at: number | undefined) =>
+			at === undefined || trace.clickEpochMs === undefined
+				? undefined
+				: trace.clickEpochMs + (at - trace.start);
+		const { painted, sendable } = trace.stages;
+		const end: OpenTraceEnd = {
+			token: trace.token,
+			outcome,
+			clickMs: trace.clickEpochMs,
+			routedMs: epochOf(trace.stages.routed),
+			snapshotMs: epochOf(trace.stages.snapshot),
+			paintedMs: epochOf(painted),
+			sendableMs: epochOf(sendable),
+			settledMs: epochOf(
+				painted !== undefined && sendable !== undefined
+					? Math.max(painted, sendable)
+					: undefined,
+			),
+		};
+		for (const listener of trace.endListeners.splice(0)) listener(end);
 	};
 
 	const record = (trace: Trace, stage: OpenStage) => {
@@ -495,7 +532,7 @@ export function createOpenTracer(deps: OpenTraceDeps): OpenTracer {
 		},
 		onEnd(token, listener) {
 			if (current?.token === token) current.endListeners.push(listener);
-			else listener();
+			else listener(null);
 		},
 	};
 }

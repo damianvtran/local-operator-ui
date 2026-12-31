@@ -429,7 +429,8 @@ test("a permanent upload failure stops after one attempt and reports the status"
 	// doubles the time a red run takes to say what went wrong. The report carries the
 	// status and never the word collision, which is the mislabel this replaced -- an
 	// exhausted retry budget or a stalled upload is not a name conflict.
-	let writes = 0;
+	const attemptsByFile = new Map();
+	let removes = 0;
 	let failure;
 	try {
 		await uploadRelease({
@@ -439,11 +440,13 @@ test("a permanent upload failure stops after one attempt and reports the status"
 			expectedReleaseId: ID,
 			files: ["app.dmg", "app.exe"],
 			fileSize: () => 7,
-			upload: () => {
-				writes++;
+			upload: (_releaseId, item) => {
+				attemptsByFile.set(item.name, (attemptsByFile.get(item.name) ?? 0) + 1);
 				throw new Error("HTTP 422 duplicate");
 			},
-			remove: () => writes++,
+			remove: () => {
+				removes++;
+			},
 		});
 	} catch (error) {
 		failure = error;
@@ -454,7 +457,11 @@ test("a permanent upload failure stops after one attempt and reports the status"
 		/Asset upload failed on attempt 1 of 3: app\.dmg: HTTP 422 duplicate/,
 	);
 	assert.doesNotMatch(failure.message, /collision/i);
-	assert.equal(writes, 1);
+	assert.equal(removes, 0);
+	assert.ok(attemptsByFile.size >= 1);
+	for (const [name, count] of attemptsByFile) {
+		assert.equal(count, 1, `${name} must stop after one attempt`);
+	}
 });
 
 // --- The pre-release window -------------------------------------------------

@@ -283,6 +283,7 @@ const bundle = await build({
 							return { rows: [], revision: 1, tool_output_only_count: 0 };
 						};
 						export const subscribeDesktopStream = () => () => {};
+						export const sendDesktopDiagnostics = () => {};
 						export const desktopMedia = async () => null;
 						export const mediaError = () => null;
 						export const openAuthorization = async () => ({ ok: true });

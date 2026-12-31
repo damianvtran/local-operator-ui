@@ -145,6 +145,7 @@ import {
 	cloudTargetIsCloud,
 } from "../../features/remote-compute/cloud-compute-model";
 import {
+	clearQueuedCloudUploads,
 	cloudUploadItems,
 	fileToBase64,
 	markCloudUploadItem,
@@ -4169,6 +4170,17 @@ export async function admitChatDraft(
 		);
 	const previous = store.drafts[key];
 	if (previous?.pending) return null;
+	const target = sessionId ?? previous?.sessionId;
+	const cloudTargetAtStart =
+		cloudTargetIsCloud(previous) ||
+		isCloudSessionRow(target && store.sessionsById[target], target);
+	// Keep the generation from the press through create, uploads and acknowledgement.
+	const staleCloudSend = () =>
+		cloudTargetAtStart &&
+		(!store.cloudCatalogueEnabled ||
+			store.cloudAccessGeneration !==
+				useCanonicalSessionsStore.getState().cloudAccessGeneration);
+	if (staleCloudSend()) return null;
 	// Normalized once, here, and used for the guard, the stored claim and the
 	// wire alike - see `normalizeSendText`. Comparing or sending `input.text`
 	// anywhere below would reopen the gap between what the guard enforces and
@@ -4367,16 +4379,7 @@ export async function admitChatDraft(
 	// `draft` is the pre-send snapshot, so reading `draft.sessionId` there would
 	// miss a session this very call created and leave its row unretractable.
 	let id = sessionId ?? draft.sessionId;
-	const cloudTargetAtStart =
-		cloudTargetIsCloud(draft) ||
-		(typeof id === "string" && id.startsWith(CLOUD_SESSION_PREFIX)) ||
-		(!!id &&
-			isCloudSessionRow(
-				useCanonicalSessionsStore
-					.getState()
-					.sessions.find((r) => r.session_id === id),
-				id,
-			));
+
 	const cloudSteer: CloudSteerReceipt | undefined = cloudTargetAtStart
 		? { phase: "preparing" }
 		: undefined;
@@ -4453,6 +4456,7 @@ export async function admitChatDraft(
 					text,
 					admittedOnCreate ? admissionRequestId : undefined,
 				);
+				if (staleCloudSend()) return null;
 				if (admittedOnCreate && cloudSteer) cloudSteer.phase = "accepted";
 			} else {
 				id =
@@ -4666,6 +4670,7 @@ export async function admitChatDraft(
 							cloudUploadAdmissions.delete(upstreamSid);
 					}
 				}
+				if (staleCloudSend()) return null;
 				if (cloudSteer) cloudSteer.phase = "sending";
 				const steerRes = await cloudBffEnvelope({
 					op: "cloud_sessions.steer",
@@ -4673,6 +4678,7 @@ export async function admitChatDraft(
 					text: rendered,
 					requestId: admissionRequestId,
 				});
+				if (staleCloudSend()) return null;
 				if (steerRes.status < 200 || steerRes.status >= 300) {
 					const failure = CloudRefusal.fromResponse(
 						steerRes.status,
@@ -4699,6 +4705,7 @@ export async function admitChatDraft(
 			confirmDurableAdmission(admissionRequestId);
 			store.setCloudRefusal(cloudRefusalKey(id, key), null);
 			await adoptPendingConsole(key, id);
+			if (staleCloudSend()) return null;
 			store.finishDraft(key, id);
 			useCanonicalSessionsStore.setState({ error: null, errorUpdating: false });
 			return id;
@@ -4874,12 +4881,14 @@ export async function admitChatDraft(
 		useCanonicalSessionsStore.setState({ error: null, errorUpdating: false });
 		return id;
 	} catch (error) {
+		if (staleCloudSend()) return null;
 		// A durable confirmation that landed while HTTP was retrying (or while an
 		// abort settled) owns the row; an aborted retry must never fail it.
 		if (confirmedAdmissions.has(admissionRequestId)) {
 			useCanonicalSessionsStore.setState({ error: null });
 			if (id) {
 				await adoptPendingConsole(key, id);
+				if (staleCloudSend()) return null;
 				store.finishDraft(key, id);
 				return id;
 			}
@@ -5090,6 +5099,7 @@ export async function admitChatDraft(
 				// created must find its terminals on the first read, not one round trip
 				// later.
 				await adoptPendingConsole(key, id);
+				if (staleCloudSend()) return null;
 				store.finishDraft(key, id);
 				return id;
 			}
@@ -6845,10 +6855,18 @@ export type CanonicalSessionsState = {
 	preferredCloudMode: CloudComputeMode;
 	setPreferredCloudMode: (mode: CloudComputeMode) => void;
 	cloudCatalogueEnabled: boolean;
+	/** Observed account + credential epoch; never a credential or a persisted preference. */
+	cloudCatalogueOwner: string | null;
+	cloudAccessGeneration: number;
+	cloudCatalogueDedicated: boolean;
 	cloudSummaries: Record<string, CloudSessionSummary>;
 	settleCloudCatalogue: (
 		summaries: CloudSessionSummary[],
-		options?: { capacityEnabled?: boolean; complete?: boolean },
+		options?: {
+			capacityEnabled?: boolean;
+			complete?: boolean;
+			dedicated?: boolean;
+		},
 	) => void;
 	cloudRefusals: Record<string, CloudRefusalView>;
 	setCloudRefusal: (key: string, view: CloudRefusalView | null) => void;
@@ -7691,20 +7709,82 @@ export function mergeCloudCatalogueRows(
 			if (!incomingIds.has(key)) delete summaries[key];
 		}
 	}
-	for (const summary of incoming) {
+	const positions = new Map(merged.map((row, i) => [row.session_id, i]));
+	for (const wire of incoming) {
+		const id = wire.canonicalId;
+		if (tombstones[id]) continue;
+		// A just-created or waking session can lack metadata for a few reads.
+		// Preserve the last real title, but let an explicit rename replace it.
+		const idx = positions.get(id);
+		const priorTitle =
+			summaries[id]?.title || (idx === undefined ? "" : merged[idx].title);
+		const summary =
+			!wire.title && priorTitle ? { ...wire, title: priorTitle } : wire;
+		summaries[id] = summary;
 		const projected = cloudSummaryToCanonicalRow(summary);
-		if (tombstones[projected.session_id]) continue;
-		summaries[projected.session_id] = summary;
-		const idx = merged.findIndex((r) => r.session_id === projected.session_id);
-		if (idx === -1) merged.push(projected);
-		else
-			merged[idx] = { ...merged[idx], ...projected, pinned: projected.pinned };
+		if (idx === undefined) {
+			positions.set(id, merged.length);
+			merged.push(projected);
+		} else merged[idx] = { ...merged[idx], ...projected };
 	}
 	return {
 		sessions: merged,
 		cloudCatalogueEnabled: true,
 		cloudSummaries: summaries,
 	};
+}
+
+/** Invalidate private state synchronously, before the next profile or stream can
+ * render. A refusal also changes generation, even when the credential did not. */
+export function resetCloudAccess(owner: string | null, enabled: boolean): void {
+	const state = useCanonicalSessionsStore.getState();
+	if (
+		state.cloudCatalogueOwner === owner &&
+		state.cloudCatalogueEnabled === enabled
+	)
+		return;
+	const cloud = (id?: string | null) => !!id?.startsWith(CLOUD_SESSION_PREFIX);
+	const drafts = { ...state.drafts };
+	const stale = new Set<string>();
+	for (const [key, draft] of Object.entries(drafts)) {
+		if (
+			!cloudTargetIsCloud(draft) &&
+			!cloud(draft.sessionId) &&
+			!key.startsWith("send:cloud:")
+		)
+			continue;
+		stale.add(key);
+		delete drafts[key];
+		lastAdmissionSeam.delete(key);
+	}
+	clearQueuedCloudUploads(null);
+	for (const id of cloudUploadAdmissions.keys()) cancelCloudUploadAdmission(id);
+	discardPendingSends({ cloud: true });
+	const input = useConversationInputStore.getState();
+	for (const id of Object.keys(input.inputByConversation)) {
+		if (cloud(id) || stale.has(id)) input.clearAll(id);
+	}
+	useCanonicalSessionsStore.setState({
+		...mergeCloudCatalogueRows(state.sessions, [], { capacityEnabled: false }),
+		cloudCatalogueOwner: owner,
+		cloudCatalogueEnabled: enabled,
+		cloudCatalogueDedicated: false,
+		cloudAccessGeneration: state.cloudAccessGeneration + 1,
+		cloudRefusals: {},
+		drafts,
+		firstSends: Object.fromEntries(
+			Object.entries(state.firstSends).filter(
+				([, start]) => !stale.has(start.key) && !cloud(start.sessionId),
+			),
+		),
+		...(cloud(state.activeSessionId) ? { activeSessionId: null } : {}),
+		...(cloud(state.validatingSessionId)
+			? { validatingSessionId: null, sessionValidationReceipt: null }
+			: {}),
+		...(state.activeDraftKey && stale.has(state.activeDraftKey)
+			? { activeDraftKey: null }
+			: {}),
+	});
 }
 
 // Until file staging ends there is no server-side prompt to interrupt.
@@ -7732,10 +7812,13 @@ async function quietRefetchCloudSummary(
 		? (cloudUpstreamSessionId(canonicalOrBareId) ?? canonicalOrBareId)
 		: null;
 	if (!upstream) return;
+	const generation = useCanonicalSessionsStore.getState().cloudAccessGeneration;
 	const res = await cloudBffEnvelope({
 		op: "cloud_sessions.get",
 		sessionId: upstream,
 	}).catch(() => null);
+	if (generation !== useCanonicalSessionsStore.getState().cloudAccessGeneration)
+		return;
 	if (!res || res.status < 200 || res.status >= 300) return;
 	const raw = unwrapCloudBody(res.body) as Record<string, unknown> | null;
 	if (!raw || typeof raw !== "object") return;
@@ -7758,15 +7841,24 @@ export async function waitForCloudSessionRunning(
 	upstreamSessionId: string,
 	signal?: AbortSignal,
 ): Promise<CloudSessionSummary | null> {
+	const generation = useCanonicalSessionsStore.getState().cloudAccessGeneration;
 	const deadline = Date.now() + cloudUploadFlowTiming.timeoutMs;
 	let lastSummary: CloudSessionSummary | null = null;
 	for (;;) {
 		signal?.throwIfAborted();
+		if (
+			generation !== useCanonicalSessionsStore.getState().cloudAccessGeneration
+		)
+			throw new CloudRefusal({ status: 403 });
 		const res = await cloudBffEnvelope({
 			op: "cloud_sessions.get",
 			sessionId: upstreamSessionId,
 		});
 		signal?.throwIfAborted();
+		if (
+			generation !== useCanonicalSessionsStore.getState().cloudAccessGeneration
+		)
+			throw new CloudRefusal({ status: 403 });
 		if (res.status < 200 || res.status >= 300) {
 			throw CloudRefusal.fromResponse(res.status, res.body);
 		}
@@ -7781,7 +7873,11 @@ export async function waitForCloudSessionRunning(
 			summary?.status ??
 			(detail && typeof detail.status === "string" ? detail.status : null);
 		if (st === "running") {
-			if (summary) {
+			if (
+				summary &&
+				generation ===
+					useCanonicalSessionsStore.getState().cloudAccessGeneration
+			) {
 				useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
 			}
 			return summary ?? lastSummary;
@@ -7841,6 +7937,7 @@ export async function drainQueuedCloudDraftUploads(
 			path: item.path,
 			contentBase64,
 		});
+		signal?.throwIfAborted();
 		const bodyObj =
 			upRes.body && typeof upRes.body === "object"
 				? (upRes.body as { ok?: unknown; error?: unknown })
@@ -7883,6 +7980,7 @@ async function createCloudSessionForDraft(
 			? draft.computeTarget.mode
 			: useCanonicalSessionsStore.getState().preferredCloudMode;
 	const branch = draft.cloudRepoBranch?.trim();
+	const generation = useCanonicalSessionsStore.getState().cloudAccessGeneration;
 	const createRes = await cloudBffEnvelope({
 		op: "cloud_sessions.create",
 		computeMode: mode,
@@ -7950,7 +8048,15 @@ async function createCloudSessionForDraft(
 		}) ?? fallbackSummary;
 	// The caller binds this id once, together with the pending user row,
 	// before waiting for readiness or uploading. A retry keeps that session.
-	useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
+	if (
+		generation === useCanonicalSessionsStore.getState().cloudAccessGeneration
+	) {
+		useCanonicalSessionsStore
+			.getState()
+			.settleCloudCatalogue([
+				summary.title ? summary : { ...summary, title: fallbackSummary.title },
+			]);
+	}
 	return summary.canonicalId;
 }
 
@@ -8100,8 +8206,22 @@ function draftsWithoutTombstonedPointers(
  * `BackendSessionRow` states: the row type is the UI's, and a second spelling of
  * the translation is how one of the three reads ends up sorting by `undefined`.
  */
-function projectRows(raw: BackendSessionRow[]): CanonicalSessionRow[] {
-	return raw.map(({ id, name, mtime, ...rest }) => {
+function projectRows(
+	raw: BackendSessionRow[],
+	generation: number,
+): CanonicalSessionRow[] {
+	// A merged page can still be in flight when the account changes or the
+	// dedicated endpoint takes over. Keep its device rows in either case.
+	const current = useCanonicalSessionsStore.getState();
+	const acceptCloud =
+		current.cloudCatalogueOwner &&
+		generation === current.cloudAccessGeneration &&
+		current.cloudCatalogueEnabled &&
+		!current.cloudCatalogueDedicated;
+	const rows = acceptCloud
+		? raw
+		: raw.filter((row) => !isCloudSessionRow(row, row.id));
+	return rows.map(({ id, name, mtime, ...rest }) => {
 		const r = rest as Record<string, unknown>;
 		const isCloud =
 			id.startsWith(CLOUD_SESSION_PREFIX) ||
@@ -8167,8 +8287,9 @@ function projectRows(raw: BackendSessionRow[]): CanonicalSessionRow[] {
 function answerRows(
 	raw: BackendSessionRow[],
 	forgotten: Record<string, ForgottenFact>,
+	generation: number,
 ): CanonicalSessionRow[] {
-	return projectRows(raw).filter(
+	return projectRows(raw, generation).filter(
 		(row) => forgotten[row.session_id] === undefined,
 	);
 }
@@ -9111,6 +9232,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			placementFacts: {},
 			preferredCloudMode: readPreferredCloudMode(),
 			cloudCatalogueEnabled: true,
+			cloudCatalogueOwner: null,
+			cloudAccessGeneration: 0,
+			cloudCatalogueDedicated: false,
 			cloudSummaries: {},
 			cloudRefusals: {},
 			peerDeviceFacts: {},
@@ -9225,6 +9349,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * the archive's (`archiveFacts`).
 					 */
 					const flight = sessionRefresh;
+					const { cloudAccessGeneration, cloudCatalogueDedicated } = get();
 					const answerAt = get().answerSeq + 1;
 					// Polls aren't proof of recovery. Retain the sidebar's Retry
 					// throughout an outage and leave unrelated pane errors alone.
@@ -9286,6 +9411,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							counts?: unknown;
 						}>({
 							op: "sessions.list",
+							...(cloudCatalogueDedicated ? { include_cloud: false } : {}),
 							limit: pageLimit,
 							/*
 							 * THE ARCHIVED ROWS ARE ASKED FOR AND THEN HIDDEN HERE, rather than left
@@ -9344,7 +9470,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
 						});
 						if (sessionRefresh !== flight) return;
-						const rows = projectRows(result.sessions);
+						const rows = projectRows(result.sessions, cloudAccessGeneration);
 						set((state) => {
 							// Commit on completion. Only a page genuinely older than a head
 							// answer ALREADY committed is ignored - never because another
@@ -9754,11 +9880,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					},
 				}));
 				try {
+					const { cloudAccessGeneration, cloudCatalogueDedicated } = get();
 					const result = await desktopResult<{
 						sessions: BackendSessionRow[];
 						next_cursor?: string | null;
 					}>({
 						op: "sessions.list",
+						...(cloudCatalogueDedicated ? { include_cloud: false } : {}),
 						limit: CATALOGUE_HEAD_PAGE,
 						include_archived: true,
 						// The head page's own flag, so the tail continues the same answer.
@@ -9777,7 +9905,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							? { sort: CATALOGUE_SORT_ACTIVITY }
 							: {}),
 					});
-					const page = answerRows(result.sessions, get().forgotten);
+					const page = answerRows(
+						result.sessions,
+						get().forgotten,
+						cloudAccessGeneration,
+					);
 					set((state) => {
 						/*
 						 * A UNION KEYED BY ID, and a row the client already held is MERGED
@@ -9899,19 +10031,25 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					},
 				}));
 				try {
+					const { cloudAccessGeneration, cloudCatalogueDedicated } = get();
 					const result = await desktopResult<{
 						sessions: BackendSessionRow[];
 						next_cursor?: string | null;
 						cursor_missing?: boolean;
 					}>({
 						op: "sessions.list",
+						...(cloudCatalogueDedicated ? { include_cloud: false } : {}),
 						limit,
 						include_archived: false,
 						scope_kind: kind,
 						scope_name: name,
 						...(cursor === null ? {} : { cursor }),
 					});
-					const page = answerRows(result.sessions, get().forgotten);
+					const page = answerRows(
+						result.sessions,
+						get().forgotten,
+						cloudAccessGeneration,
+					);
 					set((state) => {
 						const entry = state.scopes[key];
 						/*
@@ -10387,7 +10525,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				);
 				if (isCloudSessionRow(targetDeleteRow, sessionId)) {
 					const upstream = cloudUpstreamSessionId(targetDeleteRow ?? sessionId);
-					if (!upstream) {
+					const generation = get().cloudAccessGeneration;
+					if (!upstream || !get().cloudCatalogueEnabled) {
 						return {
 							ok: false,
 							detail: t("ui.chat.cloud_session.refusal.generic"),
@@ -10399,6 +10538,12 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							op: "cloud_sessions.delete",
 							sessionId: upstream,
 						});
+						if (generation !== get().cloudAccessGeneration)
+							return {
+								ok: false,
+								detail: t("ui.chat.cloud_session.refusal.generic"),
+								guarded: false,
+							};
 						if (response.status >= 200 && response.status < 300) {
 							set((state) => forgetSession(state, sessionId));
 							forgetInlineCardDismissals(sessionId);
@@ -11519,15 +11664,17 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				set({ preferredCloudMode: mode });
 			},
 			settleCloudCatalogue: (summaries, options) => {
-				set((state) =>
-					mergeCloudCatalogueRows(state.sessions, summaries, {
+				set((state) => ({
+					cloudCatalogueDedicated:
+						options?.dedicated ?? state.cloudCatalogueDedicated,
+					...mergeCloudCatalogueRows(state.sessions, summaries, {
 						capacityEnabled:
 							options?.capacityEnabled ?? state.cloudCatalogueEnabled,
 						complete: options?.complete === true,
 						tombstones: state.forgotten,
 						previousSummaries: state.cloudSummaries,
 					}),
-				);
+				}));
 			},
 			setCloudRefusal: (key, view) => {
 				set((state) => {
@@ -12359,7 +12506,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				);
 				if (isCloudSessionRow(cloudTargetRow, sessionId)) {
 					const upstream = cloudUpstreamSessionId(cloudTargetRow ?? sessionId);
-					if (!upstream) return false;
+					const generation = get().cloudAccessGeneration;
+					if (!upstream || !get().cloudCatalogueEnabled) return false;
 					const heldBefore = cloudTargetRow?.pinned === true;
 					set((state) => ({
 						sessions: state.sessions.map((row) =>
@@ -12372,9 +12520,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							sessionId: upstream,
 							pinned,
 						});
+						if (generation !== get().cloudAccessGeneration) return false;
 						if (response.status >= 200 && response.status < 300) return true;
 					} catch {
-						// Fall through to revert.
+						if (generation !== get().cloudAccessGeneration) return false;
 					}
 					set((state) => ({
 						sessions: state.sessions.map((row) =>

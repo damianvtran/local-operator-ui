@@ -5,6 +5,7 @@ import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 // Exercise shipped helpers/hooks, not a second persistence implementation.
 // This is DOM/state and wire-contract proof, not a native/rendered-frame claim.
@@ -113,8 +114,8 @@ export {teamBridgeKeys} from "./src/renderer/src/features/team-bridge/use-team-b
 	bundle: true,
 	format: "cjs",
 	platform: "node",
-	external: ["@tanstack/react-query", "react", "react-dom"],
-	plugins: [sidebarStub],
+	packages: "external",
+	plugins: [sidebarStub, ...fastTestBundlePlugins()],
 	// DOM/state test only: CSS is deliberately not claimed as frame evidence.
 	// Vite's `import.meta.env` is read at IMPORT time by the app's config loader,
 	// which the shared composer's chain pulls in (`load-config.ts`): bundling for
@@ -1781,8 +1782,8 @@ test("Scheduled quick view preserves the original threaded intent through loss, 
 	);
 	const client = new model.QueryClient({
 		defaultOptions: {
-			queries: { retry: false },
-			mutations: { retry: false, gcTime: 0 },
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
 		},
 	});
 	client.setQueryData(model.radientUserKeys.user(), {

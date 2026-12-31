@@ -35,7 +35,12 @@ import {
 import { cloudCall } from "./remote-compute-store";
 
 type Choice = CloudSelection["kind"];
-type Picker = { kind: Choice; sessionId: string; anchor?: HTMLElement };
+type Picker = {
+	kind: Choice;
+	generation: number;
+	sessionId: string;
+	anchor?: HTMLElement;
+};
 const emptyDuration: CloudDuration = { banked: 0, startedAt: null };
 
 /** Only the turn edges need to repaint the clock. Token frames reuse its anchor. */
@@ -72,13 +77,19 @@ export function useCloudComposer(
 	const running = Boolean(bare && summary?.status === "running");
 	const [picker, setPicker] = useState<Picker | null>(null);
 	const [queue, setQueue] = useState<CloudPick[]>([]);
+	const generation = useCanonicalSessionsStore((s) => s.cloudAccessGeneration);
 	const pending = queue[0];
 	const liveQueue = running && pending?.sessionId === sessionId ? queue : [];
 	const modelPick = liveQueue.find((item) => item.kind === "model")?.change;
 	const effortPick = liveQueue.find((item) => item.kind === "effort")?.change;
-	const active = picker?.sessionId === sessionId && running ? picker : null;
+	const active =
+		picker?.generation === generation &&
+		picker.sessionId === sessionId &&
+		running
+			? picker
+			: null;
 	const query = useQuery({
-		queryKey: ["desktop", "cloud-settings", sessionId],
+		queryKey: ["desktop", "cloud-settings", sessionId, generation],
 		enabled: running,
 		queryFn: async () =>
 			cloudSettings(
@@ -123,11 +134,18 @@ export function useCloudComposer(
 			setPicker((prev) =>
 				prev && prev.sessionId === sessionId && prev.kind === kind
 					? null
-					: { kind, sessionId, anchor },
+					: { kind, sessionId, generation, anchor },
 			);
 			if (query.isError || query.isStale) void query.refetch();
 		},
-		[sessionId, running, query.isError, query.isStale, query.refetch],
+		[
+			sessionId,
+			generation,
+			running,
+			query.isError,
+			query.isStale,
+			query.refetch,
+		],
 	);
 	const onCommand = useCallback(
 		({ name }: { name: string }, anchor?: HTMLElement) => {
@@ -153,7 +171,13 @@ export function useCloudComposer(
 	}, [picker, active]);
 	useEffect(() => {
 		if (!pending) return;
-		if (!running || !bare || sessionId !== pending.sessionId) {
+		if (
+			!running ||
+			!bare ||
+			sessionId !== pending.sessionId ||
+			pending.generation !== generation ||
+			generation !== useCanonicalSessionsStore.getState().cloudAccessGeneration
+		) {
 			setQueue([]);
 			return;
 		}
@@ -167,7 +191,12 @@ export function useCloudComposer(
 		// its identity, so fast clicks and token frames cannot replay a write.
 		let disposed = false;
 		const reject = () => {
-			if (disposed) return;
+			if (
+				disposed ||
+				generation !==
+					useCanonicalSessionsStore.getState().cloudAccessGeneration
+			)
+				return;
 			disposed = true;
 			if (pending.kind === "model")
 				setPicker((prev) => (prev?.kind === "effort" ? null : prev));
@@ -195,6 +224,7 @@ export function useCloudComposer(
 		};
 	}, [
 		pending,
+		generation,
 		confirmed,
 		unsupported,
 		running,
@@ -283,6 +313,7 @@ export function useCloudComposer(
 		const job = {
 			...selection,
 			sessionId: active.sessionId,
+			generation: active.generation,
 			requestId: crypto.randomUUID(),
 		};
 		setQueue((prev) => queueCloudPick(prev, job));
