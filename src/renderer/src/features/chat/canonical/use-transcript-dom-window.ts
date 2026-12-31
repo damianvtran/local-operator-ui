@@ -1237,6 +1237,7 @@ export function useTranscriptDomWindow({
 		prefix,
 		committedPrefix: prefixRef,
 		pinned: statePins.length,
+		promptIndex: prompt,
 		pieces,
 		enabled,
 		reason: reason ?? (enabled ? "windowed" : "short-transcript"),
