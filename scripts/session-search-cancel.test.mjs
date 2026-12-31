@@ -208,6 +208,39 @@ const hit = (id, mtime = 10) => ({
 	body_match: true,
 });
 
+test("mixed search retains local hits but never reuses another account's Cloud matches", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const harness = mountHarness(t, () => useChatSearch("same", true));
+	t.after(() => {
+		Reflect.deleteProperty(state, "cloudCatalogueEnabled");
+		Reflect.deleteProperty(state, "cloudCatalogueOwner");
+	});
+	for (const owner of ["a", "b", null]) {
+		Object.assign(state, {
+			cloudCatalogueOwner: owner,
+			cloudCatalogueEnabled: !!owner,
+		});
+		const empty = await harness.render({});
+		assert.equal(empty.data, undefined);
+		await act(async () => {
+			requests.at(-1).resolve({
+				query: "same",
+				sessions: [hit("device"), hit(`cloud:${owner}`)],
+			});
+			await harness.flush();
+		});
+		const expected = owner ? ["device", `cloud:${owner}`] : ["device"];
+		assert.deepEqual(
+			harness.getCurrent().data.sessions.map((row) => row.id),
+			expected,
+		);
+		assert.deepEqual(
+			answerLog.at(-1).sessions.map((row) => row.id),
+			expected,
+		);
+	}
+});
+
 test("useChatSearch forwards an AbortSignal and aborts the superseded query on query-key change without isError", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const isErrorRenders = [];

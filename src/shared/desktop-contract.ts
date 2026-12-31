@@ -2330,6 +2330,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * nothing. The sidebar's two-second poll must never carry it.
 			 */
 			include_peers: z.boolean().optional(),
+			// Opt out only after the dedicated Cloud catalogue has answered.
+			include_cloud: z.literal(false).optional(),
 			/*
 			 * The four parameters that make the catalogue PAGEABLE, and the switch that
 			 * makes the daemon count it.
@@ -13309,6 +13311,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 			// Keep ordinary catalogue requests byte-identical, including on old Core.
 			for (const id of request.workspace_rest_id ?? [])
 				params.append("workspace_rest_id", id);
+			if (request.include_cloud === false) params.set("include_cloud", "false");
 			return {
 				path: `/v1/desktop/sessions?${params}`,
 				method: "GET",

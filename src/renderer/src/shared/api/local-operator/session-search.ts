@@ -2,6 +2,7 @@ import {
 	effectiveSearchQuery,
 	searchQueryExceedsLimit,
 } from "@features/chat/chat-search";
+import { isCloudSessionRow } from "@shared/cloud-types";
 import { useDebouncedValue } from "@shared/hooks/use-debounced-value";
 /**
  * The chat sidebar's backend search, as a query the sidebar can read.
@@ -32,11 +33,7 @@ import { useDebouncedValue } from "@shared/hooks/use-debounced-value";
  *   read as legal (review round 7, R37).
  */
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import {
-	keepPreviousData,
-	useQuery,
-	useQueryClient,
-} from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SESSION_SEARCH_DEFAULT_LIMIT } from "../../../../../shared/desktop-contract";
 import type { SessionSearchResult } from "../../../../../shared/desktop-session-contract";
 import { desktopResult } from "./desktop-api";
@@ -63,8 +60,19 @@ const HIT_FRESH_MS = 30_000;
  * text alone would serve the answer that carries the archived hits to a panel
  * whose control says they are hidden - rows that then survive their own removal.
  */
-export function chatSearchKey(query: string, includeArchived = false) {
-	return ["desktop", "sessions", "search", query, includeArchived] as const;
+export function chatSearchKey(
+	query: string,
+	includeArchived = false,
+	owner: string | null = null,
+) {
+	return [
+		"desktop",
+		"sessions",
+		"search",
+		query,
+		includeArchived,
+		owner,
+	] as const;
 }
 export function useChatSearch(
 	query: string,
@@ -72,6 +80,10 @@ export function useChatSearch(
 	includeArchived = false,
 ) {
 	const client = useQueryClient();
+	// Core search can include Cloud hits even when the paged local catalogue opts out.
+	const owner = useCanonicalSessionsStore((s) =>
+		s.cloudCatalogueEnabled ? s.cloudCatalogueOwner : null,
+	);
 	const current = query.trim();
 	const debounced = useDebouncedValue(current, CHAT_SEARCH_DEBOUNCE_MS);
 	/*
@@ -89,7 +101,7 @@ export function useChatSearch(
 	const cached =
 		enabled && current && current !== settled
 			? client.getQueryState<SessionSearchResult>(
-					chatSearchKey(current, includeArchived),
+					chatSearchKey(current, includeArchived, owner),
 				)
 			: undefined;
 	const asked =
@@ -105,7 +117,7 @@ export function useChatSearch(
 	 */
 	const refused = searchQueryExceedsLimit(asked);
 	const result = useQuery({
-		queryKey: chatSearchKey(asked, includeArchived),
+		queryKey: chatSearchKey(asked, includeArchived, owner),
 		enabled:
 			enabled &&
 			asked === current &&
@@ -148,10 +160,15 @@ export function useChatSearch(
 				},
 				{ signal },
 			);
-			useCanonicalSessionsStore
-				.getState()
-				.applySearchAnswer(seq, answer.sessions ?? []);
-			return answer;
+			const store = useCanonicalSessionsStore.getState();
+			const hits =
+				owner &&
+				owner === store.cloudCatalogueOwner &&
+				store.cloudCatalogueEnabled
+					? answer.sessions
+					: answer.sessions?.filter((hit) => !isCloudSessionRow(hit));
+			store.applySearchAnswer(seq, hits ?? []);
+			return { ...answer, sessions: hits ?? [] };
 		},
 		// An empty result can mean the incremental index has not reached a
 		// conversation yet. Recheck on the next settled visit, never poll.
@@ -170,7 +187,8 @@ export function useChatSearch(
 		// the box by at most one debounce plus a round trip, which is the trade
 		// this makes against a list that collapses and re-expands on every
 		// character.
-		placeholderData: keepPreviousData,
+		placeholderData: (previous, query) =>
+			query?.queryKey.at(-1) === owner ? previous : undefined,
 		retry: false,
 	});
 	// An old miss isn't an answer while its replacement is in flight: in

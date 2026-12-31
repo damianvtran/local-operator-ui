@@ -6845,10 +6845,17 @@ export type CanonicalSessionsState = {
 	preferredCloudMode: CloudComputeMode;
 	setPreferredCloudMode: (mode: CloudComputeMode) => void;
 	cloudCatalogueEnabled: boolean;
+	/** Observed account + credential epoch; never a credential or a persisted preference. */
+	cloudCatalogueOwner: string | null;
+	cloudCatalogueDedicated: boolean;
 	cloudSummaries: Record<string, CloudSessionSummary>;
 	settleCloudCatalogue: (
 		summaries: CloudSessionSummary[],
-		options?: { capacityEnabled?: boolean; complete?: boolean },
+		options?: {
+			capacityEnabled?: boolean;
+			complete?: boolean;
+			dedicated?: boolean;
+		},
 	) => void;
 	cloudRefusals: Record<string, CloudRefusalView>;
 	setCloudRefusal: (key: string, view: CloudRefusalView | null) => void;
@@ -7691,14 +7698,23 @@ export function mergeCloudCatalogueRows(
 			if (!incomingIds.has(key)) delete summaries[key];
 		}
 	}
-	for (const summary of incoming) {
+	const positions = new Map(merged.map((row, i) => [row.session_id, i]));
+	for (const wire of incoming) {
+		const id = wire.canonicalId;
+		if (tombstones[id]) continue;
+		// A just-created or waking session can lack metadata for a few reads.
+		// Preserve the last real title, but let an explicit rename replace it.
+		const summary =
+			wire.title || !summaries[id]?.title
+				? wire
+				: { ...wire, title: summaries[id].title };
+		summaries[id] = summary;
 		const projected = cloudSummaryToCanonicalRow(summary);
-		if (tombstones[projected.session_id]) continue;
-		summaries[projected.session_id] = summary;
-		const idx = merged.findIndex((r) => r.session_id === projected.session_id);
-		if (idx === -1) merged.push(projected);
-		else
-			merged[idx] = { ...merged[idx], ...projected, pinned: projected.pinned };
+		const idx = positions.get(id);
+		if (idx === undefined) {
+			positions.set(id, merged.length);
+			merged.push(projected);
+		} else merged[idx] = { ...merged[idx], ...projected };
 	}
 	return {
 		sessions: merged,
@@ -7732,10 +7748,13 @@ async function quietRefetchCloudSummary(
 		? (cloudUpstreamSessionId(canonicalOrBareId) ?? canonicalOrBareId)
 		: null;
 	if (!upstream) return;
+	const owner = useCanonicalSessionsStore.getState().cloudCatalogueOwner;
 	const res = await cloudBffEnvelope({
 		op: "cloud_sessions.get",
 		sessionId: upstream,
 	}).catch(() => null);
+	if (owner !== useCanonicalSessionsStore.getState().cloudCatalogueOwner)
+		return;
 	if (!res || res.status < 200 || res.status >= 300) return;
 	const raw = unwrapCloudBody(res.body) as Record<string, unknown> | null;
 	if (!raw || typeof raw !== "object") return;
@@ -7758,6 +7777,7 @@ export async function waitForCloudSessionRunning(
 	upstreamSessionId: string,
 	signal?: AbortSignal,
 ): Promise<CloudSessionSummary | null> {
+	const owner = useCanonicalSessionsStore.getState().cloudCatalogueOwner;
 	const deadline = Date.now() + cloudUploadFlowTiming.timeoutMs;
 	let lastSummary: CloudSessionSummary | null = null;
 	for (;;) {
@@ -7781,7 +7801,10 @@ export async function waitForCloudSessionRunning(
 			summary?.status ??
 			(detail && typeof detail.status === "string" ? detail.status : null);
 		if (st === "running") {
-			if (summary) {
+			if (
+				summary &&
+				owner === useCanonicalSessionsStore.getState().cloudCatalogueOwner
+			) {
 				useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
 			}
 			return summary ?? lastSummary;
@@ -7883,6 +7906,7 @@ async function createCloudSessionForDraft(
 			? draft.computeTarget.mode
 			: useCanonicalSessionsStore.getState().preferredCloudMode;
 	const branch = draft.cloudRepoBranch?.trim();
+	const owner = useCanonicalSessionsStore.getState().cloudCatalogueOwner;
 	const createRes = await cloudBffEnvelope({
 		op: "cloud_sessions.create",
 		computeMode: mode,
@@ -7950,7 +7974,13 @@ async function createCloudSessionForDraft(
 		}) ?? fallbackSummary;
 	// The caller binds this id once, together with the pending user row,
 	// before waiting for readiness or uploading. A retry keeps that session.
-	useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
+	if (owner === useCanonicalSessionsStore.getState().cloudCatalogueOwner) {
+		useCanonicalSessionsStore
+			.getState()
+			.settleCloudCatalogue([
+				summary.title ? summary : { ...summary, title: fallbackSummary.title },
+			]);
+	}
 	return summary.canonicalId;
 }
 
@@ -8100,8 +8130,22 @@ function draftsWithoutTombstonedPointers(
  * `BackendSessionRow` states: the row type is the UI's, and a second spelling of
  * the translation is how one of the three reads ends up sorting by `undefined`.
  */
-function projectRows(raw: BackendSessionRow[]): CanonicalSessionRow[] {
-	return raw.map(({ id, name, mtime, ...rest }) => {
+function projectRows(
+	raw: BackendSessionRow[],
+	owner: string | null,
+): CanonicalSessionRow[] {
+	// A merged page can still be in flight when the account changes or the
+	// dedicated endpoint takes over. Keep its device rows in either case.
+	const current = useCanonicalSessionsStore.getState();
+	const acceptCloud =
+		owner &&
+		owner === current.cloudCatalogueOwner &&
+		current.cloudCatalogueEnabled &&
+		!current.cloudCatalogueDedicated;
+	const rows = acceptCloud
+		? raw
+		: raw.filter((row) => !isCloudSessionRow(row, row.id));
+	return rows.map(({ id, name, mtime, ...rest }) => {
 		const r = rest as Record<string, unknown>;
 		const isCloud =
 			id.startsWith(CLOUD_SESSION_PREFIX) ||
@@ -8167,8 +8211,9 @@ function projectRows(raw: BackendSessionRow[]): CanonicalSessionRow[] {
 function answerRows(
 	raw: BackendSessionRow[],
 	forgotten: Record<string, ForgottenFact>,
+	owner: string | null,
 ): CanonicalSessionRow[] {
-	return projectRows(raw).filter(
+	return projectRows(raw, owner).filter(
 		(row) => forgotten[row.session_id] === undefined,
 	);
 }
@@ -9111,6 +9156,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			placementFacts: {},
 			preferredCloudMode: readPreferredCloudMode(),
 			cloudCatalogueEnabled: true,
+			cloudCatalogueOwner: null,
+			cloudCatalogueDedicated: false,
 			cloudSummaries: {},
 			cloudRefusals: {},
 			peerDeviceFacts: {},
@@ -9225,6 +9272,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * the archive's (`archiveFacts`).
 					 */
 					const flight = sessionRefresh;
+					const { cloudCatalogueOwner, cloudCatalogueDedicated } = get();
 					const answerAt = get().answerSeq + 1;
 					// Polls aren't proof of recovery. Retain the sidebar's Retry
 					// throughout an outage and leave unrelated pane errors alone.
@@ -9286,6 +9334,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							counts?: unknown;
 						}>({
 							op: "sessions.list",
+							...(cloudCatalogueDedicated ? { include_cloud: false } : {}),
 							limit: pageLimit,
 							/*
 							 * THE ARCHIVED ROWS ARE ASKED FOR AND THEN HIDDEN HERE, rather than left
@@ -9344,7 +9393,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
 						});
 						if (sessionRefresh !== flight) return;
-						const rows = projectRows(result.sessions);
+						const rows = projectRows(result.sessions, cloudCatalogueOwner);
 						set((state) => {
 							// Commit on completion. Only a page genuinely older than a head
 							// answer ALREADY committed is ignored - never because another
@@ -9754,11 +9803,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					},
 				}));
 				try {
+					const { cloudCatalogueOwner, cloudCatalogueDedicated } = get();
 					const result = await desktopResult<{
 						sessions: BackendSessionRow[];
 						next_cursor?: string | null;
 					}>({
 						op: "sessions.list",
+						...(cloudCatalogueDedicated ? { include_cloud: false } : {}),
 						limit: CATALOGUE_HEAD_PAGE,
 						include_archived: true,
 						// The head page's own flag, so the tail continues the same answer.
@@ -9777,7 +9828,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							? { sort: CATALOGUE_SORT_ACTIVITY }
 							: {}),
 					});
-					const page = answerRows(result.sessions, get().forgotten);
+					const page = answerRows(
+						result.sessions,
+						get().forgotten,
+						cloudCatalogueOwner,
+					);
 					set((state) => {
 						/*
 						 * A UNION KEYED BY ID, and a row the client already held is MERGED
@@ -9899,19 +9954,25 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					},
 				}));
 				try {
+					const { cloudCatalogueOwner, cloudCatalogueDedicated } = get();
 					const result = await desktopResult<{
 						sessions: BackendSessionRow[];
 						next_cursor?: string | null;
 						cursor_missing?: boolean;
 					}>({
 						op: "sessions.list",
+						...(cloudCatalogueDedicated ? { include_cloud: false } : {}),
 						limit,
 						include_archived: false,
 						scope_kind: kind,
 						scope_name: name,
 						...(cursor === null ? {} : { cursor }),
 					});
-					const page = answerRows(result.sessions, get().forgotten);
+					const page = answerRows(
+						result.sessions,
+						get().forgotten,
+						cloudCatalogueOwner,
+					);
 					set((state) => {
 						const entry = state.scopes[key];
 						/*
@@ -11519,15 +11580,17 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				set({ preferredCloudMode: mode });
 			},
 			settleCloudCatalogue: (summaries, options) => {
-				set((state) =>
-					mergeCloudCatalogueRows(state.sessions, summaries, {
+				set((state) => ({
+					cloudCatalogueDedicated:
+						options?.dedicated ?? state.cloudCatalogueDedicated,
+					...mergeCloudCatalogueRows(state.sessions, summaries, {
 						capacityEnabled:
 							options?.capacityEnabled ?? state.cloudCatalogueEnabled,
 						complete: options?.complete === true,
 						tombstones: state.forgotten,
 						previousSummaries: state.cloudSummaries,
 					}),
-				);
+				}));
 			},
 			setCloudRefusal: (key, view) => {
 				set((state) => {

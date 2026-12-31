@@ -41,6 +41,8 @@ const bundle = await build({
 			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
+			'export { useCloudCatalogueSync, cloudKeys } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
+			'export { radientUserKeys, beginRadientAuthorityTransition, beginRadientAuthoritySignOut, settleRadientAuthority, radientAuthorityEpoch } from "./src/renderer/src/shared/hooks/radient-account-authority";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -133,6 +135,280 @@ after(async () => {
 	window.api = undefined;
 	if (server) await new Promise((resolve) => server.close(resolve));
 	await unlink(bundlePath).catch(() => {});
+});
+
+async function mountCatalogue(t, list) {
+	const { createElement: h } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { flushSync } = await import("react-dom");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0 } },
+	});
+	// The app's profile observer lives as long as the sidebar. Don't garbage
+	// collect its synthetic answer while the loopback request is in flight.
+	client.setQueryDefaults(m.radientUserKeys.all, {
+		gcTime: Number.POSITIVE_INFINITY,
+	});
+	const root = createRoot(document.createElement("div"));
+	const store = m.useCanonicalSessionsStore;
+	const original = store.getState();
+	const requests = [];
+	const devices = [
+		{ session_id: "old", locality: "local", title: "Device" },
+		{ session_id: "peer", locality: "remote", owner_device: "other" },
+	];
+	store.setState({
+		sessions: devices,
+		cloudSummaries: {},
+		cloudCatalogueEnabled: true,
+	});
+	currentHandler = async (req) => {
+		requests.push(`${req.method} ${req.url}`);
+		if (req.url === "/v1/desktop/cloud-capacity")
+			return { body: { enabled: true, offered: true } };
+		return list(new URL(req.url, baseUrl));
+	};
+	function Sync() {
+		m.useCloudCatalogueSync();
+		return null;
+	}
+	function signIn(id) {
+		m.beginRadientAuthorityTransition(client);
+		m.settleRadientAuthority(client, m.radientAuthorityEpoch(client), id);
+		client.setQueryData(m.radientUserKeys.user(), { account: { id } });
+	}
+	signIn("a");
+	flushSync(() => root.render(h(QueryClientProvider, { client }, h(Sync))));
+	t.after(() => {
+		root.unmount();
+		client.clear();
+		store.setState(original);
+		assert.ok(
+			requests.every((r) => r.startsWith("GET ")),
+			requests.join(", "),
+		);
+	});
+	return { client, store, signIn, devices, requests };
+}
+
+async function eventually(check) {
+	const deadline = Date.now() + 10_000;
+	while (!check()) {
+		assert.ok(Date.now() < deadline, `Timed out: ${check}`);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+}
+
+test("catalogue follows creation cursors for old active rows without duplicating local or peer rows", async (t) => {
+	const { store, requests, devices } = await mountCatalogue(
+		t,
+		({ searchParams }) => {
+			const limit = Number(searchParams.get("limit"));
+			return searchParams.has("cursor")
+				? {
+						body: {
+							summaries: [
+								{
+									session_id: "old",
+									title: "Phone",
+									turn_running: true,
+									pinned: true,
+								},
+							],
+						},
+					}
+				: {
+						body: {
+							summaries: Array.from({ length: limit }, (_, i) => ({
+								session_id: `new${i}`,
+							})),
+							next_cursor: "next+page",
+						},
+					};
+		},
+	);
+	await eventually(() => store.getState().cloudSummaries["cloud:new0"]);
+	const { sessions, cloudSummaries } = store.getState();
+	assert.equal(cloudSummaries["cloud:old"]?.busy, true, requests.join(", "));
+	assert.equal(cloudSummaries["cloud:old"].pinned, true);
+	assert.deepEqual(sessions.slice(0, 2), devices);
+	assert.equal(sessions.length, 103);
+	assert.equal(
+		new Set(sessions.map((row) => row.session_id)).size,
+		sessions.length,
+	);
+});
+
+test("catalogue clears on sign-out even while the previous account query is retained", async (t) => {
+	const { store, client, devices } = await mountCatalogue(t, () => ({
+		body: { sessions: [{ session_id: "private" }] },
+	}));
+	await eventually(() => store.getState().cloudSummaries["cloud:private"]);
+	m.beginRadientAuthoritySignOut(client);
+	assert.deepEqual(store.getState().sessions, devices);
+	assert.deepEqual(store.getState().cloudSummaries, {});
+});
+
+test("catalogue coalesces focus reads, resumes beyond its budget, and only prunes on a complete walk", async (t) => {
+	let mode = "large";
+	const pages = [];
+	const { store, client } = await mountCatalogue(t, ({ searchParams }) => {
+		const page = Number(searchParams.get("cursor") ?? 1);
+		pages.push(page);
+		if (mode === "invalid")
+			return { body: { sessions: [{ session_id: "updated" }, {}] } };
+		if (mode === "cycle")
+			return {
+				body: { summaries: [{ session_id: "duplicate" }], next_cursor: "2" },
+			};
+		if (mode === "denied") return { status: 403 };
+		if (mode === "empty") return { body: { sessions: [] } };
+		return {
+			body: {
+				summaries: [{ session_id: `page${page}` }],
+				next_cursor: page === 6 ? null : String(page + 1),
+			},
+		};
+	});
+	const rows = () => store.getState().cloudSummaries;
+	await eventually(() => rows()["cloud:page5"]);
+	assert.deepEqual(pages, [1, 2, 3, 4, 5]);
+	const filter = { queryKey: m.cloudKeys.sessions };
+	await client.invalidateQueries({ ...filter, refetchType: "none" });
+	client.getQueryCache().onFocus();
+	client.getQueryCache().onFocus();
+	await eventually(() => rows()["cloud:page6"]);
+	assert.deepEqual(pages.slice(5), [1, 6]);
+	assert.equal(Object.keys(rows()).length, 6);
+	mode = "cycle";
+	await client.refetchQueries(filter);
+	await eventually(() => rows()["cloud:duplicate"]);
+	assert.deepEqual(pages.slice(7), [1, 2]);
+	assert.equal(Object.keys(rows()).length, 7);
+	mode = "invalid";
+	await client.refetchQueries(filter);
+	await eventually(() => rows()["cloud:updated"]);
+	assert.equal(Object.keys(rows()).length, 8);
+	mode = "empty";
+	await client.refetchQueries(filter);
+	await eventually(() => !Object.keys(rows()).length);
+	assert.ok(store.getState().cloudCatalogueEnabled);
+	mode = "large";
+	await client.refetchQueries(filter);
+	await eventually(() => rows()["cloud:page1"]);
+	mode = "denied";
+	await client.refetchQueries(filter);
+	await eventually(() => !store.getState().cloudCatalogueEnabled);
+	assert.deepEqual(rows(), {});
+});
+
+test("catalogue fences late dedicated and merged answers across account and credential changes", async (t) => {
+	const delayed = Promise.withResolvers();
+	t.after(() => delayed.resolve());
+	let phase = "a";
+	const { store, client, signIn, requests } = await mountCatalogue(
+		t,
+		async ({ pathname }) => {
+			const owner = phase;
+			if (owner === "a") await delayed.promise;
+			if (pathname === "/v1/desktop/sessions")
+				return {
+					body: {
+						sessions: [
+							{ id: "device", mtime: 1, name: "Here" },
+							{ id: `cloud:merged_${owner}`, mtime: 1, name: "Merged" },
+						],
+					},
+				};
+			return {
+				body: {
+					sessions: [{ session_id: owner }],
+					next_cursor: owner === "a" ? "stale" : null,
+				},
+			};
+		},
+	);
+	const merged = store.getState().fetchSessions();
+	await eventually(() => requests.length === 3);
+	assert.ok(!requests.some((r) => r.includes("include_cloud")));
+	phase = "b";
+	signIn("b");
+	await eventually(() => store.getState().cloudSummaries["cloud:b"]);
+	delayed.resolve();
+	await merged;
+	assert.ok(
+		store.getState().sessions.some((row) => row.session_id === "device"),
+	);
+	await store.getState().fetchSessions();
+	assert.ok(requests.some((r) => r.includes("include_cloud=false")));
+	assert.ok(!requests.some((r) => r.includes("cursor=stale")));
+	assert.deepEqual(
+		store
+			.getState()
+			.sessions.filter((r) => r.locality === "cloud")
+			.map((r) => r.session_id),
+		["cloud:b"],
+	);
+	phase = "b_rotated";
+	signIn("b");
+	assert.deepEqual(store.getState().cloudSummaries, {});
+	await eventually(() => store.getState().cloudSummaries["cloud:b_rotated"]);
+	assert.equal(
+		client.getQueriesData({ queryKey: m.cloudKeys.sessions }).length,
+		1,
+	);
+});
+
+test("catalogue falls back to a same-account merged page on a legacy daemon", async (t) => {
+	const { store, requests, client } = await mountCatalogue(t, ({ pathname }) =>
+		pathname === "/v1/desktop/sessions"
+			? {
+					body: {
+						sessions: [{ id: "cloud:legacy", name: "Legacy", mtime: 1 }],
+					},
+				}
+			: { status: 404 },
+	);
+	await eventually(
+		() =>
+			client
+				.getQueryCache()
+				.find({ queryKey: m.cloudKeys.sessions, exact: false })?.state
+				.status === "error",
+	);
+	await store.getState().fetchSessions();
+	assert.ok(!requests.some((r) => r.includes("include_cloud")));
+	assert.equal(store.getState().sessions[0]?.session_id, "cloud:legacy");
+	m.beginRadientAuthoritySignOut(client);
+	await store.getState().fetchSessions();
+	assert.deepEqual(store.getState().sessions, []);
+});
+
+test("catalogue keeps generated and manual titles through empty detail reads", () => {
+	const store = m.useCanonicalSessionsStore;
+	const original = store.getState();
+	try {
+		for (const title of ["First prompt", "My manual rename"]) {
+			for (const next of [title, ""]) {
+				store
+					.getState()
+					.settleCloudCatalogue([
+						m.normalizeCloudSession({ session_id: "old", title: next }),
+					]);
+			}
+			assert.equal(store.getState().cloudSummaries["cloud:old"].title, title);
+			assert.equal(
+				store.getState().sessions.find((r) => r.session_id === "cloud:old")
+					.title,
+				title,
+			);
+		}
+	} finally {
+		store.setState(original);
+	}
 });
 
 function seedCloudDraft(key, extra = {}) {

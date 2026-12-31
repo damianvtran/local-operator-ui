@@ -70,18 +70,29 @@ export function useCloudCanonicalSession(
 	projection: CloudTranscriptState["projection"];
 	onStop: () => void;
 } {
+	const catalogueOwner = useCanonicalSessionsStore(
+		(s) => s.cloudCatalogueOwner,
+	);
+	const catalogueEnabled = useCanonicalSessionsStore(
+		(s) => s.cloudCatalogueEnabled,
+	);
 	const bareId =
-		enabled && sessionId ? cloudUpstreamSessionId(sessionId) : null;
+		enabled && catalogueEnabled && sessionId
+			? cloudUpstreamSessionId(sessionId)
+			: null;
 	// Acknowledgements retire an echo in the same tick as catalogue updates.
 	// Publish the replacement on the same synchronous store boundary so a
 	// catalogue render cannot briefly see neither user row.
 	const [stream] = useState(() => createStore(createCloudTranscriptState));
 	const current = useStore(stream);
-	const owner = useRef(bareId);
+	const owner = useRef({ bareId, catalogueOwner });
 	// A pane can be reused for another session before passive cleanup runs.
 	// Never expose the previous transcript or usage in its first render.
 	const state =
-		owner.current === bareId ? current : createCloudTranscriptState();
+		owner.current.bareId === bareId &&
+		owner.current.catalogueOwner === catalogueOwner
+			? current
+			: createCloudTranscriptState();
 	const catalogue = useCanonicalSessionsStore((s) =>
 		bareId && sessionId ? s.cloudSummaries[sessionId] : undefined,
 	);
@@ -119,7 +130,11 @@ export function useCloudCanonicalSession(
 	useEffect(() => {
 		// Read `reloadSeq` inside the effect so a manual retry bump re-bootstraps and re-subscribes.
 		void reloadSeq;
-		if (!enabled || !bareId || !sessionId) return;
+		// A late frame must not reinsert the departing account's catalogue row.
+		const stillOwned = () =>
+			useCanonicalSessionsStore.getState().cloudCatalogueOwner ===
+			catalogueOwner;
+		if (!enabled || !bareId || !sessionId || !stillOwned()) return;
 		let disposed = false;
 		let unsubscribe: (() => void) | null = null;
 		let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -132,8 +147,11 @@ export function useCloudCanonicalSession(
 		// a fresh connection opened at `running` never reads as a transition.
 		let streamStatus: string | null = null;
 
-		if (owner.current !== bareId) {
-			owner.current = bareId;
+		if (
+			owner.current.bareId !== bareId ||
+			owner.current.catalogueOwner !== catalogueOwner
+		) {
+			owner.current = { bareId, catalogueOwner };
 			stream.setState(createCloudTranscriptState(), true);
 			setCancelledBoot(null);
 		}
@@ -143,7 +161,7 @@ export function useCloudCanonicalSession(
 			useCanonicalSessionsStore.getState().cloudSummaries[sessionId];
 
 		const commit = (next: CloudTranscriptState, older = false) => {
-			if (disposed) return;
+			if (disposed || !stillOwned()) return;
 			const prev = stream.getState();
 			if (next.status !== prev.status && !isStarting(next.status))
 				setCancelledBoot(null);
@@ -487,7 +505,7 @@ export function useCloudCanonicalSession(
 			if (reconnectTimer) clearTimeout(reconnectTimer);
 			if (refetchTimer) clearTimeout(refetchTimer);
 		};
-	}, [enabled, bareId, sessionId, reloadSeq, stream]);
+	}, [enabled, bareId, sessionId, reloadSeq, stream, catalogueOwner]);
 
 	const pendingId = pending?.id;
 	useEffect(() => {

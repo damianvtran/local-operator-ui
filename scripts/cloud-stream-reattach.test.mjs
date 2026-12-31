@@ -215,6 +215,28 @@ test("the predicate acts only on a non-running → running transition", () => {
 	assert.equal(cloudStreamNeedsRunnerReattach("running", null), false);
 });
 
+test("changing Cloud authority retires the old stream and its catalogue writes", async (t) => {
+	installWindow(t);
+	const original = useCanonicalSessionsStore.getState();
+	useCanonicalSessionsStore.setState({ cloudCatalogueOwner: "a" });
+	const hook = await mountHook(t);
+	t.after(() => useCanonicalSessionsStore.setState(original));
+	const [old] = subscribers;
+	await hook.push(old, statusFrame("e1", 1, "provisioning"));
+	assert.ok(useCanonicalSessionsStore.getState().cloudSummaries[SESSION]);
+	await act(async () => {
+		useCanonicalSessionsStore.setState({ cloudCatalogueOwner: null });
+		useCanonicalSessionsStore
+			.getState()
+			.settleCloudCatalogue([], { capacityEnabled: false });
+	});
+	assert.equal(old.disposed, 1);
+	await hook.push(old, statusFrame("e1", 2, "running"));
+	assert.deepEqual(useCanonicalSessionsStore.getState().cloudSummaries, {});
+	assert.equal(subscribers.length, 1);
+	assert.equal(hook.latest().turnRunning, false);
+});
+
 test("a stream opened while provisioning re-attaches once the status flips to running", async (t) => {
 	installWindow(t);
 	const hook = await mountHook(t);
