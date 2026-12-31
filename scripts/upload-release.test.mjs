@@ -840,6 +840,87 @@ function platformDir(name) {
 	return "windows-artifacts";
 }
 
+test("uploadRelease uploads with bounded concurrency and skips redundant attempt-1 listAssets calls", async () => {
+	await withArtifactDir(async (dir) => {
+		const paths = Array.from({ length: 6 }, (_, i) =>
+			writeArtifact(dir, `asset-${i}.bin`, 512 + i),
+		);
+		const state = releaseState();
+		let listCalls = 0;
+		const countingApi = (path) => {
+			if (path.startsWith(`/releases/${RELEASE_ID}/assets?`)) listCalls += 1;
+			return state.attachApi(path);
+		};
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const uploadedNames = [];
+		await uploadRelease({
+			api: countingApi,
+			tag: TAG,
+			expectedSha: SHA,
+			expectedReleaseId: RELEASE_ID,
+			files: paths,
+			concurrency: 4,
+			upload: async (_releaseId, artifact) => {
+				inFlight += 1;
+				if (inFlight > maxInFlight) maxInFlight = inFlight;
+				await new Promise((resolve) => setTimeout(resolve, 40));
+				inFlight -= 1;
+				uploadedNames.push(artifact.name);
+				return 201;
+			},
+			remove: state.remove,
+			...TEST_RETRY,
+		});
+		assert.equal(uploadedNames.length, 6);
+		assert.equal(
+			listCalls,
+			1,
+			"attempt 1 must reuse the pre-write planAssetUploads list instead of re-listing per file",
+		);
+		assert.ok(
+			maxInFlight >= 2 && maxInFlight <= 4,
+			`expected bounded concurrent uploads in [2, 4], got maxInFlight=${maxInFlight}`,
+		);
+	});
+});
+
+test("uploadRelease stops queueing new work after a fatal failure and rejects cleanly without unhandled rejections", async () => {
+	await withArtifactDir(async (dir) => {
+		const paths = Array.from({ length: 8 }, (_, i) =>
+			writeArtifact(dir, `asset-${i}.bin`, 256 + i),
+		);
+		const state = releaseState();
+		let started = 0;
+		await assert.rejects(
+			() =>
+				uploadRelease({
+					api: state.attachApi,
+					tag: TAG,
+					expectedSha: SHA,
+					expectedReleaseId: RELEASE_ID,
+					files: paths,
+					concurrency: 2,
+					upload: async (_releaseId, artifact) => {
+						started += 1;
+						await new Promise((resolve) => setTimeout(resolve, 25));
+						if (artifact.name === "asset-0.bin") {
+							throw new Error("fatal-upload-error");
+						}
+						return 201;
+					},
+					remove: state.remove,
+					...TEST_RETRY,
+				}),
+			/fatal-upload-error/,
+		);
+		assert.ok(
+			started < paths.length,
+			`expected workers to stop claiming remaining files after failure (started=${started})`,
+		);
+	});
+});
+
 /** The CLI, run to completion: the exit code and both streams are what a run reports. */
 function runCli(script, { cwd, env }) {
 	return new Promise((resolve) => {

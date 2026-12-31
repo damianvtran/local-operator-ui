@@ -5,6 +5,8 @@
 # Usage:
 #   ./build-app.sh [--arch arm64|x64|host] [--out /path/to/Local Operator Computer.app]
 #                  [--version 0.1.0] [--no-sign]
+#                  [--prebuilt-bin-dir /path/to/cached-bins]
+#                  [--emit-bin-dir /path/to/export-bins]
 
 set -euo pipefail
 
@@ -16,6 +18,8 @@ OUT_APP=""
 APP_VERSION="0.1.0"
 APP_BUILD="1"
 DO_SIGN=1
+PREBUILT_BIN_DIR=""
+EMIT_BIN_DIR=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -39,8 +43,16 @@ while [[ $# -gt 0 ]]; do
       DO_SIGN=0
       shift
       ;;
+    --prebuilt-bin-dir)
+      PREBUILT_BIN_DIR="$2"
+      shift 2
+      ;;
+    --emit-bin-dir)
+      EMIT_BIN_DIR="$2"
+      shift 2
+      ;;
     -h|--help)
-      echo "Usage: $0 [--arch arm64|x64|host] [--out <path/to/Local Operator Computer.app>] [--version <ver>] [--no-sign]"
+      echo "Usage: $0 [--arch arm64|x64|host] [--out <path/to/Local Operator Computer.app>] [--version <ver>] [--no-sign] [--prebuilt-bin-dir <dir>] [--emit-bin-dir <dir>]"
       exit 0
       ;;
     *)
@@ -78,20 +90,50 @@ if [[ ! -s "${ICON_ICNS_SRC}" ]]; then
   exit 1
 fi
 
-echo "==> Building LocalOperatorComputer & LocalOperatorHotkeyHelper (release -Osize, ${SWIFT_ARCH})..."
-RELEASE_SCRATCH="${SCRIPT_DIR}/.build/release-scratch"
-SWIFT_SIZE_FLAGS=(-Xswiftc -Osize -Xlinker -dead_strip)
-pushd "${SCRIPT_DIR}" >/dev/null
-swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" "${SWIFT_SIZE_FLAGS[@]}" --product LocalOperatorComputer
-swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" "${SWIFT_SIZE_FLAGS[@]}" --product LocalOperatorHotkeyHelper
-BIN_DIR="$(swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" "${SWIFT_SIZE_FLAGS[@]}" --show-bin-path)"
-popd >/dev/null
+if [[ -n "${PREBUILT_BIN_DIR}" ]] \
+  && [[ -x "${PREBUILT_BIN_DIR}/LocalOperatorComputer" ]] \
+  && [[ -x "${PREBUILT_BIN_DIR}/LocalOperatorHotkeyHelper" ]]; then
+  echo "==> Reusing prebuilt LocalOperatorComputer & LocalOperatorHotkeyHelper binaries (${SWIFT_ARCH}) from ${PREBUILT_BIN_DIR}..."
+  BIN_DIR="${PREBUILT_BIN_DIR}"
+  for _prebuilt_bin in "${BIN_DIR}/LocalOperatorComputer" "${BIN_DIR}/LocalOperatorHotkeyHelper"; do
+    _actual_arch="$(lipo -archs "${_prebuilt_bin}" 2>/dev/null || true)"
+    if [[ "${_actual_arch}" != "${SWIFT_ARCH}" ]]; then
+      echo "Error: prebuilt binary arch mismatch at ${_prebuilt_bin} (expected ${SWIFT_ARCH}, got '${_actual_arch}')" >&2
+      exit 1
+    fi
+  done
+else
+  # Compile both executable products in a single SwiftPM invocation for the
+  # requested architecture so SwiftPM parses the manifest and resolves the graph
+  # once instead of twice per architecture.
+  echo "==> Building LocalOperatorComputer & LocalOperatorHotkeyHelper (release -Osize, ${SWIFT_ARCH})..."
+  RELEASE_SCRATCH="${SCRIPT_DIR}/.build/release-scratch"
+  SWIFT_SIZE_FLAGS=(-Xswiftc -Osize -Xlinker -dead_strip)
+  pushd "${SCRIPT_DIR}" >/dev/null
+  swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" "${SWIFT_SIZE_FLAGS[@]}"
+  BIN_DIR="$(swift build -c release --arch "${SWIFT_ARCH}" --scratch-path "${RELEASE_SCRATCH}" "${SWIFT_SIZE_FLAGS[@]}" --show-bin-path)"
+  popd >/dev/null
+fi
 
 MAIN_BIN="${BIN_DIR}/LocalOperatorComputer"
 HELPER_BIN="${BIN_DIR}/LocalOperatorHotkeyHelper"
 if [[ ! -x "${MAIN_BIN}" ]]; then
   echo "Error: compiled binary not found at ${MAIN_BIN}" >&2
   exit 1
+fi
+if [[ ! -x "${HELPER_BIN}" ]]; then
+  echo "Error: compiled hotkey helper binary not found at ${HELPER_BIN}" >&2
+  exit 1
+fi
+
+if [[ -n "${EMIT_BIN_DIR}" ]]; then
+  mkdir -p "${EMIT_BIN_DIR}"
+  cp "${MAIN_BIN}" "${EMIT_BIN_DIR}/LocalOperatorComputer"
+  chmod 0755 "${EMIT_BIN_DIR}/LocalOperatorComputer"
+  strip -x "${EMIT_BIN_DIR}/LocalOperatorComputer"
+  cp "${HELPER_BIN}" "${EMIT_BIN_DIR}/LocalOperatorHotkeyHelper"
+  chmod 0755 "${EMIT_BIN_DIR}/LocalOperatorHotkeyHelper"
+  strip -x "${EMIT_BIN_DIR}/LocalOperatorHotkeyHelper"
 fi
 
 echo "==> Assembling app bundle at: ${OUT_APP}"

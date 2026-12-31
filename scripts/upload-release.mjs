@@ -111,6 +111,7 @@ const ASSET_STATE_STARTER = "starter";
 const UPLOAD_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;
 const UPLOAD_ATTEMPTS = 3;
 const UPLOAD_BACKOFF_MS = 5_000;
+const UPLOAD_CONCURRENCY = 4;
 
 // The DELETE's own ceiling, for the reason the upload has one: a subprocess with no
 // timeout is how a stall becomes a job that hangs until the runner kills it. This one
@@ -415,17 +416,25 @@ async function uploadArtifact({
 	artifact,
 	attempt,
 	remove,
+	initialVerdict = null,
 	log = console.log,
 	sleep = defaultSleep,
 	attempts = UPLOAD_ATTEMPTS,
 	backoffMs = UPLOAD_BACKOFF_MS,
 }) {
 	for (let index = 1; index <= attempts; index++) {
-		const verdict = classifyAsset(
-			listAssets(api, releaseId),
-			artifact.name,
-			artifact.size,
-		);
+		// On attempt 1 reuse the pre-write `planAssetUploads` verdict when supplied
+		// so we do not issue a redundant `listAssets` call per file; always re-list
+		// on retries (`index > 1`) to reconcile any `starter` record left by the
+		// failed attempt or a lost-response completion.
+		const verdict =
+			index === 1 && initialVerdict
+				? initialVerdict
+				: classifyAsset(
+						listAssets(api, releaseId),
+						artifact.name,
+						artifact.size,
+					);
 		if (verdict.action === "skip") {
 			log(
 				`Already attached at this size, nothing to upload: ${artifact.name} (${artifact.size} bytes, asset ${verdict.asset.id})`,
@@ -480,12 +489,13 @@ async function uploadArtifact({
 }
 
 /**
- * Attach every artifact to the pinned release.
+ * Attach every artifact to the pinned release with bounded concurrency.
  *
- * Async because the upload is: a streamed body with a deadline cannot be driven
- * synchronously, and the alternative -- a subprocess with no timeout -- is the shape
- * that hung a release. The caller awaits it, so a failed upload is a rejected promise
- * the entry point reports rather than an unhandled rejection nobody reads.
+ * Pre-write `planAssetUploads` classifies the whole set BEFORE any upload
+ * starts so a size collision aborts with zero writes. Remaining uploads then
+ * run across at most `concurrency` concurrent streams; if any upload exhausts
+ * its retries, workers stop claiming new files, in-flight uploads settle
+ * cleanly (preventing unhandled rejections), and the first error is thrown.
  */
 async function uploadRelease({
 	api,
@@ -500,6 +510,7 @@ async function uploadRelease({
 	sleep = defaultSleep,
 	attempts = UPLOAD_ATTEMPTS,
 	backoffMs = UPLOAD_BACKOFF_MS,
+	concurrency = UPLOAD_CONCURRENCY,
 }) {
 	// Both pins must survive the build, even for release events (not just repairs).
 	if (!/^[0-9a-f]{40}$/.test(expectedSha || ""))
@@ -518,25 +529,48 @@ async function uploadRelease({
 	// the run with nothing uploaded, rather than after some of the set is on the
 	// release and the rest is not.
 	const plan = planAssetUploads(api, release.release_id, artifacts);
-	for (const { artifact, verdict } of plan) {
-		if (verdict.action === "skip") {
+	const pending = [];
+	for (const item of plan) {
+		if (item.verdict.action === "skip") {
 			log(
-				`Already attached at this size, nothing to upload: ${artifact.name} (${artifact.size} bytes, asset ${verdict.asset.id})`,
+				`Already attached at this size, nothing to upload: ${item.artifact.name} (${item.artifact.size} bytes, asset ${item.verdict.asset.id})`,
 			);
 			continue;
 		}
-		await uploadArtifact({
-			api,
-			releaseId: release.release_id,
-			artifact,
-			attempt: (item) => upload(release.release_id, item),
-			remove,
-			log,
-			sleep,
-			attempts,
-			backoffMs,
-		});
+		pending.push(item);
 	}
+	const workerCount = Math.max(
+		1,
+		Math.min(Number(concurrency) || UPLOAD_CONCURRENCY, pending.length || 1),
+	);
+	let nextIndex = 0;
+	let firstError = null;
+	const runWorker = async () => {
+		while (!firstError) {
+			const idx = nextIndex++;
+			if (idx >= pending.length) return;
+			const { artifact, verdict } = pending[idx];
+			try {
+				await uploadArtifact({
+					api,
+					releaseId: release.release_id,
+					artifact,
+					initialVerdict: verdict,
+					attempt: (item) => upload(release.release_id, item),
+					remove,
+					log,
+					sleep,
+					attempts,
+					backoffMs,
+				});
+			} catch (error) {
+				if (!firstError) firstError = error;
+				return;
+			}
+		}
+	};
+	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+	if (firstError) throw firstError;
 	return release;
 }
 

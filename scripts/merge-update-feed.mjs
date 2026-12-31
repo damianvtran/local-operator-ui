@@ -27,18 +27,16 @@
  * download and electron-builder points those at its own first entry. Merging
  * must not change which artifact that is.
  *
- * Parsed and re-dumped with `yaml` (a declared dependency) rather than
- * line-rewritten like `updateUpdateYmlEntry` in notarize-artifacts.mjs: that one
- * edits values inside an entry it must not reformat, whereas this one has to
- * splice whole entries into a sequence — and the notarization step that fixes
- * post-staple hashes runs AFTER this, over whatever layout this leaves.
+ * Builtin-only (zero external dependencies): `finalize-release` in `publish.yml`
+ * checks out only workflow scripts via sparse-checkout without running
+ * `pnpm install`, so merging the parallel arm64 and x64 `latest-mac.yml`
+ * feeds there must work with plain Node builtins alone.
  *
- *   node scripts/merge-update-feed.mjs --save  --dist dist --state <file>
- *   node scripts/merge-update-feed.mjs --merge --dist dist --state <file>
+ *   node scripts/merge-update-feed.mjs --save  --dist dist --state <dir>
+ *   node scripts/merge-update-feed.mjs --merge --dist dist --state <dir>
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { parse, stringify } from "yaml";
 import { isEntryPoint } from "./entry-point.mjs";
 
 /** The macOS feeds a mac build writes. Both are channel files for the same build. */
@@ -48,6 +46,81 @@ export const MAC_FEED_NAMES = [
 	"alpha-mac.yml",
 ];
 
+function stripYamlScalarQuotes(raw) {
+	const trimmed = raw.trim();
+	if (
+		(trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+		(trimmed.startsWith('"') && trimmed.endsWith('"'))
+	) {
+		return trimmed.slice(1, -1);
+	}
+	return trimmed;
+}
+
+/**
+ * Parse the top-level `version` and `files:` sequence block out of an
+ * electron-builder YAML update feed using Node builtins only.
+ *
+ * Preserves every raw line of every entry (url, sha512, size, blockMapSize,
+ * etc.) verbatim so splicing carried entries never rewrites or drops unknown
+ * fields written by electron-builder or post-staple hash rewrites.
+ */
+function parseFeedStructure(text) {
+	const normalized = String(text ?? "").replace(/\r\n/g, "\n");
+	const lines = normalized.split("\n");
+	const hasTrailingNewline = normalized.endsWith("\n");
+	if (hasTrailingNewline) lines.pop();
+
+	let version = null;
+	let filesHeaderIndex = -1;
+	let filesEndIndex = -1;
+	const entries = [];
+
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		const versionMatch = /^version:\s*(.+?)\s*$/.exec(line);
+		if (versionMatch) {
+			version = stripYamlScalarQuotes(versionMatch[1]);
+			continue;
+		}
+		if (/^files:\s*$/.test(line)) {
+			filesHeaderIndex = i;
+			let j = i + 1;
+			let current = null;
+			while (j < lines.length) {
+				const sub = lines[j];
+				// A non-empty line at column 0 ends the `files:` block.
+				if (sub.length > 0 && !/^\s/.test(sub)) break;
+				const itemStart = /^(\s*)-\s+(.*)$/.exec(sub);
+				if (itemStart) {
+					if (current) entries.push(current);
+					current = { url: null, lines: [sub] };
+					const urlMatch = /^url:\s*(.+?)\s*$/.exec(itemStart[2]);
+					if (urlMatch) current.url = stripYamlScalarQuotes(urlMatch[1]);
+				} else if (current && sub.trim().length > 0) {
+					current.lines.push(sub);
+					const urlMatch = /^\s+url:\s*(.+?)\s*$/.exec(sub);
+					if (urlMatch) current.url = stripYamlScalarQuotes(urlMatch[1]);
+				}
+				j++;
+			}
+			if (current) entries.push(current);
+			filesEndIndex = j;
+			i = j - 1;
+		}
+	}
+
+	if (filesHeaderIndex === -1 || entries.length === 0) return null;
+	return {
+		version,
+		lines,
+		hasTrailingNewline,
+		filesHeaderIndex,
+		filesEndIndex,
+		entries,
+	};
+}
+
 /**
  * Merge two feed documents' `files:` lists, new entries taking precedence.
  *
@@ -55,23 +128,27 @@ export const MAC_FEED_NAMES = [
  * pure function of two documents so it can be asserted without a build.
  */
 export function mergeFeedFiles(newText, savedText) {
-	const next = parse(newText);
-	const saved = parse(savedText);
-	if (!next || !Array.isArray(next.files)) return newText;
-	if (!saved || !Array.isArray(saved.files)) return newText;
+	const next = parseFeedStructure(newText);
+	const saved = parseFeedStructure(savedText);
+	if (!next || !saved) return newText;
 
 	// A feed may only describe ONE version. Merging across versions would offer
 	// users an artifact this release did not build, so a mismatch is left alone.
-	if (saved.version !== next.version) return newText;
+	if (!next.version || saved.version !== next.version) return newText;
 
-	const seen = new Set(next.files.map((entry) => entry?.url));
-	const carried = saved.files.filter(
-		(entry) => entry?.url && !seen.has(entry.url),
+	const seen = new Set(next.entries.map((entry) => entry.url).filter(Boolean));
+	const carried = saved.entries.filter(
+		(entry) => entry.url && !seen.has(entry.url),
 	);
 	if (carried.length === 0) return newText;
 
-	next.files = [...next.files, ...carried];
-	return stringify(next, { lineWidth: 0 });
+	const carriedLines = carried.flatMap((entry) => entry.lines);
+	const mergedLines = [
+		...next.lines.slice(0, next.filesEndIndex),
+		...carriedLines,
+		...next.lines.slice(next.filesEndIndex),
+	];
+	return `${mergedLines.join("\n")}${next.hasTrailingNewline ? "\n" : ""}`;
 }
 
 function feedPaths(distDir) {
@@ -81,6 +158,7 @@ function feedPaths(distDir) {
 }
 
 export function saveFeeds(distDir, stateDir, log = console.log) {
+	mkdirSync(stateDir, { recursive: true });
 	const saved = [];
 	for (const path of feedPaths(distDir)) {
 		writeFileSync(join(stateDir, basename(path)), readFileSync(path));

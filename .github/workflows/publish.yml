@@ -115,13 +115,16 @@ jobs:
           done
           echo "All macOS signing secrets present"
 
-  npm-publish:
-    name: Build Renderer and Publish to NPM
+  # Lean Ubuntu renderer build: compiles the OS-independent 7,600+ module
+  # `out/renderer/` bundle ONCE so `npm-publish`, `build-macos-arm64`,
+  # `build-macos-x64`, `build-windows`, and `build-linux` all fan out in
+  # parallel immediately afterward.
+  build-renderer:
+    name: Build Renderer
     runs-on: ubuntu-latest
     needs: [validate-release]
     if: ${{ needs.validate-release.result == 'success' }}
     permissions:
-      id-token: write
       contents: read
 
     steps:
@@ -145,7 +148,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.13.1'
-          registry-url: 'https://registry.npmjs.org'
 
       # Release tags are immutable in GitHub Actions: saving under refs/tags/*
       # creates private 215 MB copies no future release can read. Restore the
@@ -163,25 +165,56 @@ jobs:
             pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
             node-cache-${{ runner.os }}-
 
-      # The npm channel is part of a publication, and only a manual repair is not
-      # one. These four steps are keyed on "this is not a repair" rather than on
-      # `github.event_name == 'release'` because that is the predicate this block
-      # actually means — a repair re-attaches assets for an older tag whose npm
-      # version is already published, so it is the only run that must skip npm — and
-      # because the two spellings agreed only while the `release` event was the only
-      # way in. It is the same thing `IS_MANUAL_DISPATCH` means to
-      # `release-state.mjs`.
-      - name: Ensure npm supports trusted publishing
-        if: github.event_name != 'workflow_dispatch'
-        run: |
-          npm install -g npm@^11.5.1
-          npm --version
-
-      # Always install dependencies (with `--ignore-scripts`, skipping Electron
-      # binary fetch) so both normal releases and manual repairs can share the
-      # single OS-independent `out/renderer/` bundle with all three platform jobs.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build OS-independent renderer bundle
+        env:
+          LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
+          LOCAL_OPERATOR_UI_RENDERER_ONLY: 'true'
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+          VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
+        run: |
+          pnpm exec electron-vite build
+          test -f out/renderer/index.html
+
+      - name: Upload OS-independent renderer bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-renderer-${{ needs.validate-release.outputs.source_sha }}
+          path: out/renderer/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+  npm-publish:
+    name: Publish to NPM
+    runs-on: ubuntu-latest
+    needs: [validate-release, build-renderer]
+    if: ${{ needs.validate-release.result == 'success' && needs.build-renderer.result == 'success' }}
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate-release.outputs.source_sha }}
+
+      - name: Install pnpm
+        # pinned: see the pnpm note in build-renderer
+        uses: pnpm/action-setup@v4
+        with:
+          version: '10.29.2'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.1'
+          registry-url: 'https://registry.npmjs.org'
 
       - name: Check if version already published
         id: check_version
@@ -202,18 +235,65 @@ jobs:
             echo "published=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Pack and assert BEFORE publishing, and publish that exact file. The .jsc
-      # guard and the npx smoke test live in ci.yml, which triggers only on push
-      # to main/dev-*, so they gate the BRANCH and not the ARTIFACT: a
-      # workflow_dispatch repair, or a tag cut from a commit whose CI never ran
-      # or failed, reaches `npm publish` with nothing having inspected the
-      # tarball. Shipping bytecode again is the exact regression this release
-      # guards against (issue #88), so the assertion belongs on the job that
-      # actually publishes.
-      #
-      # `npm publish <tarball>` does NOT re-run prepack, so the bytes asserted
-      # here are the bytes that go to the registry. Calling bare `npm publish`
-      # after this step would rebuild and publish an artifact nothing checked.
+      # The npm channel is part of a publication, and only a manual repair is not
+      # one. These steps are keyed on "this is not a repair" rather than on
+      # `github.event_name == 'release'` because that is the predicate this block
+      # actually means — a repair re-attaches assets for an older tag whose npm
+      # version is already published, so it is the only run that must skip npm.
+      - name: Locate pnpm store (npm)
+        if: github.event_name != 'workflow_dispatch' && steps.check_version.outputs.published == 'false'
+        id: pnpm_store
+        run: echo "dir=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore shared pnpm store cache (npm, read-only)
+        if: github.event_name != 'workflow_dispatch' && steps.check_version.outputs.published == 'false'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm_store.outputs.dir }}
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+            node-cache-${{ runner.os }}-
+
+      - name: Ensure npm supports trusted publishing
+        if: github.event_name != 'workflow_dispatch' && steps.check_version.outputs.published == 'false'
+        run: |
+          npm install -g npm@^11.5.1
+          npm --version
+
+      - name: Install dependencies
+        if: github.event_name != 'workflow_dispatch' && steps.check_version.outputs.published == 'false'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Download shared Linux renderer bundle
+        if: github.event_name != 'workflow_dispatch' && steps.check_version.outputs.published == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: release-renderer-${{ needs.validate-release.outputs.source_sha }}
+          path: out/renderer
+
+      - name: Build plain-JS main and preload
+        if: github.event_name != 'workflow_dispatch' && steps.check_version.outputs.published == 'false'
+        env:
+          LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
+          LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+          VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
+        run: |
+          rm -rf out/main out/preload
+          pnpm exec electron-vite build
+          chmod +x ./bin/local-operator-ui.js
+          test -f out/renderer/index.html
+          test -f out/main/index.js
+
+      # Pack and assert BEFORE publishing, and publish that exact file.
+      # `--ignore-scripts` skips `prepack` (`pnpm run build:npm`) because
+      # `out/renderer/` arrived from `build-renderer` and `out/main` +
+      # `out/preload` were compiled plain-JS above. `npm publish <tarball>` does
+      # NOT re-run prepack, so the bytes asserted here are the exact bytes sent
+      # to the registry.
       - name: Pack and assert the tarball ships no V8 bytecode
         id: pack
         if: github.event_name != 'workflow_dispatch' && steps.check_version.outputs.published == 'false'
@@ -223,7 +303,7 @@ jobs:
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
           VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
         run: |
-          npm pack
+          npm pack --ignore-scripts
           TARBALL=$(ls local-operator-ui-*.tgz)
           if tar tzf "$TARBALL" | grep -q '\.jsc$'; then
             echo 'Tarball contains .jsc bytecode, which only loads under the exact Electron that built it.'
@@ -243,40 +323,18 @@ jobs:
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
           VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
 
-      # On normal releases `npm pack` above already compiled `out/renderer/` on
-      # this Ubuntu runner. On manual repairs (or already-published re-runs)
-      # compile ONLY `out/renderer/` once here so macOS (arm64 + x64), Windows,
-      # and Linux all download it instead of compiling the 7,600+ module
-      # renderer four separate times.
-      - name: Ensure OS-independent renderer bundle is built
-        env:
-          LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
-          LOCAL_OPERATOR_UI_RENDERER_ONLY: 'true'
-          VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
-          VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
-        run: |
-          if [ ! -f out/renderer/index.html ]; then
-            pnpm exec electron-vite build
-          fi
-          test -f out/renderer/index.html
-
-      - name: Upload OS-independent renderer bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-renderer-${{ needs.validate-release.outputs.source_sha }}
-          path: out/renderer/
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 1
-
-  build-macos:
-    name: Build macOS App
+  # Parallel macOS arm64 & x64 legs: ONE architecture per job, because V8
+  # bytecode (`out/main/index.jsc`) is per-architecture. Splitting the two
+  # passes onto separate macos-latest runners runs signing, Apple notarization,
+  # and Gatekeeper/Rosetta verification concurrently instead of sequentially,
+  # while `finalize-release` merges both post-staple `latest-mac.yml` feeds
+  # into one combined `macos-artifacts/` directory before release attachment.
+  build-macos-arm64:
+    name: Build macOS App (arm64)
     runs-on: macos-latest
-    needs: [validate-release, npm-publish]
-    if: ${{ needs.validate-release.result == 'success' && needs.npm-publish.result == 'success' }}
-    timeout-minutes: 60
+    needs: [validate-release, build-renderer]
+    if: ${{ needs.validate-release.result == 'success' && needs.build-renderer.result == 'success' }}
+    timeout-minutes: 40
 
     steps:
       - name: Checkout code
@@ -327,17 +385,11 @@ jobs:
           name: release-renderer-${{ needs.validate-release.outputs.source_sha }}
           path: out/renderer
 
-      # The identity is the Radient Inc. organization's Developer ID Application
-      # certificate. The step-local names stay CSC_CONTENT/CSC_KEY_PASSWORD (the
-      # names electron-builder and this script have always used); only the
-      # `secrets.*` they read changed.
       - name: Setup code signing
         env:
           CSC_CONTENT: ${{ secrets.MACOS_DEVID_APP_P12_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
         run: |
-          # This runner-local keychain has no lifetime beyond the job. Generate
-          # its password here rather than requiring a persistent repository secret.
           KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
           echo "::add-mask::$KEYCHAIN_PASSWORD"
           CSC_KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
@@ -348,12 +400,6 @@ jobs:
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$CSC_KEYCHAIN"
           security default-keychain -s "$CSC_KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$CSC_KEYCHAIN"
-          # A fresh keychain defaults to lock-on-sleep with a 300s timeout. It
-          # relocked partway through signing the app and codesign blocked on a
-          # GUI unlock prompt for ~6h (run 33948569170). Without -t/-l this
-          # removes both the timeout and lock-on-sleep, mirroring
-          # electron-builder's own createKeychain. show-keychain-info prints
-          # only the resulting "no-timeout" line, never the password.
           security set-keychain-settings "$CSC_KEYCHAIN"
           security show-keychain-info "$CSC_KEYCHAIN"
           security import "$CERTIFICATE" -k "$CSC_KEYCHAIN" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
@@ -384,166 +430,63 @@ jobs:
             pnpm setup-python
           fi
 
-      # PASSKEYS ARE ON: the main executable is signed with the WebAuthn keychain
-      # access group, under a Developer ID provisioning profile that authorizes it.
-      #
-      # WHY A PROFILE, and what it prevents. `keychain-access-groups` is a
-      # RESTRICTED entitlement: per Apple TN3125 it must be authorized by an
-      # embedded provisioning profile, and 0.29.6 signed it into every executable
-      # of the bundle with no profile. amfid then refused every Mach-O at exec
-      # (-413 "No matching profile found"), so the app could not be launched at all
-      # — and neither could the ShipIt that was supposed to relaunch it — while
-      # `codesign --verify`, `spctl` and `stapler validate` all passed on the
-      # bundle. That arrangement also handed the rendered plist to
-      # `entitlementsInherit`, which is how the helpers and ShipIt inherited a
-      # claim no profile authorized.
-      #
-      # HOW IT WORKS NOW, step by step:
-      #   1. The step below decodes `MACOS_APP_PROFILE_BASE64` — the Radient Inc.
-      #      organization's Developer ID profile for App ID
-      #      `<TEAM_ID>.com.local-operator` — to `$RUNNER_TEMP/embedded.provisionprofile`.
-      #   2. `scripts/render-mac-entitlements.mjs --profile` renders the committed
-      #      `build/entitlements.mac.plist` plus `keychain-access-groups`
-      #      (`<TEAM_ID>.com.local-operator.webauthn`),
-      #      `com.apple.application-identifier` and
-      #      `com.apple.developer.team-identifier` into
-      #      `$RUNNER_TEMP/entitlements.mac.rendered.plist`, and REFUSES (the step
-      #      fails) unless the profile authorizes all three. A Developer ID profile
-      #      authorizes keychain groups as the team wildcard `<TEAM_ID>.*`, which
-      #      the renderer and the release gate both read through Apple's matching
-      #      rule (`scripts/macos-entitlement-policy.mjs`); another team's wildcard
-      #      or a bare `*` is still a refusal. It prints key names, never values.
-      #   3. Both `dist:mac` passes take `-c.mac.provisioningProfile` (osx-sign
-      #      copies it to `Contents/embedded.provisionprofile` of the MAIN bundle
-      #      only) and `-c.mac.entitlements` = the rendered plist. The rendered plist
-      #      goes to `mac.entitlements` ONLY: `entitlementsInherit` stays the
-      #      committed, group-free `build/entitlements.mac.inherit.plist`
-      #      (package.json), because Chromium reads the
-      #      MAIN executable's entitlement and a helper or ShipIt carrying the group
-      #      has no profile of its own and is refused — the 0.29.6 failure.
-      #   4. `pnpm verify-macos-artifacts` (below) launches every bundle's own
-      #      `--lo-launch-probe` (`app-spawn`; node mode is gone with the RunAsNode
-      #      fuse, F2), requires the hardened fuse wire (`app-electron-fuses`), the
-      #      `LOAttestationEpoch` key and no DYLD/get-task-allow entitlement on any
-      #      executable nor library-validation opt-out on main
-      #      (`app-hardening-entitlements`), requires every restricted claim in every executable to
-      #      be authorized by the embedded profile (`app-profile-authorization`),
-      #      and requires the main executable's group to be this app's and
-      #      authorized (`app-webauthn-entitlement`) before anything is attached.
-      #
-      # A LOCAL BUILD is unchanged: `pnpm dist:mac` without these overrides signs
-      # with the committed plist, carries no restricted claim, and the app stays
-      # inert for passkeys (`decideWebauthnGate` in src/main/webauthn.ts logs one
-      # line and never calls configureWebAuthn).
-      #
-      # WHERE THE MATERIAL LIVES. GitHub repository secrets (names only; values
-      # never in the tree or a log): `MACOS_DEVID_APP_P12_BASE64` +
-      # `MACOS_DEVID_APP_P12_PASSWORD` (the Developer ID Application identity),
-      # `MACOS_APP_PROFILE_BASE64` (this profile), `APPLE_API_KEY_P8_BASE64` +
-      # `APPLE_API_KEY_ID` + `APPLE_API_ISSUER` (the App Store Connect Team API key
-      # notarytool uses), `APPLE_TEAM_ID`. The same material is held in the
-      # operator's encrypted credential store, which is the source to re-set a
-      # secret from. The retired individual-account secrets stay in the repository
-      # for rollback only; nothing reads them.
-      #
-      # RENEWAL AND ROTATION. The Developer ID Application certificate expires
-      # 2027-12-02. A Developer ID profile EMBEDS the certificate it was issued
-      # for, so a new certificate means a NEW profile too, even though the
-      # profile's own expiry date is far later. The two dates stop different
-      # things: macOS checks a Developer ID profile at EVERY launch, so the
-      # profile's expiry (2044-10-28) stops installed apps from launching, while
-      # the certificate's expiry only means future builds need a new certificate
-      # AND a new profile (timestamped, notarized builds keep running). To renew: create the certificate, then
-      # regenerate the "Local Operator desktop passkeys (Developer ID, Radient Inc)"
-      # profile against it, and replace `MACOS_DEVID_APP_P12_BASE64`,
-      # `MACOS_DEVID_APP_P12_PASSWORD` and `MACOS_APP_PROFILE_BASE64` together
-      # (`base64 -i <file> | gh secret set <NAME>`). Rotating only the p12 leaves a
-      # profile that names the old certificate. The team id does not change, so
-      # the designated requirement installed apps check on update still matches.
-      # Rotate the notary key by issuing a new App Store Connect key and replacing
-      # the three `APPLE_API_*` secrets; it is independent of the certificate.
       - name: Stage the provisioning profile, entitlements and notarization key
         env:
           MACOS_APP_PROFILE_BASE64: ${{ secrets.MACOS_APP_PROFILE_BASE64 }}
           APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          # Owner-only from creation: the .p8 is a live credential, and the umask
-          # closes the window a later chmod would leave. Nothing here echoes a
-          # decoded value; `test -s` fails the step on an empty decode instead of
-          # letting a misbound secret surface as a notarization error 30 min later.
           umask 077
           mkdir -p "$RUNNER_TEMP/notary"
           printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/notary/AuthKey.p8"
           test -s "$RUNNER_TEMP/notary/AuthKey.p8"
           printf '%s' "$MACOS_APP_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/embedded.provisionprofile"
           test -s "$RUNNER_TEMP/embedded.provisionprofile"
-          # osx-sign copies this file into the bundle mode and all, so it must not
-          # keep the umask's 0600: a bundle file only its builder can read is not
-          # what an installed app should carry. The profile is not a secret.
           chmod 0644 "$RUNNER_TEMP/embedded.provisionprofile"
           node scripts/render-mac-entitlements.mjs --out "$RUNNER_TEMP/entitlements.mac.rendered.plist" --profile "$RUNNER_TEMP/embedded.provisionprofile"
 
-      # ONE BUILD CANNOT SERVE BOTH MAC ARCHITECTURES, because `pnpm run build`
-      # emits V8 bytecode and V8 bytecode is per-architecture.
-      #
-      # `pnpm dist:mac` is `pnpm run build && electron-builder --mac`, and
-      # `mac.target` lists arm64 AND x64. So the bytecode step ran ONCE, on this
-      # arm64 runner, against `node_modules/electron/dist` — whose arch follows the
-      # HOST unless told otherwise — and electron-builder then copied that single
-      # `out/main/index.jsc` into both bundles. Verified on the shipped v0.30.10
-      # assets: the `.jsc` inside the x64 DMG is byte-identical to the one inside
-      # the arm64 DMG (sha256 23a37ddc…), so the x64 app carried arm64 bytecode.
-      #
-      # V8 refuses that at load: `bytecode-loader.cjs` throws `Invalid or
-      # incompatible cached data (cachedDataRejected)` from `Module._extensions
-      # [".jsc"]` before `out/main/index.js` line 3 finishes its require, which
-      # reaches the user as Electron's "A JavaScript error occurred in the main
-      # process" dialog on EVERY launch. The x64 bundle has never opened — it is
-      # the same failure mode as issue #88, moved from the npm tarball to the DMG.
-      #
-      # So each architecture is built and packaged in its own pass, with the
-      # bytecode compiled against an Electron dist of THAT arch. `npm_config_arch`
-      # is what `node_modules/electron/install.js` reads to choose the download,
-      # and `ensure-electron.js`'s fast path keys on `dist/version`, so the dist is
-      # removed between passes to force the correct one to be fetched — otherwise
-      # pass two would silently reuse pass one's binary and reintroduce the bug.
-      #
-      # Cost: one extra Electron download and one extra `electron-vite build`
-      # (~4 min) inside a 60 min budget. Signing and notarization run per bundle,
-      # so both passes take the same profile and rendered entitlements.
-      - name: Build Local Operator Computer companion (macOS arm64 + x64)
+      - name: Compute companion tree hash (macOS)
+        id: companion_hash
+        run: echo "tree=$(git rev-parse HEAD:native/computer/macos)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached Local Operator Computer companion binaries (macOS, read-only)
+        id: computer_companion_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/computer-bins
+          key: macos-computer-companion-v1-${{ steps.companion_hash.outputs.tree }}
+
+      - name: Build Local Operator Computer companion (macOS arm64)
         run: |
           APP_VERSION="$(node -p "require('./package.json').version")"
-          mkdir -p "$RUNNER_TEMP/computer-prebuilt/darwin-arm64" "$RUNNER_TEMP/computer-prebuilt/darwin-x64"
-          bash native/computer/macos/build-app.sh \
-            --arch arm64 \
-            --version "$APP_VERSION" \
-            --no-sign \
-            --out "$RUNNER_TEMP/computer-prebuilt/darwin-arm64/Local Operator Computer.app"
-          bash native/computer/macos/build-app.sh \
-            --arch x64 \
-            --version "$APP_VERSION" \
-            --no-sign \
-            --out "$RUNNER_TEMP/computer-prebuilt/darwin-x64/Local Operator Computer.app"
+          mkdir -p "$RUNNER_TEMP/computer-prebuilt/darwin-arm64"
+          if [ -x "$RUNNER_TEMP/computer-bins/darwin-arm64/LocalOperatorComputer" ] \
+            && [ -x "$RUNNER_TEMP/computer-bins/darwin-arm64/LocalOperatorHotkeyHelper" ]; then
+            bash native/computer/macos/build-app.sh \
+              --arch arm64 \
+              --version "$APP_VERSION" \
+              --no-sign \
+              --prebuilt-bin-dir "$RUNNER_TEMP/computer-bins/darwin-arm64" \
+              --out "$RUNNER_TEMP/computer-prebuilt/darwin-arm64/Local Operator Computer.app"
+          else
+            bash native/computer/macos/build-app.sh \
+              --arch arm64 \
+              --version "$APP_VERSION" \
+              --no-sign \
+              --out "$RUNNER_TEMP/computer-prebuilt/darwin-arm64/Local Operator Computer.app"
+          fi
 
       - name: Build macOS app (arm64)
         # pnpm forwards a literal -- to electron-builder; the config must precede it.
         run: |
           rm -rf node_modules/electron/dist
           npm_config_arch=arm64 node ./bin/ensure-electron.js
-          npm_config_arch=arm64 pnpm dist:mac -c.forceCodeSigning=true -c.mac.provisioningProfile="$RUNNER_TEMP/embedded.provisionprofile" -c.mac.entitlements="$RUNNER_TEMP/entitlements.mac.rendered.plist" --arm64
+          npm_config_arch=arm64 pnpm dist:mac ${electron_config_cache:+-c.electronDownload.cache="$electron_config_cache"} -c.forceCodeSigning=true -c.mac.provisioningProfile="$RUNNER_TEMP/embedded.provisionprofile" -c.mac.entitlements="$RUNNER_TEMP/entitlements.mac.rendered.plist" --arm64
         env:
-          # Reuse the OS-independent `out/renderer/` downloaded from `npm-publish`
-          # and compile only the arm64 V8 bytecode `out/main/index.jsc` + preload.
           LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
           LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
-          # `scripts/notarize.js` (afterSign) notarizes this pass's app bundle with
-          # the App Store Connect API key. APPLE_API_KEY is the PATH of the .p8 the
-          # staging step decoded, not a secret value; bound per step rather than
-          # through $GITHUB_ENV so it reaches only the steps that notarize.
           APPLE_API_KEY: ${{ runner.temp }}/notary/AuthKey.p8
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -552,136 +495,54 @@ jobs:
           VITE_MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
           VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
 
-      # `latest-mac.yml` describes BOTH architectures in one file, and
-      # electron-builder rewrites it from scratch each run listing only what that
-      # run produced. Snapshot the arm64 pass's copy now; the x64 pass's file is
-      # merged against it below. Without this pair, splitting the build would
-      # trade the launch brick for a dead update channel on whichever
-      # architecture built first. See scripts/merge-update-feed.mjs.
-      - name: Save the arm64 update feed
-        run: node scripts/merge-update-feed.mjs --save --dist dist --state "$RUNNER_TEMP"
-
-      # The x64 pass. `--x64` and the matching `npm_config_arch` are the whole
-      # difference; see the arm64 step above for why this cannot share a build.
-      #
-      # `electron-builder` writes into the same `dist/`, and the two passes emit
-      # disjoint filenames (`${name}-${version}-${arch}.${ext}`), so the arm64
-      # artefacts from the previous step are still there when the gates below run
-      # over the directory — which is what lets them assert BOTH architectures.
-      - name: Build macOS app (x64)
-        run: |
-          rm -rf node_modules/electron/dist
-          npm_config_arch=x64 node ./bin/ensure-electron.js
-          npm_config_arch=x64 pnpm dist:mac -c.forceCodeSigning=true -c.mac.provisioningProfile="$RUNNER_TEMP/embedded.provisionprofile" -c.mac.entitlements="$RUNNER_TEMP/entitlements.mac.rendered.plist" --x64
-        env:
-          # Reuse the OS-independent `out/renderer/` downloaded from `npm-publish`
-          # and compile only the x64 V8 bytecode `out/main/index.jsc` + preload.
-          LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
-          LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
-          # `scripts/notarize.js` (afterSign) notarizes this pass's app bundle with
-          # the App Store Connect API key. APPLE_API_KEY is the PATH of the .p8 the
-          # staging step decoded, not a secret value; bound per step rather than
-          # through $GITHUB_ENV so it reaches only the steps that notarize.
-          APPLE_API_KEY: ${{ runner.temp }}/notary/AuthKey.p8
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
-          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
-          VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
-
-      # Put the arm64 entries back beside the x64 ones electron-builder just
-      # wrote, so the published feed offers an update to BOTH architectures. This
-      # runs BEFORE notarization on purpose: that step rewrites each image's
-      # post-staple sha512 into every feed it finds, and it must find the merged
-      # list. The step fails loudly if nothing merged — a silent no-op here is
-      # invisible until users stop being offered updates.
-      - name: Merge both architectures into the update feed
-        run: bash scripts/require-report.sh "Update feed merge" node scripts/merge-update-feed.mjs --merge --dist dist --state "$RUNNER_TEMP"
-
-      # The packaged app is the only artefact whose contents no other gate looks
-      # at: `check-runtime-deps.mjs` guards what may be declared, and this guards
-      # that the declared closure actually reached app.asar. Nothing here needs a
-      # display or a signature - it reads the archive.
-      #
-      # Run through `require-report.sh` rather than bare `node`, because this step
-      # reads an exit status and nothing else: reached through a path spelling the
-      # script could not resolve it exited 0 having printed nothing, and that was a
-      # PASS. The helper refuses an empty success instead (see
-      # `scripts/require-report.sh` for why that shape has to be red).
       - name: Assert the packaged app carries its whole runtime closure
         run: bash scripts/require-report.sh "Packaged closure check" node scripts/check-packaged-closure.mjs --dist dist
 
-      # The app inside the image is signed and notarized by electron-builder
-      # and afterSign, but the image itself was not: `dmg.sign` defaults to
-      # false, and only the app was submitted. A freshly downloaded 0.17.0 DMG
-      # therefore answered `spctl -t open` with "no usable signature", which is
-      # the Gatekeeper-friction class behind a user seeing "damaged and can't be
-      # opened". Notarize and staple each image here, then correct the sha512
-      # electron-builder already wrote into latest-mac.yml for it - that hash is
-      # computed as the artifact is created, so stapling afterwards makes it
-      # stale, and the update metadata has to describe the file we ship.
+      # Overlap `.zip` verification with Apple Notary Service processing of the
+      # `.dmg`, stripping `APPLE_API_*` from the `.zip` verifier's environment so
+      # notarization credentials never reach the launched app process.
       - name: Notarize and staple the disk images
-        # Wrapped for the same reason as the closure check above: a silent exit 0
-        # would read as "nothing to notarize" on the one step whose product is the
-        # staple. `pnpm --silent` because pnpm's own banner (`> local-operator-ui@...
-        # notarize-dmg`) is output too, and it would satisfy the emptiness check on
-        # behalf of a script that printed nothing — measured against an empty module
-        # in the script's place: a bare `pnpm notarize-dmg` passed, `pnpm --silent`
-        # and a direct `node` invocation both refused it.
-        #
-        # The second gate is the candidate workflow's too, for the same reason: both
-        # wrappers refuse a silent success, and NEITHER can see a SKIP, because a
-        # skip is a single line and exit 0 (`scripts/notarize-artifacts.mjs` skips on
-        # a missing flag, a missing credential or an empty `dist`). `pipefail` keeps
-        # the wrapper's own status alive through the `tee` that feeds it.
         run: |
           set -o pipefail
           report="$RUNNER_TEMP/notarize-dmg.log"
+          zip_report="$RUNNER_TEMP/verify-zip.log"
+          zip_pid=""
+          cleanup_zip() {
+            if [ -n "$zip_pid" ] && kill -0 "$zip_pid" 2>/dev/null; then
+              kill "$zip_pid" 2>/dev/null || true
+              wait "$zip_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_zip EXIT
+          env -u APPLE_API_KEY -u APPLE_API_KEY_ID -u APPLE_API_ISSUER \
+            LOCAL_OPERATOR_UI_VERIFY_JOBS=4 \
+            bash scripts/require-report.sh "macOS ZIP verification" pnpm --silent verify-macos-artifacts --only-zip \
+            > "$zip_report" 2>&1 &
+          zip_pid=$!
           bash scripts/require-report.sh "Disk image notarization" pnpm --silent notarize-dmg | tee "$report"
           bash scripts/require-notarized-dmg.sh "$report"
+          zip_status=0
+          wait "$zip_pid" || zip_status=$?
+          zip_pid=""
+          cat "$zip_report"
+          exit "$zip_status"
         env:
           APPLE_API_KEY: ${{ runner.temp }}/notary/AuthKey.p8
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
-      # Assert on the artifacts that were really built, before anything is
-      # uploaded. These are the checks a user's Gatekeeper performs, and a
-      # release whose DMG fails them cannot be opened on a fresh machine - so
-      # this fails the release rather than shipping it and finding out from a
-      # user. `pnpm verify-macos-artifacts` exits non-zero on the first failure
-      # it cannot clear, and prints each check with its raw output. Every app
-      # bundle and every image the build produced is asserted, so both
-      # architectures are covered rather than the first of each.
+      # Verify the stapled `.dmg` container (full Gatekeeper + launch probe +
+      # runtime checks on the shipped bytes) and assert `latest-mac.yml` matches
+      # the exact post-staple sha512/size of both `.dmg` and `.zip`.
       - name: Verify macOS artifacts
-        # Wrapped for the same reason as the closure check above: this is the gate
-        # that decides whether a release is promotable, and its consumer is the exit
-        # status. `pnpm --silent` for the reason given on the notarization step — the
-        # banner would otherwise stand in for the report a gate that never ran
-        # cannot produce. `LOCAL_OPERATOR_UI_VERIFY_JOBS=4` verifies native
-        # artifacts concurrently across isolated child workers while
-        # `verify-macos-artifacts.mjs` serializes Rosetta-translated
-        # (`x64`-on-`arm64`) artifact workers (at most 1 active translated
-        # worker at a time) so concurrent `oahd`/`syspolicyd` contention does
-        # not trip the 300s `app-spawn` bound, preserving canonical output and
-        # all checks.
         env:
           LOCAL_OPERATOR_UI_VERIFY_JOBS: "4"
-        run: bash scripts/require-report.sh "macOS artifact verification" pnpm --silent verify-macos-artifacts
+        run: bash scripts/require-report.sh "macOS artifact verification" pnpm --silent verify-macos-artifacts --only-dmg
 
-      # `*.blockmap` is what makes an update a delta rather than a 350 MB
-      # download: electron-updater fetches `<artifact>.blockmap` for the version
-      # being replaced and the one being installed, and falls back to the whole
-      # file when either is missing. electron-builder writes one beside every
-      # macOS archive and every NSIS installer (`building block map` in the build
-      # log), so omitting them here is what left every previous release without a
-      # single one: the files existed on the runner and were dropped at upload.
-      - name: Upload macOS artifacts
+      - name: Upload macOS arm64 artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: macos-artifacts
+          name: macos-arm64-artifacts
           path: |
             dist/*.dmg
             dist/*.zip
@@ -690,9 +551,228 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-      # The notary key is a live credential: removed whatever happened above, so
-      # it never outlives the job even on a runner that is not discarded. The
-      # profile and rendered plist go with it (not secret, but nothing needs them).
+      - name: Remove the notarization key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/notary" "$RUNNER_TEMP/embedded.provisionprofile" "$RUNNER_TEMP/entitlements.mac.rendered.plist"
+
+  build-macos-x64:
+    name: Build macOS App (x64)
+    runs-on: macos-latest
+    needs: [validate-release, build-renderer]
+    if: ${{ needs.validate-release.result == 'success' && needs.build-renderer.result == 'success' }}
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate-release.outputs.source_sha }}
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '10.29.2'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.1'
+
+      - name: Locate pnpm store (macOS)
+        id: pnpm_store
+        run: echo "dir=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore shared pnpm store cache (macOS, read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm_store.outputs.dir }}
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+            node-cache-${{ runner.os }}-
+
+      - name: Prepare the Electron runtime cache (arm64 + x64)
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: prepare
+          key-suffix: -dual-arch
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Assert the Electron runtime is installed
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: assert
+
+      - name: Download shared Linux renderer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-renderer-${{ needs.validate-release.outputs.source_sha }}
+          path: out/renderer
+
+      - name: Setup code signing
+        env:
+          CSC_CONTENT: ${{ secrets.MACOS_DEVID_APP_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
+        run: |
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          CSC_KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          echo "CSC_KEYCHAIN=$CSC_KEYCHAIN" >> "$GITHUB_ENV"
+          CERTIFICATE="$RUNNER_TEMP/certificate.p12"
+          trap 'rm -f "$CERTIFICATE"' EXIT
+          printf '%s' "$CSC_CONTENT" | base64 --decode > "$CERTIFICATE"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$CSC_KEYCHAIN"
+          security default-keychain -s "$CSC_KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$CSC_KEYCHAIN"
+          security set-keychain-settings "$CSC_KEYCHAIN"
+          security show-keychain-info "$CSC_KEYCHAIN"
+          security import "$CERTIFICATE" -k "$CSC_KEYCHAIN" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign:,notarize: -s -k "$KEYCHAIN_PASSWORD" "$CSC_KEYCHAIN"
+
+      - name: Restore cached bundled Python & uv (macOS)
+        id: bundled_runtime_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            resources/python
+            resources/python_aarch64
+            resources/uv
+            resources/uv_aarch64
+          key: macos-bundled-runtime-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/prune-python-seed.mjs', 'scripts/setup-python-resource.sh', 'src/shared/bundled-runtime-layout.json') }}
+
+      - name: Setup python distributable
+        env:
+          BUNDLED_RUNTIME_CACHE_HIT: ${{ steps.bundled_runtime_cache.outputs.cache-hit }}
+        run: |
+          if [ "${BUNDLED_RUNTIME_CACHE_HIT:-}" = "true" ] \
+            && [ -x resources/python/bin/python3 ] \
+            && [ -x resources/python_aarch64/bin/python3 ] \
+            && [ -x resources/uv/uv ] \
+            && [ -x resources/uv_aarch64/uv ]; then
+            echo "Reusing cached macOS Python seeds and uv binaries."
+          else
+            pnpm setup-python
+          fi
+
+      - name: Stage the provisioning profile, entitlements and notarization key
+        env:
+          MACOS_APP_PROFILE_BASE64: ${{ secrets.MACOS_APP_PROFILE_BASE64 }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/notary"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/notary/AuthKey.p8"
+          test -s "$RUNNER_TEMP/notary/AuthKey.p8"
+          printf '%s' "$MACOS_APP_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/embedded.provisionprofile"
+          test -s "$RUNNER_TEMP/embedded.provisionprofile"
+          chmod 0644 "$RUNNER_TEMP/embedded.provisionprofile"
+          node scripts/render-mac-entitlements.mjs --out "$RUNNER_TEMP/entitlements.mac.rendered.plist" --profile "$RUNNER_TEMP/embedded.provisionprofile"
+
+      - name: Compute companion tree hash (macOS)
+        id: companion_hash
+        run: echo "tree=$(git rev-parse HEAD:native/computer/macos)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached Local Operator Computer companion binaries (macOS, read-only)
+        id: computer_companion_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/computer-bins
+          key: macos-computer-companion-v1-${{ steps.companion_hash.outputs.tree }}
+
+      - name: Build Local Operator Computer companion (macOS x64)
+        run: |
+          APP_VERSION="$(node -p "require('./package.json').version")"
+          mkdir -p "$RUNNER_TEMP/computer-prebuilt/darwin-x64"
+          if [ -x "$RUNNER_TEMP/computer-bins/darwin-x64/LocalOperatorComputer" ] \
+            && [ -x "$RUNNER_TEMP/computer-bins/darwin-x64/LocalOperatorHotkeyHelper" ]; then
+            bash native/computer/macos/build-app.sh \
+              --arch x64 \
+              --version "$APP_VERSION" \
+              --no-sign \
+              --prebuilt-bin-dir "$RUNNER_TEMP/computer-bins/darwin-x64" \
+              --out "$RUNNER_TEMP/computer-prebuilt/darwin-x64/Local Operator Computer.app"
+          else
+            bash native/computer/macos/build-app.sh \
+              --arch x64 \
+              --version "$APP_VERSION" \
+              --no-sign \
+              --out "$RUNNER_TEMP/computer-prebuilt/darwin-x64/Local Operator Computer.app"
+          fi
+
+      - name: Build macOS app (x64)
+        run: |
+          rm -rf node_modules/electron/dist
+          npm_config_arch=x64 node ./bin/ensure-electron.js
+          npm_config_arch=x64 pnpm dist:mac ${electron_config_cache:+-c.electronDownload.cache="$electron_config_cache"} -c.forceCodeSigning=true -c.mac.provisioningProfile="$RUNNER_TEMP/embedded.provisionprofile" -c.mac.entitlements="$RUNNER_TEMP/entitlements.mac.rendered.plist" --x64
+        env:
+          LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
+          LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}
+          APPLE_API_KEY: ${{ runner.temp }}/notary/AuthKey.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+          VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
+
+      - name: Assert the packaged app carries its whole runtime closure
+        run: bash scripts/require-report.sh "Packaged closure check" node scripts/check-packaged-closure.mjs --dist dist
+
+      # Overlap Rosetta `.zip` verification with Apple Notary Service processing
+      # of the `.dmg` (~75-94s hidden inside the notary wait), stripping
+      # `APPLE_API_*` from the `.zip` verifier's environment.
+      - name: Notarize and staple the disk images
+        run: |
+          set -o pipefail
+          report="$RUNNER_TEMP/notarize-dmg.log"
+          zip_report="$RUNNER_TEMP/verify-zip.log"
+          zip_pid=""
+          cleanup_zip() {
+            if [ -n "$zip_pid" ] && kill -0 "$zip_pid" 2>/dev/null; then
+              kill "$zip_pid" 2>/dev/null || true
+              wait "$zip_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_zip EXIT
+          env -u APPLE_API_KEY -u APPLE_API_KEY_ID -u APPLE_API_ISSUER \
+            LOCAL_OPERATOR_UI_VERIFY_JOBS=4 \
+            bash scripts/require-report.sh "macOS ZIP verification" pnpm --silent verify-macos-artifacts --only-zip \
+            > "$zip_report" 2>&1 &
+          zip_pid=$!
+          bash scripts/require-report.sh "Disk image notarization" pnpm --silent notarize-dmg | tee "$report"
+          bash scripts/require-notarized-dmg.sh "$report"
+          zip_status=0
+          wait "$zip_pid" || zip_status=$?
+          zip_pid=""
+          cat "$zip_report"
+          exit "$zip_status"
+        env:
+          APPLE_API_KEY: ${{ runner.temp }}/notary/AuthKey.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+
+      - name: Verify macOS artifacts
+        env:
+          LOCAL_OPERATOR_UI_VERIFY_JOBS: "4"
+        run: bash scripts/require-report.sh "macOS artifact verification" pnpm --silent verify-macos-artifacts --only-dmg
+
+      - name: Upload macOS x64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-x64-artifacts
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
+            dist/latest*.yml
+          if-no-files-found: error
+          retention-days: 5
+
       - name: Remove the notarization key
         if: always()
         run: rm -rf "$RUNNER_TEMP/notary" "$RUNNER_TEMP/embedded.provisionprofile" "$RUNNER_TEMP/entitlements.mac.rendered.plist"
@@ -700,14 +780,27 @@ jobs:
   build-windows:
     name: Build Windows App
     runs-on: windows-latest
-    needs: [validate-release, npm-publish]
-    if: ${{ needs.validate-release.result == 'success' && needs.npm-publish.result == 'success' }}
+    needs: [validate-release, build-renderer]
+    if: ${{ needs.validate-release.result == 'success' && needs.build-renderer.result == 'success' }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.validate-release.outputs.source_sha }}
+
+      # Best-effort Windows Defender real-time scan exclusion on the build
+      # workspace and runner temp directory to eliminate AV scan overhead on
+      # NSIS/asar extraction and packaging (~1-2 min saved). Never fails if
+      # restricted by runner policy.
+      - name: Exclude workspace and temp from Windows Defender real-time scan
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP
+            Write-Host "Added Windows Defender exclusions for workspace and runner temp."
+          } catch {
+            Write-Host "Windows Defender exclusion skipped: $_"
+          }
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -734,10 +827,11 @@ jobs:
             pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
             node-cache-${{ runner.os }}-
 
-      - name: Prepare the Electron runtime cache
+      - name: Prepare the Electron runtime cache (x64 + arm64)
         uses: ./.github/actions/electron-runtime
         with:
           phase: prepare
+          key-suffix: -dual-arch
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -762,14 +856,6 @@ jobs:
             resources/uv_aarch64
           key: windows-bundled-uv-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/setup-python-resource.ps1', 'src/shared/bundled-runtime-layout.json') }}
 
-      # The uv release the Windows install script prefers, staged into
-      # `resources/uv` / `resources/uv_aarch64` so `build.win.extraResources`
-      # copies it into the app as `resources/uv/<arch>/uv.exe` - the path the app
-      # hands the installer (`src/main/backend/uv-tool.ts`). Before the build,
-      # because packaging is what reads the tree, and the sha256 check in the
-      # stager is what makes the pin the bytes rather than the URL. Windows has
-      # its own stager: the release there is a `.zip` whose layout differs from
-      # the tar releases (scripts/setup-python-resource.ps1).
       - name: Stage the bundled uv (Windows)
         env:
           BUNDLED_UV_CACHE_HIT: ${{ steps.bundled_uv_cache.outputs.cache-hit }}
@@ -780,48 +866,48 @@ jobs:
             pnpm setup-python:win
           }
 
-      # The same p12 the macOS job imports, which is now the Radient Inc.
-      # organization's Developer ID Application identity. The Windows Authenticode
-      # SIGNER therefore changes with this move: the individual account's Developer
-      # ID cert (the old CSC_CONTENT) becomes Radient Inc.'s. It is still an Apple
-      # Developer ID cert used for Authenticode, so Windows trust is no better or
-      # worse than before. Updates do not break on the change because nothing pins
-      # the publisher: `win.verifyUpdateCodeSignature` is false, so electron-builder
-      # writes no `publisherName` into latest.yml / app-update.yml and the NSIS
-      # updater skips the signer comparison.
       - name: Setup code signing (Windows)
         shell: bash
         run: |
           echo "${{ secrets.MACOS_DEVID_APP_P12_BASE64 }}" | base64 -d > certificate.p12
 
-      # The Windows installer set is deliberately left alone, the union installer
-      # included (that is `nsis.buildUniversalInstaller`, default true). It builds
-      # THREE files - the union installer and one per architecture - and the union
-      # one is the file every Windows user is served: `NsisUpdater.doDownloadUpdate` picks
-      # `findFile(resolveFiles(info), "exe")`, which is the *first* `.exe` in the
-      # feed with no architecture filter at all (unlike `MacUpdater`, which
-      # filters by architecture before it picks), and `latest.yml` lists the
-      # union installer first and as `path` (v0.19.5: 421,851,256 bytes against
-      # 210,066,624 + 212,406,896). Turning the union installer off would
-      # therefore hand every Windows-on-ARM user the x64 build, chosen by the
-      # order two concurrent per-arch tasks happened to finish in. The 402 MB it
-      # costs buys a correct architecture for both; removing it is a change to
-      # `electron-updater`'s Windows path, not to this file. See docs/BUILD.md.
+      - name: Compute companion tree hash (Rust)
+        id: companion_hash
+        shell: bash
+        run: echo "tree=$(git rev-parse HEAD:native/computer/rust)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached Local Operator Computer companion binaries (Windows, read-only)
+        id: computer_companion_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/computer-prebuilt
+          key: windows-computer-companion-v1-${{ steps.companion_hash.outputs.tree }}
+
       - name: Build Local Operator Computer companion (Windows x64 + arm64)
         shell: bash
+        env:
+          COMPUTER_COMPANION_CACHE_HIT: ${{ steps.computer_companion_cache.outputs.cache-hit }}
         run: |
-          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
-          cargo test --locked --manifest-path native/computer/rust/Cargo.toml
-          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target x86_64-pc-windows-msvc
-          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target aarch64-pc-windows-msvc
-          mkdir -p "$RUNNER_TEMP/computer-prebuilt/win32-x64" "$RUNNER_TEMP/computer-prebuilt/win32-arm64"
-          cp native/computer/rust/target/x86_64-pc-windows-msvc/release/local-operator-computer.exe "$RUNNER_TEMP/computer-prebuilt/win32-x64/local-operator-computer.exe"
-          cp native/computer/rust/target/aarch64-pc-windows-msvc/release/local-operator-computer.exe "$RUNNER_TEMP/computer-prebuilt/win32-arm64/local-operator-computer.exe"
+          if [ "${COMPUTER_COMPANION_CACHE_HIT:-}" = "true" ] \
+            && [ -s "$RUNNER_TEMP/computer-prebuilt/win32-x64/local-operator-computer.exe" ] \
+            && [ -s "$RUNNER_TEMP/computer-prebuilt/win32-arm64/local-operator-computer.exe" ]; then
+            echo "Reusing cached Windows computer companion binaries (x64 + arm64)."
+          else
+            rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+            cargo test --locked --manifest-path native/computer/rust/Cargo.toml
+            cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target x86_64-pc-windows-msvc
+            cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target aarch64-pc-windows-msvc
+            mkdir -p "$RUNNER_TEMP/computer-prebuilt/win32-x64" "$RUNNER_TEMP/computer-prebuilt/win32-arm64"
+            cp native/computer/rust/target/x86_64-pc-windows-msvc/release/local-operator-computer.exe "$RUNNER_TEMP/computer-prebuilt/win32-x64/local-operator-computer.exe"
+            cp native/computer/rust/target/aarch64-pc-windows-msvc/release/local-operator-computer.exe "$RUNNER_TEMP/computer-prebuilt/win32-arm64/local-operator-computer.exe"
+          fi
 
       - name: Build Windows app
-        run: pnpm dist:win
+        run: |
+          $extraArgs = @()
+          if ($env:electron_config_cache) { $extraArgs += "-c.electronDownload.cache=$env:electron_config_cache" }
+          pnpm dist:win @extraArgs
         env:
-          # Reuse the OS-independent `out/renderer/` downloaded from `npm-publish`.
           LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
           LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -833,18 +919,9 @@ jobs:
           VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
 
       - name: Assert the packaged app carries its whole runtime closure
-        # `shell: bash` because this job's default shell is pwsh and
-        # `require-report.sh` is a bash helper (Git Bash is on PATH on that image);
-        # wrapped on the same argument as the macOS step of this name.
         shell: bash
         run: bash scripts/require-report.sh "Packaged closure check" node scripts/check-packaged-closure.mjs --dist dist
 
-      # The artifact-side half of the staging step above: the unpacked app itself
-      # must carry exactly the architecture's uv, or every Windows install
-      # silently reverts to the slower pip path with a green build (see
-      # scripts/verify-bundled-uv.mjs). Wrapped like the closure check, because a
-      # gate that exits 0 having printed nothing is the failure require-report
-      # exists to refuse.
       - name: Verify the packaged app carries its bundled uv
         shell: bash
         run: bash scripts/require-report.sh "Bundled uv check" node scripts/verify-bundled-uv.mjs --dist dist --platform win32
@@ -868,8 +945,8 @@ jobs:
   build-linux:
     name: Build Linux App
     runs-on: ubuntu-latest
-    needs: [validate-release, npm-publish]
-    if: ${{ needs.validate-release.result == 'success' && needs.npm-publish.result == 'success' }}
+    needs: [validate-release, build-renderer]
+    if: ${{ needs.validate-release.result == 'success' && needs.build-renderer.result == 'success' }}
 
     steps:
       - name: Checkout code
@@ -928,12 +1005,6 @@ jobs:
             resources/uv_aarch64
           key: linux-bundled-uv-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/setup-python-resource.sh', 'src/shared/bundled-runtime-layout.json') }}
 
-      # The uv release the Linux install script prefers, staged into
-      # `resources/uv` / `resources/uv_aarch64` so `build.linux.extraResources`
-      # copies it into the app as `resources/uv/<arch>/uv`. The Unix stager
-      # detects the platform it runs on and stages the `*-unknown-linux-gnu`
-      # releases here, skipping the interpreter seeds Linux does not ship
-      # (scripts/setup-python-resource.sh).
       - name: Stage the bundled uv (Linux)
         env:
           BUNDLED_UV_CACHE_HIT: ${{ steps.bundled_uv_cache.outputs.cache-hit }}
@@ -946,46 +1017,47 @@ jobs:
             pnpm setup-python
           fi
 
-      # `zsyncmake` writes the `.zsync` the AppImage's embedded update
-      # information points at (the finalize step below); `7z` unpacks the
-      # pinned electron-builder AppImage toolset the prepare step patches.
-      # Neither ships in the runner image, and together they are what makes a
-      # released AppImage updatable in place -- the gap the AppImage catalog
-      # bot reported for v0.31.5 (AppImage/appimage.github.io#4905).
       - name: Install AppImage update tooling
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq zsync p7zip-full
 
-      # The update information has to be inside the AppImage BEFORE
-      # electron-builder assembles it: the toolset's `runtime-x64` is what the
-      # AppImage target prepends verbatim, and the built AppImage must not be
-      # edited afterwards, because the embedded blockmap and the
-      # `latest-linux.yml` sha512/size electron-builder writes describe the
-      # bytes as built. See scripts/appimage-update-info.mjs for the full
-      # argument and the rejected alternatives. The env-file line is what makes
-      # the next step build from THIS toolset -- electron-builder honours
-      # `APPIMAGE_TOOLS_PATH` instead of downloading its own copy.
       - name: Prepare the AppImage toolset with embedded update information
         run: |
           bash scripts/require-report.sh "AppImage toolset" node scripts/appimage-update-info.mjs prepare-toolset --dir "$RUNNER_TEMP/appimage-tools"
           echo "APPIMAGE_TOOLS_PATH=$RUNNER_TEMP/appimage-tools" >> "$GITHUB_ENV"
 
+      - name: Compute companion tree hash (Rust)
+        id: companion_hash
+        run: echo "tree=$(git rev-parse HEAD:native/computer/rust)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached Local Operator Computer companion binary (Linux, read-only)
+        id: computer_companion_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/computer-prebuilt
+          key: linux-computer-companion-v1-${{ steps.companion_hash.outputs.tree }}
+
       - name: Build Local Operator Computer companion (Linux x64)
+        env:
+          COMPUTER_COMPANION_CACHE_HIT: ${{ steps.computer_companion_cache.outputs.cache-hit }}
         run: |
-          rustup target add x86_64-unknown-linux-gnu
-          cargo test --locked --manifest-path native/computer/rust/Cargo.toml
-          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target x86_64-unknown-linux-gnu
-          mkdir -p "$RUNNER_TEMP/computer-prebuilt/linux-x64"
-          cp native/computer/rust/target/x86_64-unknown-linux-gnu/release/local-operator-computer "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"
-          chmod +x "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"
+          if [ "${COMPUTER_COMPANION_CACHE_HIT:-}" = "true" ] \
+            && [ -s "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer" ]; then
+            chmod +x "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"
+            echo "Reusing cached Linux computer companion binary (x64)."
+          else
+            rustup target add x86_64-unknown-linux-gnu
+            cargo test --locked --manifest-path native/computer/rust/Cargo.toml
+            cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target x86_64-unknown-linux-gnu
+            mkdir -p "$RUNNER_TEMP/computer-prebuilt/linux-x64"
+            cp native/computer/rust/target/x86_64-unknown-linux-gnu/release/local-operator-computer "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"
+            chmod +x "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"
+          fi
 
       - name: Build Linux app
-        # `APPIMAGE_TOOLS_PATH` arrives from the prepare step above through
-        # `$GITHUB_ENV`; the AppImage it builds carries the update information.
-        run: pnpm dist:linux
+        run: pnpm dist:linux ${electron_config_cache:+-c.electronDownload.cache="$electron_config_cache"}
         env:
-          # Reuse the OS-independent `out/renderer/` downloaded from `npm-publish`.
           LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
           LOCAL_OPERATOR_COMPUTER_PREBUILT_DIR: ${{ runner.temp }}/computer-prebuilt
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -995,36 +1067,17 @@ jobs:
           VITE_MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
 
       - name: Assert the packaged app carries its whole runtime closure
-        # Wrapped on the same argument as the macOS step of this name.
         run: bash scripts/require-report.sh "Packaged closure check" node scripts/check-packaged-closure.mjs --dist dist
 
-      # The artifact-side half of the staging step above: the unpacked app itself
-      # must carry exactly the architecture's uv, or every Linux install silently
-      # reverts to the slower pip path with a green build (see
-      # scripts/verify-bundled-uv.mjs). Wrapped like the closure check, because a
-      # gate that exits 0 having printed nothing is the failure require-report
-      # exists to refuse.
       - name: Verify the packaged app carries its bundled uv
         run: bash scripts/require-report.sh "Bundled uv check" node scripts/verify-bundled-uv.mjs --dist dist --platform linux
 
       - name: Verify the packaged app carries its bundled computer companion
         run: bash scripts/require-report.sh "Computer companion check" node scripts/verify-computer-companion.mjs --dist dist --platform linux
 
-      # The AppImage's half of the update contract, asserted over the bytes
-      # that will actually be attached: the built file carries the embedded
-      # update information, the `.zsync` is written beside it, and the entry
-      # electron-updater reads in `latest-linux.yml` is checked against the
-      # file's real sha512/size. Before the upload, so a release either carries
-      # an updatable AppImage or fails here.
       - name: Write the AppImage zsync and assert its update information
         run: bash scripts/require-report.sh "AppImage update information" node scripts/appimage-update-info.mjs finalize --dist dist
 
-      # The `*.blockmap` glob is kept for symmetry and forward compatibility,
-      # and matches nothing on Linux: none of the Linux targets emits one. The
-      # AppImage resolves its deltas through zsync instead -- the finalize step
-      # above writes `dist/<file>.AppImage.zsync` from the built AppImage, and
-      # that is the file AppImageUpdate fetches by the name embedded in the
-      # AppImage, so it rides to the release with the artifact itself.
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -1039,29 +1092,18 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-  # NOTE (signed-update verification auto-dispatch paused):
-  # Automatic `repository_dispatch` (`verify-signed-update` ->
-  # `signed-update-candidate.yml`) is intentionally paused here because PR #1948
-  # (`eeba79a0323`) set `enableNodeCliInspectArguments: false` in `package.json`
-  # on every shipped release, which `scripts/incumbent-fuse-gate.mjs` rejects
-  # deterministically with `BLOCKED (INCUP_UPDATE_CONTROL)` (31/31 consecutive
-  # failures, burning 140.3 macOS min/day = 1,406 weighted min/day for zero
-  # signal). Once the updater verification harness drives updates without the
-  # CLI inspector fuse, re-enable the dispatch step below — `signed-update-
-  # candidate.yml` already defaults `repository_dispatch` to download these
-  # attached GitHub Release assets directly instead of rebuilding macOS.
-  #
   # Terminal release job: downloads only the platform `*-artifacts` (never the
-  # intermediate `release-renderer-*` artifact), attaches them to the validated
-  # release, and promotes it back to `/releases/latest` (skipped on repairs by
-  # `IS_MANUAL_DISPATCH`). Collapsed from `attach-to-release` +
-  # `finalize-release` into one VM; remains the terminal job so a failed
-  # promotion can never be masked by any downstream job.
+  # intermediate `release-renderer-*` artifact), merges the parallel macOS arm64
+  # + x64 `latest-mac.yml` feeds (preserving x64-first ordering and post-staple
+  # sha512/size) into `artifacts/macos-artifacts/`, attaches all assets to the
+  # validated release (with bounded concurrency), and promotes it back to
+  # `/releases/latest` (skipped on repairs by `IS_MANUAL_DISPATCH`).
+  # Requires `npm-publish` as well so a failed npm publish blocks promotion.
   finalize-release:
     name: Attach Artifacts and Promote Release
     runs-on: ubuntu-latest
-    needs: [validate-release, build-macos, build-windows, build-linux]
-    if: ${{ needs.validate-release.result == 'success' && needs.build-macos.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' }}
+    needs: [validate-release, npm-publish, build-macos-arm64, build-macos-x64, build-windows, build-linux]
+    if: ${{ needs.validate-release.result == 'success' && needs.npm-publish.result == 'success' && needs.build-macos-arm64.result == 'success' && needs.build-macos-x64.result == 'success' && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' }}
 
     steps:
       - name: Checkout workflow scripts
@@ -1071,7 +1113,9 @@ jobs:
           path: workflow
           sparse-checkout: |
             scripts/entry-point.mjs
+            scripts/merge-update-feed.mjs
             scripts/release-state.mjs
+            scripts/require-report.sh
             scripts/upload-release.mjs
             scripts/validate-release.mjs
           sparse-checkout-cone-mode: false
@@ -1086,6 +1130,28 @@ jobs:
         with:
           pattern: '*-artifacts'
           path: artifacts
+
+      - name: Merge macOS update feeds and assemble macos-artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/macos-artifacts "$RUNNER_TEMP/mac-feed-state"
+          for f in artifacts/macos-arm64-artifacts/*; do
+            base="$(basename "$f")"
+            case "$base" in
+              latest-mac.yml|beta-mac.yml|alpha-mac.yml) ;;
+              *)
+                if [ -e "artifacts/macos-x64-artifacts/$base" ]; then
+                  echo "Unexpected colliding macOS artifact filename across arches: $base" >&2
+                  exit 1
+                fi
+                ;;
+            esac
+          done
+          cp artifacts/macos-arm64-artifacts/* artifacts/macos-artifacts/
+          node workflow/scripts/merge-update-feed.mjs --save --dist artifacts/macos-artifacts --state "$RUNNER_TEMP/mac-feed-state"
+          cp artifacts/macos-x64-artifacts/* artifacts/macos-artifacts/
+          bash workflow/scripts/require-report.sh "Update feed merge" node workflow/scripts/merge-update-feed.mjs --merge --dist artifacts/macos-artifacts --state "$RUNNER_TEMP/mac-feed-state"
+          rm -rf artifacts/macos-arm64-artifacts artifacts/macos-x64-artifacts
 
       - name: Revalidate and attach artifacts to existing release
         env:

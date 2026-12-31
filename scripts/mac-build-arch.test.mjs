@@ -710,27 +710,22 @@ for (const workflow of SHIPPING_WORKFLOWS) {
 	});
 
 	test(`${workflow}: every macOS pass signs with the staged profile and rendered entitlements, never on the inherit plist`, () => {
-		// The candidate has to be built the way a release is, or its verdict is about
-		// a bundle nobody ships - and the profile is what keeps the WebAuthn group
-		// from being the 0.29.6 brick, so a pass without it is the one shape that
-		// must not reach either workflow. `entitlementsInherit` is never overridden:
-		// the helpers and ShipIt get no profile, so a group there is refused at exec.
 		const runs = runSteps(workflow);
-		const stage = runs.findIndex(({ step }) =>
-			/node scripts\/render-mac-entitlements\.mjs [^\n]*--profile "\$RUNNER_TEMP\/embedded\.provisionprofile"/.test(
-				step.run,
-			),
-		);
-		assert.notEqual(
-			stage,
-			-1,
-			`${workflow} never renders the entitlements with the provisioning profile, so its passes have nothing authorized to sign with.`,
-		);
 		assert.ok(passes.length > 0);
 		for (const entry of passes) {
+			const jobRuns = runs.filter(({ job }) => job === entry.job);
+			const stage = jobRuns.find(({ step }) =>
+				/node scripts\/render-mac-entitlements\.mjs [^\n]*--profile "\$RUNNER_TEMP\/embedded\.provisionprofile"/.test(
+					step.run,
+				),
+			);
 			const label = `${workflow}:${entry.job}:${entry.name}`;
 			assert.ok(
-				entry.index > stage,
+				stage,
+				`${workflow}:${entry.job} never renders the entitlements with the provisioning profile, so ${label} has nothing authorized to sign with.`,
+			);
+			assert.ok(
+				entry.index > stage.index,
 				`${label} runs before the profile is staged`,
 			);
 			assert.match(
@@ -751,43 +746,68 @@ for (const workflow of SHIPPING_WORKFLOWS) {
 		}
 	});
 
-	test(`${workflow}: the update feed is snapshotted between the passes and merged after the last`, () => {
+	test(`${workflow}: the update feed merges both architectures after the macOS passes complete`, () => {
 		// `latest-mac.yml` is ONE file describing BOTH architectures, and
-		// electron-builder rewrites it from scratch at the end of every pass.
-		// Splitting the build without this pair trades the launch brick for a
-		// silently dead update channel on whichever architecture built first.
+		// electron-builder rewrites it from scratch for each architecture pass.
+		// Whether the passes run sequentially in one job or in parallel across
+		// per-arch jobs, the workflow must save one arch's feed and merge it with
+		// the other's AFTER both passes finish (in a job depending on all macOS
+		// build jobs when split across jobs).
 		const runs = runSteps(workflow);
-		const indexOf = (pattern) =>
-			runs.findIndex(({ step }) =>
+		const findStep = (pattern) =>
+			runs.find(({ step }) =>
 				executedSegments(step.run).some(({ words }) =>
 					pattern.test(words.join(" ")),
 				),
 			);
-		const save = indexOf(FEED_SAVE);
-		const merge = indexOf(FEED_MERGE);
+		const save = findStep(FEED_SAVE);
+		const merge = findStep(FEED_MERGE);
 		const ordered = passes.map((pass) => pass.index);
-		assert.notEqual(
+		const passJobs = new Set(passes.map((pass) => pass.job));
+		assert.ok(
 			save,
-			-1,
-			`${workflow} builds ${passes.length} macOS passes but never snapshots the first pass's update feed (node scripts/merge-update-feed.mjs --save).`,
-		);
-		assert.notEqual(
-			merge,
-			-1,
-			`${workflow} builds ${passes.length} macOS passes but never merges the update feeds, so the shipped latest-mac.yml lists only the last architecture built.`,
+			`${workflow} builds ${passes.length} macOS passes but never snapshots an update feed (merge-update-feed.mjs --save).`,
 		);
 		assert.ok(
-			save < merge,
+			merge,
+			`${workflow} builds ${passes.length} macOS passes but never merges the update feeds, so the shipped latest-mac.yml lists only one architecture.`,
+		);
+		assert.ok(
+			save.index <= merge.index,
 			`${workflow}: the update feed is merged before it is saved, so the merge carries nothing.`,
 		);
-		assert.ok(
-			save > ordered[0] && save < ordered.at(-1),
-			`${workflow}: the update feed snapshot (step ${save}) does not sit between the first (${ordered[0]}) and last (${ordered.at(-1)}) macOS pass.`,
-		);
-		assert.ok(
-			merge > ordered.at(-1),
-			`${workflow}: the update feed is merged before the last macOS pass rewrites it, so the merge is overwritten.`,
-		);
+		if (save.index === merge.index) {
+			const segs = executedSegments(save.step.run).map(({ words }) =>
+				words.join(" "),
+			);
+			const saveSeg = segs.findIndex((s) => FEED_SAVE.test(s));
+			const mergeSeg = segs.findIndex((s) => FEED_MERGE.test(s));
+			assert.ok(
+				saveSeg !== -1 && mergeSeg !== -1 && saveSeg < mergeSeg,
+				`${workflow}: inside ${save.job}:${save.name}, --save must precede --merge.`,
+			);
+		}
+		if (passJobs.size === 1) {
+			assert.ok(
+				save.index > ordered[0] && save.index < ordered.at(-1),
+				`${workflow}: the update feed snapshot does not sit between the first and last macOS pass.`,
+			);
+			assert.ok(
+				merge.index > ordered.at(-1),
+				`${workflow}: the update feed is merged before the last macOS pass rewrites it.`,
+			);
+		} else {
+			// Parallel per-arch jobs: the job that merges the feeds must depend on
+			// every macOS build job so both post-staple feeds are merged together.
+			const wfJobs = WORKFLOWS.get(workflow).jobs;
+			const mergeNeeds = new Set([].concat(wfJobs[merge.job].needs ?? []));
+			for (const macJob of passJobs) {
+				assert.ok(
+					mergeNeeds.has(macJob),
+					`${workflow}:${merge.job} merges the macOS update feed without depending on ${macJob}`,
+				);
+			}
+		}
 	});
 }
 
@@ -832,29 +852,36 @@ test("the notarisation-credential exemptions still describe steps that bind one"
 	}
 });
 
-test("signed-update-candidate.yml verifies the candidate with the same artifact gate a release runs", () => {
-	// The audit exists to check the bytes a release ships. A verification that
-	// runs a different set of checks than the release does - or none - cannot
-	// say anything about it, which is the gap this file was written after.
-	const verification = runSteps("signed-update-candidate.yml").find(
-		({ step }) => VERIFY_ARTIFACTS.test(step.run),
-	);
-	assert.ok(
-		verification,
-		"signed-update-candidate.yml never runs verify-macos-artifacts, so its verdict is not about the artifacts a release ships.",
-	);
-	assert.match(
-		verification.step.run,
-		REQUIRE_REPORT,
-		"the candidate's artifact verification must run through scripts/require-report.sh: this step reads an exit status, and a gate reached through an unresolvable path exits 0 having printed nothing, which is a PASS.",
-	);
+test("signed-update-candidate.yml verifies both candidate arches with the same artifact gate a release runs", () => {
+	// The audit exists to check the bytes a release ships. Every parallel macOS
+	// candidate leg must run verify-macos-artifacts through require-report.sh.
+	const macJobs = [
+		...new Set(macPasses("signed-update-candidate.yml").map((p) => p.job)),
+	];
+	assert.ok(macJobs.length >= 1);
+	for (const job of macJobs) {
+		const verifications = runSteps("signed-update-candidate.yml").filter(
+			({ job: j, step }) => j === job && VERIFY_ARTIFACTS.test(step.run),
+		);
+		assert.ok(
+			verifications.length > 0,
+			`signed-update-candidate.yml:${job} never runs verify-macos-artifacts, so its verdict is not about the artifacts a release ships.`,
+		);
+		for (const verification of verifications) {
+			assert.match(
+				verification.step.run,
+				REQUIRE_REPORT,
+				"the candidate's artifact verification must run through scripts/require-report.sh.",
+			);
+		}
+	}
 });
 
 test("promoting a Release is unreachable without the macOS artifact gate", () => {
 	const { jobs } = WORKFLOWS.get("publish.yml");
 	const needs = (job) => [].concat(jobs[job].needs ?? []);
-	// Transitive, because the gate is reached through attach-to-release: a job
-	// whose closure drops build-macos promotes artifacts nothing verified.
+	// Transitive: finalize-release must depend on every macOS build job so no
+	// architecture can promote without running verify-macos-artifacts.
 	const closure = new Set();
 	const walk = (job) => {
 		for (const dependency of needs(job)) {
@@ -864,17 +891,21 @@ test("promoting a Release is unreachable without the macOS artifact gate", () =>
 		}
 	};
 	walk("finalize-release");
-	assert.ok(
-		closure.has("build-macos"),
-		"finalize-release no longer depends on build-macos, so the Release can be promoted to latest without the macOS artifact gate ever running.",
-	);
-	const gate = runSteps("publish.yml").find(
-		({ job, step }) => job === "build-macos" && VERIFY_ARTIFACTS.test(step.run),
-	);
-	assert.ok(
-		gate,
-		"the job finalize-release depends on no longer runs verify-macos-artifacts.",
-	);
+	const macJobs = [...new Set(macPasses("publish.yml").map((p) => p.job))];
+	assert.deepEqual(macJobs.sort(), ["build-macos-arm64", "build-macos-x64"]);
+	for (const macJob of macJobs) {
+		assert.ok(
+			closure.has(macJob),
+			`finalize-release no longer depends on ${macJob}, so the Release can be promoted to latest without that arch's macOS artifact gate ever running.`,
+		);
+		const gate = runSteps("publish.yml").find(
+			({ job, step }) => job === macJob && VERIFY_ARTIFACTS.test(step.run),
+		);
+		assert.ok(
+			gate,
+			`the job ${macJob} that finalize-release depends on no longer runs verify-macos-artifacts.`,
+		);
+	}
 	assert.equal(
 		feedSteps("publish.yml", FEED_MERGE).length,
 		1,
@@ -1003,32 +1034,37 @@ test("scripts/require-notarized-dmg.sh: what it refuses, and what it accepts", (
 // the executed behaviour is asserted there too rather than assumed from the
 // shared shape.
 for (const workflow of SHIPPING_WORKFLOWS) {
-	test(`${workflow}: the notarisation step fails on a skip and passes on a real report`, () => {
-		const [entry] = stepsInvoking(workflow, NOTARIZE_SCRIPT);
+	test(`${workflow}: every notarisation step fails on a skip and passes on a real report`, () => {
+		const entries = stepsInvoking(workflow, NOTARIZE_SCRIPT);
 		assert.ok(
-			entry,
+			entries.length > 0,
 			`${workflow} no longer has a disk-image notarisation step to exercise.`,
 		);
-		const skipped = runStep(
-			notarizationSandbox([
-				"Skipping disk image notarization: NOTARIZE not set to true",
-			]),
-			entry.step.run,
-		);
-		assert.notEqual(
-			skipped.status,
-			0,
-			`a skip has to fail at the notarisation step itself; it exited 0 with: ${skipped.stdout}${skipped.stderr}`,
-		);
-		assert.match(`${skipped.stdout}${skipped.stderr}`, /Notarization skipped/);
-		const notarised = runStep(
-			notarizationSandbox(REAL_NOTARIZATION_REPORT),
-			entry.step.run,
-		);
-		assert.equal(
-			notarised.status,
-			0,
-			`a real notarisation report has to pass the step, or the release path dies on the guard: ${notarised.stdout}${notarised.stderr}`,
-		);
+		for (const entry of entries) {
+			const skipped = runStep(
+				notarizationSandbox([
+					"Skipping disk image notarization: NOTARIZE not set to true",
+				]),
+				entry.step.run,
+			);
+			assert.notEqual(
+				skipped.status,
+				0,
+				`${workflow}:${entry.job}: a skip has to fail at the notarisation step itself; it exited 0 with: ${skipped.stdout}${skipped.stderr}`,
+			);
+			assert.match(
+				`${skipped.stdout}${skipped.stderr}`,
+				/Notarization skipped/,
+			);
+			const notarised = runStep(
+				notarizationSandbox(REAL_NOTARIZATION_REPORT),
+				entry.step.run,
+			);
+			assert.equal(
+				notarised.status,
+				0,
+				`${workflow}:${entry.job}: a real notarisation report has to pass the step, or the release path dies on the guard: ${notarised.stdout}${notarised.stderr}`,
+			);
+		}
 	});
 }

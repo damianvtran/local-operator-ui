@@ -58,8 +58,11 @@ const step = (job, name) => steps(job).find((s) => s.name === name);
  * iterate. A test that kept naming one step would silently stop covering the
  * other one the day a third arch is added.
  */
+const MAC_BUILD_JOBS = ["build-macos-arm64", "build-macos-x64"];
 const macBuildSteps = () =>
-	steps("build-macos").filter((s) => /^Build macOS app\b/.test(s.name ?? ""));
+	MAC_BUILD_JOBS.flatMap((job) =>
+		steps(job).filter((s) => /^Build macOS app\b/.test(s.name ?? "")),
+	);
 const needsOf = (job) => [].concat(jobs[job].needs || []);
 function condition(expression, context) {
 	if (!expression) return true;
@@ -152,8 +155,10 @@ for (const [event, prerelease] of [
 	});
 	for (const failed of [
 		"validate-release",
+		"build-renderer",
 		"npm-publish",
-		"build-macos",
+		"build-macos-arm64",
+		"build-macos-x64",
 		"build-windows",
 		"build-linux",
 	]) {
@@ -167,11 +172,13 @@ for (const [event, prerelease] of [
 		}
 	}
 }
-test("upload requires all platform jobs; no status-function bypass", () => {
+test("upload requires all platform jobs and npm-publish; no status-function bypass", () => {
 	assert.deepEqual(needsOf("finalize-release").sort(), [
 		"build-linux",
-		"build-macos",
+		"build-macos-arm64",
+		"build-macos-x64",
 		"build-windows",
+		"npm-publish",
 		"validate-release",
 	]);
 	for (const job of Object.values(jobs))
@@ -287,8 +294,10 @@ for (const [label, forced] of [
 	test(`a release that ${label} stops every build and the npm publish`, () => {
 		const result = graph("release", false, forced);
 		for (const job of [
+			"build-renderer",
 			"npm-publish",
-			"build-macos",
+			"build-macos-arm64",
+			"build-macos-x64",
 			"build-windows",
 			"build-linux",
 			"finalize-release",
@@ -310,8 +319,10 @@ test("the window opens before every build and closes only after attach", () => {
 		) < validateStepNames.indexOf("Check required secrets"),
 	);
 	for (const job of [
+		"build-renderer",
 		"npm-publish",
-		"build-macos",
+		"build-macos-arm64",
+		"build-macos-x64",
 		"build-windows",
 		"build-linux",
 	]) {
@@ -324,11 +335,21 @@ test("the window opens before every build and closes only after attach", () => {
 	}
 	assert.deepEqual(needsOf("finalize-release").sort(), [
 		"build-linux",
-		"build-macos",
+		"build-macos-arm64",
+		"build-macos-x64",
 		"build-windows",
+		"npm-publish",
 		"validate-release",
 	]);
 	const finalizeStepNames = steps("finalize-release").map((s) => s.name);
+	assert.ok(
+		finalizeStepNames.indexOf(
+			"Merge macOS update feeds and assemble macos-artifacts",
+		) <
+			finalizeStepNames.indexOf(
+				"Revalidate and attach artifacts to existing release",
+			),
+	);
 	assert.ok(
 		finalizeStepNames.indexOf(
 			"Revalidate and attach artifacts to existing release",
@@ -338,7 +359,7 @@ test("the window opens before every build and closes only after attach", () => {
 			),
 	);
 	// `finalize-release` downloads ONLY `*-artifacts`, never the intermediate
-	// `release-renderer-*` artifact built by `npm-publish`.
+	// `release-renderer-*` artifact built by `build-renderer`.
 	assert.equal(
 		step("finalize-release", "Download all platform artifacts").with.pattern,
 		"*-artifacts",
@@ -357,16 +378,28 @@ test("window scoping is the event variable, never a job that a repair skips", ()
 		);
 	assert.equal(graph("workflow_dispatch", false)["npm-publish"], "success");
 });
-test("shared renderer is built once on Ubuntu and reused by all platform builds with MAIN_ONLY", () => {
+test("shared renderer is built once on Ubuntu and reused in parallel by npm-publish and all platform builds with MAIN_ONLY", () => {
 	assert.equal(
-		step("npm-publish", "Upload OS-independent renderer bundle").with.name,
+		step("build-renderer", "Upload OS-independent renderer bundle").with.name,
 		"release-renderer-${{ needs.validate-release.outputs.source_sha }}",
 	);
-	for (const job of ["build-macos", "build-windows", "build-linux"]) {
+	for (const job of [
+		"npm-publish",
+		"build-macos-arm64",
+		"build-macos-x64",
+		"build-windows",
+		"build-linux",
+	]) {
+		assert.ok(needsOf(job).includes("build-renderer"), job);
 		const dl = step(job, "Download shared Linux renderer bundle");
 		assert.ok(dl, `${job} must download shared Linux renderer bundle`);
 		assert.equal(dl.with.path, "out/renderer");
 	}
+	assert.equal(
+		step("npm-publish", "Build plain-JS main and preload").env
+			.LOCAL_OPERATOR_UI_MAIN_ONLY,
+		"true",
+	);
 	for (const mac of macBuildSteps()) {
 		assert.equal(mac.env.LOCAL_OPERATOR_UI_MAIN_ONLY, "true", mac.name);
 	}
@@ -407,8 +440,10 @@ test("every job is declared after the jobs it needs", () => {
 });
 test("payload checkouts use validated source, helper checkouts use workflow SHA", () => {
 	for (const job of [
+		"build-renderer",
 		"npm-publish",
-		"build-macos",
+		"build-macos-arm64",
+		"build-macos-x64",
 		"build-windows",
 		"build-linux",
 	]) {
@@ -643,76 +678,61 @@ test("mac signing uses imported keychain without CSC_LINK, keeps notarization", 
 		for (const retired of ["APPLE_ID", "APPLE_ID_PASSWORD"])
 			assert.ok(!(retired in mac.env), `${mac.name}: ${retired}`);
 	}
-	const setup = step("build-macos", "Setup code signing").run;
-	assert.match(setup, /CSC_KEYCHAIN=\"\$RUNNER_TEMP\/build.keychain-db\"/);
-	assert.match(setup, /echo "CSC_KEYCHAIN=\$CSC_KEYCHAIN" >> "\$GITHUB_ENV"/);
-	assert.match(
-		setup,
-		/set-key-partition-list .* -k "\$KEYCHAIN_PASSWORD" "\$CSC_KEYCHAIN"/,
-	);
+	for (const macJob of MAC_BUILD_JOBS) {
+		const setup = step(macJob, "Setup code signing").run;
+		assert.match(setup, /CSC_KEYCHAIN=\"\$RUNNER_TEMP\/build.keychain-db\"/);
+		assert.match(setup, /echo "CSC_KEYCHAIN=\$CSC_KEYCHAIN" >> "\$GITHUB_ENV"/);
+		assert.match(
+			setup,
+			/set-key-partition-list .* -k "\$KEYCHAIN_PASSWORD" "\$CSC_KEYCHAIN"/,
+		);
+	}
 	for (const job of ["build-windows", "build-linux"])
 		assert.ok(!JSON.stringify(jobs[job]).includes("forceCodeSigning"));
 });
 test("passkeys are wired: profile and rendered entitlements reach the MAIN executable only", () => {
-	/*
-	 * WHY THIS SHAPE, and what it replaced. 0.29.6 rendered
-	 * `build/entitlements.mac.plist` plus the WebAuthn access group and passed it
-	 * to BOTH `-c.mac.entitlements` and `-c.mac.entitlementsInherit` with no
-	 * provisioning profile. The group is a RESTRICTED entitlement (Apple TN3125),
-	 * so macOS refused to spawn every executable in the bundle — helpers and
-	 * ShipIt included — while codesign, spctl and stapler all passed. The release
-	 * path then shipped group-free until a profile existed.
-	 *
-	 * The Radient Inc. organization's Developer ID profile now exists, so the
-	 * documented "one secret wide" path is wired, and this asserts each part of
-	 * it: the profile is decoded and the plist rendered WITH it (the renderer
-	 * refuses unless the profile authorizes every claim) BEFORE either pass; both
-	 * passes hand the profile and the rendered plist to the main executable; and
-	 * nothing ever overrides `entitlementsInherit`, which stays the committed,
-	 * group-free plist from package.json.
-	 *
-	 * F2 split the two committed plists: main keeps `build/entitlements.mac.plist`
-	 * (no DYLD, no disable-library-validation), and every nested executable is
-	 * signed with `build/entitlements.mac.inherit.plist` (library validation off
-	 * for the python seed's wheels). Both must stay group-free; the rendered
-	 * plist above is the only place the access group may appear.
-	 */
-	const macSteps = steps("build-macos");
-	const stageIndex = macSteps.findIndex(
-		(s) =>
-			s.name ===
-			"Stage the provisioning profile, entitlements and notarization key",
-	);
-	assert.notEqual(stageIndex, -1, "the staging step exists");
-	const stage = macSteps[stageIndex];
-	assert.equal(
-		stage.env.MACOS_APP_PROFILE_BASE64,
-		"${{ secrets.MACOS_APP_PROFILE_BASE64 }}",
-	);
-	assert.match(
-		stage.run,
-		/node scripts\/render-mac-entitlements\.mjs --out "\$RUNNER_TEMP\/entitlements\.mac\.rendered\.plist" --profile "\$RUNNER_TEMP\/embedded\.provisionprofile"/,
-	);
-	for (const build of macBuildSteps()) {
-		assert.ok(
-			macSteps.indexOf(build) > stageIndex,
-			`${build.name} runs after the profile is staged`,
+	for (const macJob of MAC_BUILD_JOBS) {
+		const macSteps = steps(macJob);
+		const stageIndex = macSteps.findIndex(
+			(s) =>
+				s.name ===
+				"Stage the provisioning profile, entitlements and notarization key",
+		);
+		assert.notEqual(stageIndex, -1, `${macJob}: the staging step exists`);
+		const stage = macSteps[stageIndex];
+		assert.equal(
+			stage.env.MACOS_APP_PROFILE_BASE64,
+			"${{ secrets.MACOS_APP_PROFILE_BASE64 }}",
 		);
 		assert.match(
-			build.run,
-			/-c\.mac\.provisioningProfile="\$RUNNER_TEMP\/embedded\.provisionprofile"/,
-			`${build.name}: the profile is embedded`,
+			stage.run,
+			/node scripts\/render-mac-entitlements\.mjs --out "\$RUNNER_TEMP\/entitlements\.mac\.rendered\.plist" --profile "\$RUNNER_TEMP\/embedded\.provisionprofile"/,
 		);
-		assert.match(
-			build.run,
-			/-c\.mac\.entitlements="\$RUNNER_TEMP\/entitlements\.mac\.rendered\.plist"/,
-			`${build.name}: the main executable gets the rendered plist`,
+		const jobMacBuilds = macSteps.filter((s) =>
+			/^Build macOS app\b/.test(s.name ?? ""),
 		);
-		assert.doesNotMatch(
-			build.run,
-			/entitlementsInherit/,
-			`${build.name}: helpers and ShipIt keep the committed, group-free plist — a group there is the 0.29.6 brick`,
-		);
+		assert.equal(jobMacBuilds.length, 1, `${macJob}: one build pass`);
+		for (const build of jobMacBuilds) {
+			assert.ok(
+				macSteps.indexOf(build) > stageIndex,
+				`${build.name} runs after the profile is staged`,
+			);
+			assert.match(
+				build.run,
+				/-c\.mac\.provisioningProfile="\$RUNNER_TEMP\/embedded\.provisionprofile"/,
+				`${build.name}: the profile is embedded`,
+			);
+			assert.match(
+				build.run,
+				/-c\.mac\.entitlements="\$RUNNER_TEMP\/entitlements\.mac\.rendered\.plist"/,
+				`${build.name}: the main executable gets the rendered plist`,
+			);
+			assert.doesNotMatch(
+				build.run,
+				/entitlementsInherit/,
+				`${build.name}: helpers and ShipIt keep the committed, group-free plist — a group there is the 0.29.6 brick`,
+			);
+		}
 	}
 	// package.json's plists are the committed ones, and both stay secret-free
 	// and group-free: main's is replaced by the rendered plist on CI, and every
@@ -744,33 +764,38 @@ test("passkeys are wired: profile and rendered entitlements reach the MAIN execu
 		);
 });
 test("the notarization key is decoded owner-only, never echoed, and removed whatever happens", () => {
-	const macSteps = steps("build-macos");
-	const stage = step(
-		"build-macos",
-		"Stage the provisioning profile, entitlements and notarization key",
-	);
-	assert.equal(
-		stage.env.APPLE_API_KEY_P8_BASE64,
-		"${{ secrets.APPLE_API_KEY_P8_BASE64 }}",
-	);
-	assert.match(stage.run, /^umask 077$/m);
-	assert.match(
-		stage.run,
-		/base64 --decode > "\$RUNNER_TEMP\/notary\/AuthKey\.p8"/,
-	);
-	assert.doesNotMatch(stage.run, /\b(echo|cat)\b[^\n]*(P8|AuthKey|PROFILE)/);
-	const cleanup = macSteps.at(-1);
-	assert.equal(cleanup.name, "Remove the notarization key");
-	assert.equal(cleanup.if, "always()");
-	assert.match(cleanup.run, /rm -rf "\$RUNNER_TEMP\/notary"/);
-	// Only the steps that notarize see the key path.
-	const bound = macSteps
-		.filter((s) => s.env && "APPLE_API_KEY" in s.env)
-		.map((s) => s.name);
-	assert.deepEqual(bound, [
-		...macBuildSteps().map((s) => s.name),
-		"Notarize and staple the disk images",
-	]);
+	for (const macJob of MAC_BUILD_JOBS) {
+		const macSteps = steps(macJob);
+		const stage = step(
+			macJob,
+			"Stage the provisioning profile, entitlements and notarization key",
+		);
+		assert.equal(
+			stage.env.APPLE_API_KEY_P8_BASE64,
+			"${{ secrets.APPLE_API_KEY_P8_BASE64 }}",
+		);
+		assert.match(stage.run, /^umask 077$/m);
+		assert.match(
+			stage.run,
+			/base64 --decode > "\$RUNNER_TEMP\/notary\/AuthKey\.p8"/,
+		);
+		assert.doesNotMatch(stage.run, /\b(echo|cat)\b[^\n]*(P8|AuthKey|PROFILE)/);
+		const cleanup = macSteps.at(-1);
+		assert.equal(cleanup.name, "Remove the notarization key");
+		assert.equal(cleanup.if, "always()");
+		assert.match(cleanup.run, /rm -rf "\$RUNNER_TEMP\/notary"/);
+		// Only the steps that notarize see the key path.
+		const bound = macSteps
+			.filter((s) => s.env && "APPLE_API_KEY" in s.env)
+			.map((s) => s.name);
+		const jobMacBuilds = macSteps.filter((s) =>
+			/^Build macOS app\b/.test(s.name ?? ""),
+		);
+		assert.deepEqual(bound, [
+			...jobMacBuilds.map((s) => s.name),
+			"Notarize and staple the disk images",
+		]);
+	}
 });
 test("the staging shell decodes, refuses an empty decode, and runs the renderer", () =>
 	sandbox((dir) => {
@@ -784,7 +809,7 @@ test("the staging shell decodes, refuses an empty decode, and runs the renderer"
 			{ mode: 0o755 },
 		);
 		const run = step(
-			"build-macos",
+			"build-macos-arm64",
 			"Stage the provisioning profile, entitlements and notarization key",
 		).run;
 		const env = {
@@ -834,18 +859,22 @@ test("keychain password is generated per job, masked, and never a repository dep
 	// secret to set.
 	for (const [name, value] of Object.entries(preflight.env))
 		assert.equal(value, `\${{ secrets.${name} }}`, name);
-	const keychainStep = step("build-macos", "Setup code signing");
-	assert.equal(
-		keychainStep.env.CSC_CONTENT,
-		"${{ secrets.MACOS_DEVID_APP_P12_BASE64 }}",
-	);
-	assert.equal(
-		keychainStep.env.CSC_KEY_PASSWORD,
-		"${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}",
-	);
-	const setup = step("build-macos", "Setup code signing");
-	assert.ok(!("KEYCHAIN_PASSWORD" in setup.env));
-	assert.match(setup.run, /KEYCHAIN_PASSWORD="\$\(openssl rand -hex 32\)"/);
+	for (const macJob of MAC_BUILD_JOBS) {
+		const keychainStep = step(macJob, "Setup code signing");
+		assert.equal(
+			keychainStep.env.CSC_CONTENT,
+			"${{ secrets.MACOS_DEVID_APP_P12_BASE64 }}",
+		);
+		assert.equal(
+			keychainStep.env.CSC_KEY_PASSWORD,
+			"${{ secrets.MACOS_DEVID_APP_P12_PASSWORD }}",
+		);
+		assert.ok(!("KEYCHAIN_PASSWORD" in keychainStep.env));
+		assert.match(
+			keychainStep.run,
+			/KEYCHAIN_PASSWORD="\$\(openssl rand -hex 32\)"/,
+		);
+	}
 });
 test("actual signing setup masks one random password and passes it consistently", () => {
 	const digests = [0, 1].map(() =>
@@ -867,7 +896,7 @@ console.log('SECURITY_CALLED');
 				{ mode: 0o755 },
 			);
 			const result = shell(
-				step("build-macos", "Setup code signing").run,
+				step("build-macos-arm64", "Setup code signing").run,
 				{
 					PATH: `${dir}:${process.env.PATH}`,
 					RUNNER_TEMP: dir,
@@ -964,7 +993,7 @@ test("failed random generation stops before keychain setup", () =>
 			mode: 0o755,
 		});
 		const result = shell(
-			step("build-macos", "Setup code signing").run,
+			step("build-macos-arm64", "Setup code signing").run,
 			{
 				PATH: `${dir}:${process.env.PATH}`,
 				RUNNER_TEMP: dir,
@@ -1171,14 +1200,23 @@ test("shared OS-independent renderer upload supports re-runs without 409 Conflic
 	// `overwrite: true` fails with HTTP 409 on "Re-run all jobs". Keeping the
 	// stable SHA-based name + `overwrite: true` lets both "Re-run all jobs"
 	// overwrite cleanly and "Re-run failed jobs" resolve attempt 1's bundle.
-	const upload = step("npm-publish", "Upload OS-independent renderer bundle");
-	assert.ok(upload, "npm-publish must upload the shared renderer bundle");
+	const upload = step(
+		"build-renderer",
+		"Upload OS-independent renderer bundle",
+	);
+	assert.ok(upload, "build-renderer must upload the shared renderer bundle");
 	assert.equal(
 		upload.with.name,
 		"release-renderer-${{ needs.validate-release.outputs.source_sha }}",
 	);
 	assert.equal(upload.with.overwrite, true);
-	for (const job of ["build-macos", "build-windows", "build-linux"]) {
+	for (const job of [
+		"npm-publish",
+		"build-macos-arm64",
+		"build-macos-x64",
+		"build-windows",
+		"build-linux",
+	]) {
 		const dl = step(job, "Download shared Linux renderer bundle");
 		assert.ok(dl, `${job} must download the shared renderer bundle`);
 		assert.equal(dl.with.name, upload.with.name);
@@ -1186,31 +1224,44 @@ test("shared OS-independent renderer upload supports re-runs without 409 Conflic
 });
 
 test("release builds restore shared main caches read-only (zero dead tag-scoped writes) and parallelize macOS verification", () => {
-	const macRuntimeCache = step(
-		"build-macos",
-		"Restore cached bundled Python & uv (macOS)",
-	);
-	assert.ok(macRuntimeCache);
-	assert.equal(
-		macRuntimeCache.uses,
-		"actions/cache/restore@v4",
-		"release tags must restore read-only from main instead of writing tag-scoped duplicates",
-	);
-	assert.match(
-		macRuntimeCache.with.key,
-		/bundled-runtime-layout\.json/,
-		"macOS runtime cache must key on bundled-runtime-layout.json",
-	);
-	assert.match(
-		macRuntimeCache.with.key,
-		/prune-python-seed\.mjs/,
-		"macOS runtime cache must key on prune-python-seed.mjs",
-	);
-	const macSetup = step("build-macos", "Setup python distributable");
-	assert.match(macSetup.run, /resources\/python\/bin\/python3/);
-	assert.match(macSetup.run, /resources\/python_aarch64\/bin\/python3/);
-	assert.match(macSetup.run, /resources\/uv\/uv/);
-	assert.match(macSetup.run, /resources\/uv_aarch64\/uv/);
+	for (const macJob of MAC_BUILD_JOBS) {
+		const macRuntimeCache = step(
+			macJob,
+			"Restore cached bundled Python & uv (macOS)",
+		);
+		assert.ok(macRuntimeCache, macJob);
+		assert.equal(
+			macRuntimeCache.uses,
+			"actions/cache/restore@v4",
+			"release tags must restore read-only from main instead of writing tag-scoped duplicates",
+		);
+		assert.match(
+			macRuntimeCache.with.key,
+			/bundled-runtime-layout\.json/,
+			"macOS runtime cache must key on bundled-runtime-layout.json",
+		);
+		assert.match(
+			macRuntimeCache.with.key,
+			/prune-python-seed\.mjs/,
+			"macOS runtime cache must key on prune-python-seed.mjs",
+		);
+		const macSetup = step(macJob, "Setup python distributable");
+		assert.match(macSetup.run, /resources\/python\/bin\/python3/);
+		assert.match(macSetup.run, /resources\/python_aarch64\/bin\/python3/);
+		assert.match(macSetup.run, /resources\/uv\/uv/);
+		assert.match(macSetup.run, /resources\/uv_aarch64\/uv/);
+
+		const macCompanionCache = step(
+			macJob,
+			"Restore cached Local Operator Computer companion binaries (macOS, read-only)",
+		);
+		assert.ok(macCompanionCache, `${macJob} must restore companion cache`);
+		assert.equal(macCompanionCache.uses, "actions/cache/restore@v4");
+		assert.match(macCompanionCache.with.key, /^macos-computer-companion-v1-/);
+
+		const verifyMac = step(macJob, "Verify macOS artifacts");
+		assert.equal(verifyMac.env?.LOCAL_OPERATOR_UI_VERIFY_JOBS, "4");
+	}
 
 	const winUvCache = step(
 		"build-windows",
@@ -1219,10 +1270,25 @@ test("release builds restore shared main caches read-only (zero dead tag-scoped 
 	assert.ok(winUvCache);
 	assert.equal(winUvCache.uses, "actions/cache/restore@v4");
 	assert.match(winUvCache.with.key, /setup-python-resource\.ps1/);
+	const winCompanionCache = step(
+		"build-windows",
+		"Restore cached Local Operator Computer companion binaries (Windows, read-only)",
+	);
+	assert.ok(winCompanionCache);
+	assert.equal(winCompanionCache.uses, "actions/cache/restore@v4");
+	assert.match(winCompanionCache.with.key, /^windows-computer-companion-v1-/);
+
 	const linUvCache = step("build-linux", "Restore cached bundled uv (Linux)");
 	assert.ok(linUvCache);
 	assert.equal(linUvCache.uses, "actions/cache/restore@v4");
 	assert.match(linUvCache.with.key, /setup-python-resource\.sh/);
+	const linCompanionCache = step(
+		"build-linux",
+		"Restore cached Local Operator Computer companion binary (Linux, read-only)",
+	);
+	assert.ok(linCompanionCache);
+	assert.equal(linCompanionCache.uses, "actions/cache/restore@v4");
+	assert.match(linCompanionCache.with.key, /^linux-computer-companion-v1-/);
 
 	// No job in publish.yml may write tag-scoped pnpm or actions/cache entries,
 	// nor restore dead `*-electron-builder-v1-*` caches that have no main writer.
@@ -1247,7 +1313,4 @@ test("release builds restore shared main caches read-only (zero dead tag-scoped 
 			}
 		}
 	}
-
-	const verifyMac = step("build-macos", "Verify macOS artifacts");
-	assert.equal(verifyMac.env?.LOCAL_OPERATOR_UI_VERIFY_JOBS, "4");
 });
