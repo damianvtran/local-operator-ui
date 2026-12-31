@@ -25,6 +25,7 @@ const bundle = await build({
 		contents: [
 			'export * from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
 			'export * from "./src/renderer/src/features/remote-compute/cloud-composer";',
+			'export { workingActivityText } from "./src/renderer/src/features/chat/canonical/working-line-copy";',
 			'export { workingLineInputFor, deriveWorkingLine } from "./src/renderer/src/features/chat/canonical/working-line-model";',
 			'export { sessionCost, withCloudCompute, UNPRICEABLE_TEXT } from "./src/renderer/src/features/chat/session-status/session-cost";',
 			'export { subscriptionSpend } from "./src/renderer/src/features/chat/session-status/spend-basis-fixtures";',
@@ -765,6 +766,10 @@ test("cloud start and handoff use one interruptible transcript wait, preserving 
 		);
 	const start = line();
 	assert.equal(start.activity.kind, "starting_cloud");
+	assert.equal(
+		m.workingActivityText(start.activity),
+		"Starting on Radient Cloud",
+	);
 	const waiting = line({ cloudWait: "waiting" });
 	assert.equal(waiting.activity.kind, "waiting_for_agent");
 	assert.equal(waiting.phase, start.phase);

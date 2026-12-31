@@ -32,8 +32,10 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const bundle = await build({
 	stdin: {
 		contents: `
-export {paintPendingSend, discardPendingSends, pendingSendsForView} from "./src/renderer/src/shared/hooks/use-canonical-session";
-export {useCanonicalSessionsStore} from "./src/renderer/src/shared/store/canonical-sessions-store";
+export {paintPendingSend, discardPendingSends, pendingSendsForView, settlePendingSend} from "./src/renderer/src/shared/hooks/use-canonical-session";
+export {admitChatDraft, useCanonicalSessionsStore, resynthesisePendingSend} from "./src/renderer/src/shared/store/canonical-sessions-store";
+export {stageCloudUploadFiles, clearQueuedCloudUploads} from "./src/renderer/src/features/remote-compute/cloud-upload-queue";
+export {retainedSentPrompt} from "./src/renderer/src/shared/store/paint-cache";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
 export { cloudStreamNeedsRunnerReattach } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";`,
 		resolveDir: process.cwd(),
@@ -67,7 +69,13 @@ const {
 	useCloudCanonicalSession,
 	cloudStreamNeedsRunnerReattach,
 	paintPendingSend,
+	settlePendingSend,
+	admitChatDraft,
+	resynthesisePendingSend,
 	pendingSendsForView,
+	retainedSentPrompt,
+	stageCloudUploadFiles,
+	clearQueuedCloudUploads,
 	discardPendingSends,
 	useCanonicalSessionsStore,
 } = await import(path.href).finally(() => unlink(path));
@@ -394,6 +402,13 @@ test("the first echo survives provisioning, late snapshots and runner ID replace
 	);
 	assert.equal(records().length, 1);
 	assert.equal(records()[0].id, "runner");
+	assert.equal(
+		records()[0].mountKey,
+		"client",
+		"keep the visible prompt's identity",
+	);
+	assert.equal(retainedSentPrompt(records(), "client"), "runner");
+	const mounted = records()[0];
 	await hook.push(subscribers[0], snapshot("cold", 1, "provisioning"));
 	assert.equal(hook.latest().starting, false);
 	assert.equal(records().length, 1);
@@ -406,6 +421,241 @@ test("the first echo survives provisioning, late snapshots and runner ID replace
 	);
 	assert.equal(hook.latest().turnRunning, false);
 	assert.equal(records().length, 2);
+	assert.equal(
+		records()[0],
+		mounted,
+		"the same prompt survives streaming updates",
+	);
+	assert.equal(
+		records()[0].mountKey,
+		"client",
+		"later projections keep the same row",
+	);
+});
+
+test("a refused upload keeps its recovery row without waiting for an agent", async (t) => {
+	installWindow(t);
+	paintPendingSend(SESSION, { id: "retry", text: "Read the file", images: [] });
+	const hook = await mountHook(t);
+	const channel = subscribers[0];
+	await hook.push(channel, snapshot("e1", 1, "running"));
+	assert.equal(hook.latest().turnRunning, true);
+	settlePendingSend(SESSION, "retry");
+	await hook.push(channel, snapshot("e1", 2, "running"));
+	assert.equal(hook.latest().turnRunning, false);
+	assert.deepEqual(
+		hook.latest().handle.transcript.records.map((row) => row.text),
+		["Read the file"],
+	);
+});
+
+for (const outcome of ["gateway", "disconnect", "refused"]) {
+	test(`a cloud steer with a ${outcome} reply stays idle until a matching runner receipt`, async (t) => {
+		installWindow(t);
+		const key = `send:${SESSION}`;
+		const text = "Read the file";
+		const request = window.api.desktop.request;
+		window.api.desktop.request = async (req) => {
+			if (req.op !== "cloud_sessions.steer") return request(req);
+			if (outcome === "disconnect") throw new Error("Network unavailable");
+			return outcome === "refused"
+				? { status: 503, body: { error: { code: "admission_unavailable" } } }
+				: { status: 502, body: { error: { code: "relay_unavailable" } } };
+		};
+		const store = useCanonicalSessionsStore;
+		store.setState({ drafts: {}, cloudRefusals: {} });
+		t.after(() => store.setState({ drafts: {}, cloudRefusals: {} }));
+		const hook = await mountHook(t);
+		const channel = subscribers[0];
+		const earlier = { kind: "user", id: "old", text };
+		await hook.push(channel, snapshot("e1", 1, "running", [earlier]));
+		await act(async () => {
+			assert.equal(
+				await admitChatDraft(
+					key,
+					{
+						text,
+						attachments: [],
+						images: [],
+						mode: "prompt",
+						cwd: "/workspace",
+					},
+					SESSION,
+				),
+				null,
+			);
+		});
+		const draft = store.getState().drafts[key];
+		assert.ok(draft.error);
+		assert.equal(draft.admissionAttempted, outcome !== "refused");
+		if (outcome === "disconnect") {
+			discardPendingSends(SESSION);
+			assert.equal(resynthesisePendingSend(key, draft), true);
+		}
+		const rows = () => hook.latest().handle.transcript.records;
+		const history = [
+			earlier,
+			{ kind: "user", id: "older", text, created_at: 1700000000 },
+			{ kind: "user", id: "other", text: "Unrelated" },
+		];
+		await hook.push(channel, runner(2, false, history));
+		assert.equal(hook.latest().turnRunning, false);
+		assert.ok(store.getState().drafts[key]?.error);
+		assert.equal(rows().filter((row) => row.local).length, 1);
+		await hook.push(
+			channel,
+			runner(3, true, [...history, { kind: "user", id: "new", text }]),
+		);
+		const confirmed = outcome !== "refused";
+		assert.equal(rows().filter((row) => row.local).length, confirmed ? 0 : 1);
+		assert.equal(
+			rows().find((row) => row.id === "new").mountKey,
+			confirmed ? draft.admissionRequestId : undefined,
+		);
+		assert.equal(Boolean(store.getState().drafts[key]?.error), !confirmed);
+		assert.equal(
+			Object.keys(store.getState().cloudRefusals).length,
+			confirmed ? 0 : 1,
+		);
+	});
+}
+
+for (const outcome of [
+	"stale",
+	"refused",
+	"upload",
+	"gateway",
+	"disconnect",
+	"accepted",
+	"exact",
+]) {
+	test(`cloud receipt race (${outcome}) respects dispatch timing and the command result`, async (t) => {
+		installWindow(t);
+		const key = `send:${SESSION}`;
+		const text = "Same request";
+		const request = window.api.desktop.request;
+		const entered = Promise.withResolvers();
+		const response = Promise.withResolvers();
+		const store = useCanonicalSessionsStore;
+		store.setState({ drafts: {}, cloudRefusals: {} });
+		t.after(() => {
+			store.setState({ drafts: {}, cloudRefusals: {} });
+			clearQueuedCloudUploads(key);
+		});
+		if (outcome === "upload")
+			stageCloudUploadFiles(key, [new File(["fixture"], "file.txt")]);
+		window.api.desktop.request = async (req) => {
+			if (req.op === "cloud_sessions.get")
+				return { status: 200, body: SUMMARY("running") };
+			if (
+				req.op !== "cloud_sessions.steer" &&
+				req.op !== "cloud_sessions.upload"
+			)
+				return request(req);
+			entered.resolve(req.op);
+			return response.promise;
+		};
+		const hook = await mountHook(t);
+		const channel = subscribers[0];
+		await hook.push(channel, snapshot("e1", 1, "running"));
+		let send;
+		await act(async () => {
+			send = admitChatDraft(
+				key,
+				{
+					text,
+					attachments: [],
+					images: [],
+					mode: "prompt",
+					cwd: "/workspace",
+				},
+				SESSION,
+			);
+			assert.equal(
+				await entered.promise,
+				outcome === "upload" ? "cloud_sessions.upload" : "cloud_sessions.steer",
+			);
+		});
+		const id = store.getState().drafts[key].admissionRequestId;
+		const owner = {
+			kind: "user",
+			id: outcome === "exact" ? id : "runner-id",
+			text,
+			...(outcome === "stale" || outcome === "exact"
+				? { created_at: 1700000000 }
+				: {}),
+		};
+		const rows = () => hook.latest().handle.transcript.records;
+		await hook.push(channel, runner(2, false, [owner]));
+		const before = rows();
+		let result;
+		await act(async () => {
+			if (outcome === "disconnect")
+				response.reject(new Error("Network unavailable"));
+			else
+				response.resolve(
+					outcome === "accepted"
+						? { status: 200, body: { ok: true } }
+						: outcome === "gateway"
+							? { status: 502, body: {} }
+							: {
+									status: 503,
+									body: { error: { code: "admission_unavailable" } },
+								},
+				);
+			result = await send;
+		});
+		const accepted = ["accepted", "gateway", "disconnect", "exact"].includes(
+			outcome,
+		);
+		assert.equal(before.length, ["upload", "stale"].includes(outcome) ? 2 : 1);
+		if (before.length === 1)
+			assert.equal(before[0].mountKey ?? before[0].id, id);
+		assert.equal(result, accepted ? SESSION : null);
+		await hook.push(channel, runner(3, false, [owner]));
+		assert.equal(Boolean(store.getState().drafts[key]?.error), !accepted);
+		assert.equal(rows().length, accepted ? 1 : 2);
+		assert.equal(rows().filter((row) => row.local).length, accepted ? 0 : 1);
+		assert.equal(
+			rows()[0].mountKey,
+			accepted && outcome !== "exact" ? id : undefined,
+		);
+		assert.equal(hook.latest().turnRunning, false);
+	});
+}
+
+test("an exact receipt outranks repeated text and cannot retire a newer draft", async (t) => {
+	installWindow(t);
+	const key = `send:${SESSION}`;
+	const text = "same prompt";
+	const hook = await mountHook(t);
+	const channel = subscribers[0];
+	await hook.push(channel, snapshot("e1", 1, "running"));
+	paintPendingSend(SESSION, { id: "first", text, images: [] });
+	settlePendingSend(SESSION, "first", key);
+	paintPendingSend(SESSION, { id: "second", text, images: [] });
+	const next = {
+		key,
+		admissionRequestId: "third",
+		admissionAttempted: true,
+		pending: false,
+		error: "retry",
+	};
+	useCanonicalSessionsStore.setState({ drafts: { [key]: next } });
+	t.after(() => useCanonicalSessionsStore.setState({ drafts: {} }));
+	await hook.push(
+		channel,
+		runner(2, false, [
+			{ kind: "user", id: "runner", text },
+			{ kind: "user", id: "first", text },
+		]),
+	);
+	const rows = hook.latest().handle.transcript.records;
+	assert.deepEqual(
+		rows.map((row) => row.mountKey ?? row.id),
+		["second", "first"],
+	);
+	assert.equal(useCanonicalSessionsStore.getState().drafts[key], next);
 });
 
 test("a silent runner connection heals with backoff and preserves content across epochs; idle is left alone", async (t) => {
@@ -486,6 +736,13 @@ test("a coalesced projection reconciles each queued owner exactly once, includin
 		hook.latest().handle.transcript.records.map((m) => m.id),
 		["old", "a", "b", "c"],
 	);
+	const records = hook.latest().handle.transcript.records;
+	assert.deepEqual(
+		records.map((row) => row.mountKey),
+		[undefined, "one", "two", "three"],
+	);
+	assert.equal(retainedSentPrompt(records, "one"), null);
+	assert.equal(retainedSentPrompt(records, "three"), "c");
 });
 
 test("one full projection can reconcile a cold start and all its steers", async (t) => {

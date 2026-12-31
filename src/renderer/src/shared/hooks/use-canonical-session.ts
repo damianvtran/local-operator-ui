@@ -1952,6 +1952,13 @@ export function resyncCanonicalSession(sessionId: string): boolean {
  * rows again through `seedPendingSends`, idempotently by record id.
  */
 
+/** Shared by a cloud press and its HTTP attempt. The runner can publish a
+ * lookalike before admission returns, including while files are uploading. */
+export type CloudSteerReceipt = {
+	phase: "preparing" | "sending" | "accepted";
+	candidate?: { id: string; accept: () => void };
+};
+
 export type PendingSend = {
 	/** Set by the new-chat press, before the draft is re-keyed to a session. */
 	opening?: boolean;
@@ -1995,6 +2002,10 @@ export type PendingSend = {
 	 * screen with no line over it).
 	 */
 	settled?: boolean;
+	/** A lost cloud steer reply can still be confirmed by the runner.
+	 * Keep the retry row idle and identify exactly which draft it belongs to. */
+	unconfirmedCloudDraft?: string;
+	cloudSteer?: CloudSteerReceipt;
 	/**
 	 * THE PRESS'S OWN ANCHOR FOR THE WAIT CLOCK (agent review round 2, R2-5), on
 	 * the entry because the entry is what survives every remount: the latch that
@@ -2049,6 +2060,22 @@ const pendingSends = new Map<string, Map<string, PendingSend>>();
 const MAX_PENDING_SENDS_PER_IDENTITY = 4;
 const MAX_PENDING_SEND_IDENTITIES = 16;
 
+/** Keep the same bubble when a cloud runner assigns its own message ID.
+ * A provisional match applies this only to the rendered view. */
+export function retainCloudPrompt(
+	state: TranscriptState,
+	rowId: string,
+	mountKey: string,
+): TranscriptState {
+	const at = state.index.get(rowId);
+	if (at === undefined) return state;
+	const row = state.records[at];
+	if (row.kind !== "user" || row.mountKey === mountKey) return state;
+	const records = state.records.slice();
+	records[at] = { ...row, mountKey };
+	return { ...state, records };
+}
+
 // Both the press and a fresh mount must identify the same opening request.
 // Keep just the id with the transcript: message_start releases the registry
 // entry before a recovery delta can supply its durable row.
@@ -2056,6 +2083,11 @@ function withPendingSend(
 	state: TranscriptState,
 	entry: PendingSend,
 ): TranscriptState {
+	// A provisional text match shares the optimistic bubble on screen only.
+	// A refusal leaves the historical row intact and restores the retry row.
+	const candidate = entry.cloudSteer?.candidate;
+	if (candidate && state.index.has(candidate.id))
+		return retainCloudPrompt(state, candidate.id, entry.id);
 	const next = appendPendingUser(
 		state,
 		entry.id,
@@ -2162,8 +2194,10 @@ export function paintPendingSend(
 		/** Files the press already uploaded; absent means none. */
 		documents?: TranscriptDocument[];
 		onPainted?: () => void;
-		/** Only `resynthesisePendingSend`'s resolved arm passes this; see `settled`. */
+		/** A restored failure can keep its row without claiming a live turn. */
 		settled?: boolean;
+		unconfirmedCloudDraft?: string;
+		cloudSteer?: CloudSteerReceipt;
 		opening?: boolean;
 		busy?: boolean;
 		/** The press's clock anchor; see `PendingSend.submittedAt`. */
@@ -2194,6 +2228,8 @@ export function paintPendingSend(
 		documents: send.documents ?? [],
 		onPainted: send.onPainted,
 		settled: send.settled,
+		unconfirmedCloudDraft: send.unconfirmedCloudDraft,
+		cloudSteer: send.cloudSteer,
 		// Binding changes the pane's address, not which request opened it.
 		// A same-id retry inherits that fact, never the failed attempt's settlement.
 		opening: entries.get(send.id)?.opening ?? send.opening,
@@ -2240,10 +2276,17 @@ export function pendingSendForView(
  * can acknowledge several prompts, and an interrupt must only retire prompts
  * already present when the user pressed Stop.
  */
-export function pendingSendsForView(identity: string): PendingSend[] {
+export function pendingSendsForView(
+	identity: string,
+	options?: { includeUnconfirmedCloud?: boolean },
+): PendingSend[] {
 	const entries = pendingSends.get(identity);
 	return entries
-		? Array.from(entries.values()).filter((entry) => !entry.settled)
+		? Array.from(entries.values()).filter(
+				(entry) =>
+					!entry.settled ||
+					(options?.includeUnconfirmedCloud && entry.unconfirmedCloudDraft),
+			)
 		: [];
 }
 
@@ -2269,10 +2312,16 @@ export function resolvePendingSend(identity: string, id: string): void {
  * reloaded, so the very frame the resolution lands on stops answering "still
  * going out" to every reader of `pendingSendForView`.
  */
-export function settlePendingSend(identity: string, id: string): void {
+export function settlePendingSend(
+	identity: string,
+	id: string,
+	unconfirmedCloudDraft?: string,
+): void {
 	const entry = pendingSends.get(identity)?.get(id);
 	if (!entry) return;
 	entry.settled = true;
+	entry.unconfirmedCloudDraft = unconfirmedCloudDraft;
+	entry.cloudSteer = undefined;
 	// Keep the failed row for Edit, but stop protecting it from replacement.
 	if (entry.opening)
 		echoTargets.get(identity)?.((state) =>

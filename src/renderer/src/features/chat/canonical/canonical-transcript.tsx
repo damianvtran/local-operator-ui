@@ -4536,7 +4536,7 @@ function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
 }
 
 const mountKeyOf = (record: TranscriptRecord): string =>
-	record.kind === "tool"
+	record.kind === "tool" || record.kind === "user"
 		? (record.mountKey ?? record.id)
 		: record.kind === "collapsed_segment"
 			? record.firstId
@@ -10340,7 +10340,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		const keepOpeningRow =
 			previous?.session === foldKey &&
 			first?.kind === "user" &&
-			previous.openingEcho === first.id;
+			previous.openingEcho === mountKeyOf(first);
 		arrivalLedger.current = {
 			session: foldKey,
 			stated: foldIdentity.current.session,

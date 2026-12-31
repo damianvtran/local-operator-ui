@@ -239,6 +239,7 @@ function messagesToHistoryEntries(
 function rebuildTranscript(
 	messages: readonly CloudTranscriptMessage[],
 	hasMore: boolean,
+	previous: TranscriptState,
 ): TranscriptState {
 	const transcript = applyHistoryPage(
 		EMPTY_TRANSCRIPT,
@@ -257,6 +258,18 @@ function rebuildTranscript(
 		const at = transcript.index.get(m.tool ? `tool:${m.tool.id}` : m.id);
 		if (at === undefined) continue;
 		const row = records[at];
+		if (row.kind === "user") {
+			// Cloud user entries carry text and a timestamp. Keep the matching
+			// prompt's existing view identity across deltas and history refreshes
+			// without another transcript pass or a permanent id registry.
+			const prior = previous.records[previous.index.get(row.id) ?? -1];
+			if (prior?.kind === "user" && prior.mountKey)
+				records[at] =
+					prior.text === row.text && prior.ts === row.ts
+						? prior
+						: { ...row, mountKey: prior.mountKey };
+			continue;
+		}
 		if (row.kind === "assistant" && (m.streaming || m.callsTools)) {
 			records[at] = {
 				...row,
@@ -396,6 +409,7 @@ export function applyCloudHistoryPageToState(
 		transcript: rebuildTranscript(
 			merged,
 			page.hasMore || (opts.older ? false : state.hasMore),
+			state.transcript,
 		),
 		nextCursor: page.nextCursor,
 		hasMore: page.hasMore,
@@ -646,7 +660,11 @@ export function applyCloudSseFrameToState(
 			state: {
 				...baseState,
 				messages,
-				transcript: rebuildTranscript(messages, state.hasMore),
+				transcript: rebuildTranscript(
+					messages,
+					state.hasMore,
+					state.transcript,
+				),
 				sessionSummary: summary ?? state.sessionSummary,
 				status: status ?? state.status,
 				// Reconnect snapshots can lag a full turn. Preserve the runner's
@@ -704,7 +722,11 @@ export function applyCloudSseFrameToState(
 				transcript:
 					merged === baseState.messages
 						? baseState.transcript
-						: rebuildTranscript(merged, baseState.hasMore),
+						: rebuildTranscript(
+								merged,
+								baseState.hasMore,
+								baseState.transcript,
+							),
 				sessionSummary: summary ?? baseState.sessionSummary,
 				// The relay can attach before the status poll observes startup.
 				// A live projection is sufficient proof that the runner is ready.
@@ -800,7 +822,11 @@ export function applyCloudSseFrameToState(
 			state: {
 				...baseState,
 				messages: nextMessages,
-				transcript: rebuildTranscript(nextMessages, baseState.hasMore),
+				transcript: rebuildTranscript(
+					nextMessages,
+					baseState.hasMore,
+					baseState.transcript,
+				),
 			},
 			action: "applied",
 		};

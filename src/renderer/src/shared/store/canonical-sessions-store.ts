@@ -10,6 +10,7 @@ import type { ChatTarget } from "@shared/api/local-operator/profile-hooks";
 // registry of mounted transcripts, so the store never touches React state and
 // the dependency stays one-way (the hook does not import this store).
 import {
+	type CloudSteerReceipt,
 	discardPendingSends,
 	hasPendingSend,
 	movePendingSendIdentity,
@@ -2902,6 +2903,14 @@ export function resynthesisePendingSend(
 		 * fallback for the classes whose failure came before the seam.
 		 */
 		text: draft.submittedRendered ?? submittedText,
+		// A refused cloud send has a retry row, never an outstanding worker
+		// request. Restoring its text must not restart the wait on remount.
+		settled:
+			identity.startsWith(CLOUD_SESSION_PREFIX) || cloudTargetIsCloud(draft),
+		unconfirmedCloudDraft:
+			draft.admissionAttempted && identity.startsWith(CLOUD_SESSION_PREFIX)
+				? key
+				: undefined,
 		/* The press's clock anchor survives with the row; see `PendingSend`. */
 		submittedAt: draft.submittedAt,
 		...pendingMessageMedia(id, draft.submittedImages, draft.submittedFiles),
@@ -4354,6 +4363,23 @@ export async function admitChatDraft(
 	 * this coalesces with `message_start` instead of duplicating it. See
 	 * `appendPendingUser`.
 	 */
+	// Declared outside the try because the catch needs it to address the row:
+	// `draft` is the pre-send snapshot, so reading `draft.sessionId` there would
+	// miss a session this very call created and leave its row unretractable.
+	let id = sessionId ?? draft.sessionId;
+	const cloudTargetAtStart =
+		cloudTargetIsCloud(draft) ||
+		(typeof id === "string" && id.startsWith(CLOUD_SESSION_PREFIX)) ||
+		(!!id &&
+			isCloudSessionRow(
+				useCanonicalSessionsStore
+					.getState()
+					.sessions.find((r) => r.session_id === id),
+				id,
+			));
+	const cloudSteer: CloudSteerReceipt | undefined = cloudTargetAtStart
+		? { phase: "preparing" }
+		: undefined;
 	const paintIdentity =
 		panelIdentityFor(
 			key.startsWith("draft:") ? key : null,
@@ -4368,6 +4394,7 @@ export async function admitChatDraft(
 			text,
 			...pendingMessageMedia(admissionRequestId, images, files),
 			onPainted: onEchoPainted,
+			cloudSteer,
 		});
 	/*
 	 * Whether the message request was ISSUED - the store's own latch, read at the
@@ -4377,10 +4404,6 @@ export async function admitChatDraft(
 	 * with itself.
 	 */
 	let attempted = replay;
-	// Declared outside the try because the catch needs it to address the row:
-	// `draft` is the pre-send snapshot, so reading `draft.sessionId` there would
-	// miss a session this very call created and leave its row unretractable.
-	let id = sessionId ?? draft.sessionId;
 	/*
 	 * WHICH REQUEST THE FAILURE CAME FROM, and the reason this is recorded rather
 	 * than inferred at the catch.
@@ -4405,17 +4428,8 @@ export async function admitChatDraft(
 	 */
 	let inFlight: "sessions.create" | "sessions.message" | null = null;
 	let admittedOnCreate = false;
+	let missingSteerReply = false;
 	try {
-		const cloudTargetAtStart =
-			cloudTargetIsCloud(draft) ||
-			(typeof id === "string" && id.startsWith(CLOUD_SESSION_PREFIX)) ||
-			(!!id &&
-				isCloudSessionRow(
-					useCanonicalSessionsStore
-						.getState()
-						.sessions.find((r) => r.session_id === id),
-					id,
-				));
 		if (cloudTargetAtStart && images.length > 0) {
 			store.setCloudRefusal(
 				cloudRefusalKey(sessionId, key),
@@ -4439,6 +4453,7 @@ export async function admitChatDraft(
 					text,
 					admittedOnCreate ? admissionRequestId : undefined,
 				);
+				if (admittedOnCreate && cloudSteer) cloudSteer.phase = "accepted";
 			} else {
 				id =
 					(await store.createSession(
@@ -4477,19 +4492,11 @@ export async function admitChatDraft(
 					useCanonicalSessionsStore.getState().error ??
 						t("ui.common.errors.chat_start_simple"),
 				);
-			store.updateDraft(key, { sessionId: id });
-			/*
-			 * THE RE-KEY RIDES THE SAME SYNCHRONOUS BLOCK as the id's own patch,
-			 * and that is a requirement rather than tidiness: the panel keyed on the
-			 * new id mounts on the commit that follows this block, and its first
-			 * frame is seeded from the registry (`seedPendingSends`). Re-keyed after
-			 * an await - or in an effect - the replacement panel would paint an
-			 * empty transcript for a frame and then receive the row through the
-			 * drain, which is the flash the design's J1/J2 forbid. `movePendingSendIdentity`
-			 * is therefore called only from here, between the patch and anything
-			 * that can await.
-			 */
+			// A store subscriber can mount the bound pane synchronously. Move
+			// the user row first so even that first render seeds the same turn,
+			// including while a cloud workspace is still waiting for uploads.
 			if (paintIdentity) movePendingSendIdentity(paintIdentity, id);
+			store.updateDraft(key, { sessionId: id });
 			/*
 			 * PREWARM THE NEW SESSION'S `/events` STREAM IMMEDIATELY ON COLD /
 			 * UNADOPTED CREATE (Fix U4): when `id === liveDraft.warmId`, the pane's
@@ -4659,6 +4666,7 @@ export async function admitChatDraft(
 							cloudUploadAdmissions.delete(upstreamSid);
 					}
 				}
+				if (cloudSteer) cloudSteer.phase = "sending";
 				const steerRes = await cloudBffEnvelope({
 					op: "cloud_sessions.steer",
 					sessionId: upstreamSid,
@@ -4666,7 +4674,25 @@ export async function admitChatDraft(
 					requestId: admissionRequestId,
 				});
 				if (steerRes.status < 200 || steerRes.status >= 300) {
-					throw CloudRefusal.fromResponse(steerRes.status, steerRes.body);
+					const failure = CloudRefusal.fromResponse(
+						steerRes.status,
+						steerRes.body,
+					);
+					// Only the post-upload command can have landed. A transport or
+					// gateway failure cannot establish that the runner refused it.
+					missingSteerReply =
+						steerRes.status === 0 ||
+						steerRes.status === 408 ||
+						steerRes.status === 502 ||
+						steerRes.status === 504 ||
+						(steerRes.status >= 500 && !failure.code);
+					// An explicit refusal outranks a provisional text match. A
+					// lost transport reply can still be confirmed by that echo.
+					if (!missingSteerReply || !cloudSteer?.candidate) throw failure;
+				}
+				if (cloudSteer) {
+					cloudSteer.phase = "accepted";
+					cloudSteer.candidate?.accept();
 				}
 			}
 			// Durable acceptance into `cloud_session_commands` (unique request_id dedup).
@@ -4938,10 +4964,7 @@ export async function admitChatDraft(
 			const phase = inFlight === "sessions.create" ? "create" : "steer";
 			const liveBoundId =
 				id ?? useCanonicalSessionsStore.getState().drafts[key]?.sessionId;
-			// A refused cloud send never gets a runner echo. Revoke its
-			// optimistic claim so the pane cannot stay in "waiting" on retry.
 			const identity = liveBoundId ?? paintIdentity;
-			if (identity) retractLocalEcho(identity, admissionRequestId);
 			const view = cloudRefusalView(error, {
 				phase,
 				sessionStatus: liveBoundId
@@ -4952,6 +4975,7 @@ export async function admitChatDraft(
 			// `session_deleting` (and other silent outcomes) paint NO banner/body and
 			// trigger only a quiet summary refetch (RFC §7.4 L570).
 			if (view.silent) {
+				if (identity) retractLocalEcho(identity, admissionRequestId);
 				store.setCloudRefusal(cloudRefusalKey(liveBoundId ?? null, key), null);
 				store.updateDraft(key, {
 					pending: false,
@@ -4964,6 +4988,14 @@ export async function admitChatDraft(
 				void quietRefetchCloudSummary(liveBoundId);
 				return null;
 			}
+			// Keep the existing prompt idle for Send again / Edit. Only a
+			// missing command reply can still be resolved by a runner echo.
+			if (identity)
+				settlePendingSend(
+					identity,
+					admissionRequestId,
+					missingSteerReply ? key : undefined,
+				);
 			store.setCloudRefusal(cloudRefusalKey(liveBoundId ?? null, key), view);
 			const localised =
 				view.nextWakeOnly === true
@@ -4971,9 +5003,7 @@ export async function admitChatDraft(
 					: view.body;
 			store.updateDraft(key, {
 				pending: false,
-				// Proven non-admission on coded cloud refusals (P3 undoes queued command on
-				// refusal, create refusals start nothing): allow immediate retry.
-				admissionAttempted: false,
+				admissionAttempted: missingSteerReply,
 				errorCode: undefined,
 				errorUpdating: undefined,
 				error: localised,
@@ -7562,6 +7592,30 @@ export function cloudRefusalKey(
 	return `session:${sessionId ?? ""}`; // i18n: ignore internal lookup key namespace, never rendered
 }
 
+/** A runner echo can beat the HTTP result or follow a lost reply. A draft
+ * key may already hold the next press, so retire only the original claim. */
+export function confirmCloudEcho(
+	sessionId: string,
+	requestId: string,
+	key?: string,
+) {
+	if (!confirmedAdmissions.has(requestId)) confirmDurableAdmission(requestId);
+	if (!key) return;
+	const store = useCanonicalSessionsStore.getState();
+	const draft = store.drafts[key];
+	if (
+		!draft?.admissionAttempted ||
+		draft.pending ||
+		draft.admissionRequestId !== requestId ||
+		composerIdentityFor(key, draft.sessionId) !== sessionId
+	)
+		return;
+	store.setCloudRefusal(cloudRefusalKey(sessionId, key), null);
+	useConversationInputStore.getState().reconcileDelivered(sessionId);
+	void adoptPendingConsole(key, sessionId);
+	store.finishDraft(key, sessionId);
+}
+
 /** Project a server cloud summary into the canonical sidebar row shape (§7.2). */
 export function cloudSummaryToCanonicalRow(
 	summary: CloudSessionSummary,
@@ -7894,17 +7948,10 @@ async function createCloudSessionForDraft(
 			session_id: rawSid,
 			compute_mode: mode,
 		}) ?? fallbackSummary;
-	const canonicalId = summary.canonicalId;
-	// Bind the session on the draft IMMEDIATELY after create resolves (before the
-	// cold-start readiness poll or any upload). If an upload later fails, the draft
-	// still points at the live billing session instead of orphaning it (B3).
+	// The caller binds this id once, together with the pending user row,
+	// before waiting for readiness or uploading. A retry keeps that session.
 	useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
-	useCanonicalSessionsStore
-		.getState()
-		.updateDraft(draft.key, { sessionId: canonicalId });
-	// Return now so the draft identity and pending echo move together.
-	// The send path drains any staged uploads before it issues the first steer.
-	return canonicalId;
+	return summary.canonicalId;
 }
 
 function fallbackSummaryWireFields(summary: CloudSessionSummary) {
