@@ -171,6 +171,7 @@ import {
 	type CloudComputeTarget,
 	CloudRefusal,
 	type CloudSessionSummary,
+	DESKTOP_CLOUD_DEFAULT_MODE,
 	PREFERRED_CLOUD_MODE_STORAGE_KEY,
 	cloudCanonicalSessionId,
 	cloudUpstreamSessionId,
@@ -6852,6 +6853,7 @@ export type CanonicalSessionsState = {
 		key: string,
 		target: CloudComputeTarget | null,
 	) => void;
+	cloudPreferenceAccountId: string | null;
 	preferredCloudMode: CloudComputeMode;
 	setPreferredCloudMode: (mode: CloudComputeMode) => void;
 	cloudCatalogueEnabled: boolean;
@@ -7580,23 +7582,45 @@ function restoreRetiredDraftPayload(
 		});
 }
 
-function readPreferredCloudMode(): CloudComputeMode {
-	try {
-		const raw = globalThis.localStorage?.getItem(
-			PREFERRED_CLOUD_MODE_STORAGE_KEY,
-		);
-		return raw === "fast" ? "fast" : "cheap";
-	} catch {
-		return "cheap";
-	}
+// The catalogue token includes a credential epoch; preferences must survive both
+// reauthentication and desktop upgrades, so only the verified account id belongs
+// in the key. Never read or adopt a preference while identity is unresolved.
+function cloudModeKey(accountId: string): string {
+	return `${PREFERRED_CLOUD_MODE_STORAGE_KEY}:${accountId}`;
 }
 
-function persistPreferredCloudMode(mode: CloudComputeMode): void {
+// A quota refusal must neither upgrade a saved Cheap choice nor let a second
+// account adopt it while the legacy key is still on disk.
+let legacyCloudModeOwner: string | null = null;
+
+function readPreferredCloudMode(accountId: string | null): CloudComputeMode {
+	if (!accountId) return DESKTOP_CLOUD_DEFAULT_MODE;
 	try {
-		globalThis.localStorage?.setItem(PREFERRED_CLOUD_MODE_STORAGE_KEY, mode);
+		const storage = globalThis.localStorage;
+		const key = cloudModeKey(accountId);
+		const saved = storage?.getItem(key);
+		if (saved === "cheap" || saved === "fast") return saved;
+
+		// Older builds had a single device preference with no account metadata.
+		// Adopt it once, for the first confirmed profile, not as a fallback on
+		// every subsequent account. Don't stamp the first-use default as a choice.
+		if (legacyCloudModeOwner && legacyCloudModeOwner !== accountId)
+			return DESKTOP_CLOUD_DEFAULT_MODE;
+		const legacy = storage?.getItem(PREFERRED_CLOUD_MODE_STORAGE_KEY);
+		if (legacy === "cheap" || legacy === "fast") {
+			legacyCloudModeOwner = accountId;
+			try {
+				storage.setItem(key, legacy);
+				storage.removeItem(PREFERRED_CLOUD_MODE_STORAGE_KEY);
+			} catch {
+				// Retry migration the next time this account signs in.
+			}
+			return legacy;
+		}
 	} catch {
-		// Non-fatal: private-mode storage refusal leaves in-memory preference working.
+		// Private-mode storage can refuse even a read.
 	}
+	return DESKTOP_CLOUD_DEFAULT_MODE;
 }
 
 /** Stable key for pane-scoped cloud refusal state. */
@@ -7736,7 +7760,11 @@ export function mergeCloudCatalogueRows(
 
 /** Invalidate private state synchronously, before the next profile or stream can
  * render. A refusal also changes generation, even when the credential did not. */
-export function resetCloudAccess(owner: string | null, enabled: boolean): void {
+export function resetCloudAccess(
+	owner: string | null,
+	enabled: boolean,
+	accountId: string | null = null,
+): void {
 	const state = useCanonicalSessionsStore.getState();
 	if (
 		state.cloudCatalogueOwner === owner &&
@@ -7767,6 +7795,11 @@ export function resetCloudAccess(owner: string | null, enabled: boolean): void {
 	useCanonicalSessionsStore.setState({
 		...mergeCloudCatalogueRows(state.sessions, [], { capacityEnabled: false }),
 		cloudCatalogueOwner: owner,
+		// A capacity refusal can fence the same session without changing account.
+		...(state.cloudCatalogueOwner !== owner && {
+			cloudPreferenceAccountId: accountId,
+			preferredCloudMode: readPreferredCloudMode(accountId),
+		}),
 		cloudCatalogueEnabled: enabled,
 		cloudCatalogueDedicated: false,
 		cloudAccessGeneration: state.cloudAccessGeneration + 1,
@@ -9230,7 +9263,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			statusUnavailable: [],
 			archiveFacts: {},
 			placementFacts: {},
-			preferredCloudMode: readPreferredCloudMode(),
+			cloudPreferenceAccountId: null,
+			preferredCloudMode: DESKTOP_CLOUD_DEFAULT_MODE,
 			cloudCatalogueEnabled: true,
 			cloudCatalogueOwner: null,
 			cloudAccessGeneration: 0,
@@ -11656,11 +11690,17 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						? {}
 						: { createRequestId: crypto.randomUUID() }),
 				});
-				if (nextTarget?.kind === "cloud")
-					get().setPreferredCloudMode(nextTarget.mode);
 			},
+			// Binding a draft (including a one-off or a retry) is not a preference
+			// edit. Only Settings and explicit Compute choices call this action.
 			setPreferredCloudMode: (mode) => {
-				persistPreferredCloudMode(mode);
+				const accountId = get().cloudPreferenceAccountId;
+				if (!accountId) return;
+				try {
+					globalThis.localStorage?.setItem(cloudModeKey(accountId), mode);
+				} catch {
+					// Keep the current choice usable even if persistence is blocked.
+				}
 				set({ preferredCloudMode: mode });
 			},
 			settleCloudCatalogue: (summaries, options) => {

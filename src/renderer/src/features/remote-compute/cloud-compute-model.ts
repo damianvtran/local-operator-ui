@@ -21,7 +21,7 @@ import {
 } from "../../shared/cloud-types";
 import type { CloudUploadItem } from "./cloud-upload-queue";
 
-export const DESKTOP_CLOUD_DEFAULT_MODE: CloudComputeMode = "cheap";
+export { DESKTOP_CLOUD_DEFAULT_MODE } from "../../shared/cloud-types";
 
 export function cloudModeLabel(mode: CloudComputeMode): string {
 	return mode === "cheap"

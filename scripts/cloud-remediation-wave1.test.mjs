@@ -222,6 +222,71 @@ async function eventually(check) {
 	}
 }
 
+for (const legacy of [null, "cheap", "fast", "invalid"]) {
+	test(`Cloud preference: migrate ${legacy} once, isolate accounts and restore on reauthentication`, async (t) => {
+		const key = "lop.preferredCloudMode";
+		if (legacy !== null) localStorage.setItem(key, legacy);
+		t.after(() => {
+			for (const name of [key, `${key}:a`, `${key}:b`])
+				localStorage.removeItem(name);
+		});
+		const { client, store, signIn } = await mountCatalogue(t, () => ({
+			body: { sessions: [] },
+		}));
+		const preferred = () => store.getState().preferredCloudMode;
+		assert.equal(preferred(), legacy === "cheap" ? "cheap" : "fast");
+		if (legacy === "cheap" || legacy === "fast") {
+			assert.equal(localStorage.getItem(key), null);
+			assert.equal(localStorage.getItem(`${key}:a`), legacy);
+		} else {
+			assert.equal(localStorage.getItem(`${key}:a`), null);
+		}
+		store.getState().setPreferredCloudMode("cheap");
+		const draft = "draft:test-once";
+		seedCloudDraft(draft);
+		store
+			.getState()
+			.setDraftComputeTarget(draft, { kind: "cloud", mode: "fast" });
+		assert.equal(
+			preferred(),
+			"cheap",
+			"a one-off target is not a preference edit",
+		);
+		m.beginRadientAuthorityTransition(client);
+		assert.equal(preferred(), "fast");
+		store.getState().setPreferredCloudMode("cheap");
+		assert.equal(preferred(), "fast", "unresolved identity cannot save");
+		signIn("b");
+		assert.equal(preferred(), "fast");
+		store.getState().setPreferredCloudMode("fast");
+		signIn("a");
+		assert.equal(preferred(), "cheap");
+		signIn("b");
+		assert.equal(preferred(), "fast");
+		assert.equal(localStorage.getItem(`${key}:b`), "fast");
+	});
+}
+
+test("an upgrade with read-only storage keeps Cheap without handing it to the next account", async (t) => {
+	const key = "lop.preferredCloudMode";
+	localStorage.setItem(key, "cheap");
+	t.after(() => localStorage.removeItem(key));
+	const proto = Object.getPrototypeOf(localStorage);
+	const set = proto.setItem;
+	t.mock.method(proto, "setItem", function (name, value) {
+		if (name.startsWith(`${key}:`)) throw new Error("quota");
+		return set.call(this, name, value);
+	});
+	const { store, signIn } = await mountCatalogue(t, () => ({
+		body: { sessions: [] },
+	}));
+	assert.equal(store.getState().preferredCloudMode, "cheap");
+	signIn("b");
+	assert.equal(store.getState().preferredCloudMode, "fast");
+	signIn("a");
+	assert.equal(store.getState().preferredCloudMode, "cheap");
+});
+
 test("catalogue follows creation cursors for old active rows without duplicating local or peer rows", async (t) => {
 	const { store, requests, devices } = await mountCatalogue(
 		t,
@@ -1045,6 +1110,26 @@ async function admitWithOpeningEcho(key, text) {
 	}
 }
 
+test("first use sends Fast explicitly and does not switch tiers or retry a billing refusal", async () => {
+	const key = "draft:first-cloud-choice";
+	const store = m.useCanonicalSessionsStore;
+	seedCloudDraft(key, { computeTarget: null });
+	const state = store.getState();
+	assert.equal(state.preferredCloudMode, "fast");
+	state.setDraftComputeTarget(key, {
+		kind: "cloud",
+		mode: state.preferredCloudMode,
+	});
+	const writes = [];
+	currentHandler = async (req) => {
+		if (req.method === "POST") writes.push([req.url, req.body.compute_mode]);
+		return { status: 402, body: { code: "insufficient_credits" } };
+	};
+	assert.equal(await m.admitChatDraft(key, sendInput("Review test")), null);
+	assert.deepEqual(writes, [["/v1/desktop/cloud-sessions", "fast"]]);
+	assert.equal(store.getState().drafts[key].computeTarget.mode, "fast");
+});
+
 test("a new text-only cloud turn is named and queued once, in the create request", async () => {
 	const key = "draft:create-with-prompt";
 	seedCloudDraft(key);
@@ -1073,6 +1158,7 @@ test("a new text-only cloud turn is named and queued once, in the create request
 	);
 	assert.equal(writes[0].url, "/v1/desktop/cloud-sessions");
 	assert.equal(writes[0].body.prompt, prompt);
+	assert.equal(writes[0].body.compute_mode, draft.computeTarget.mode);
 	assert.equal(writes[0].body.client_request_id, draft.admissionRequestId);
 	assert.equal(writes[0].body.idempotency_key, draft.createRequestId);
 	assert.equal(

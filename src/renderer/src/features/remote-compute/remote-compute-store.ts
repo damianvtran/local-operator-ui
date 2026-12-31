@@ -817,16 +817,15 @@ export function useCloudCatalogueSync(): void {
 	// Fence the independent Zustand cache synchronously, including A -> B -> A.
 	useLayoutEffect(() => {
 		const sync = () => {
-			const owner = observedRadientAuthority(client).accountId
-				? radientAuthoritySnapshot(client)
-				: null;
+			const { accountId } = observedRadientAuthority(client);
+			const owner = accountId ? radientAuthoritySnapshot(client) : null;
 			const st = useCanonicalSessionsStore.getState();
 			if (
 				st.cloudCatalogueOwner === owner &&
 				(owner || !st.cloudCatalogueEnabled)
 			)
 				return;
-			resetCloudAccess(owner, !!owner);
+			resetCloudAccess(owner, !!owner, accountId);
 			if (st.cloudCatalogueOwner) {
 				client.removeQueries({
 					queryKey: ["desktop", "sessions", "search"],

@@ -5,7 +5,6 @@ import {
 	cloudUpstreamSessionId,
 } from "@shared/cloud-types";
 import {
-	Badge,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuPortal,
@@ -55,6 +54,9 @@ function useCloudRoutePush(): (to: string) => void {
 	);
 }
 
+// Reserve one logical icon slot for all actions; margins would shrink the hit area.
+const cloudRowInset = "ps-8.5"; // px-2 + size-4 + gap-2.5
+
 export const CloudComputeRow: FC<{
 	view: CloudRowView;
 	onSelect: (event: Event) => void;
@@ -65,9 +67,10 @@ export const CloudComputeRow: FC<{
 			data-radient-cloud-row={view.kind}
 			aria-disabled={view.disabled || undefined}
 			aria-busy={view.ariaBusy || undefined}
-			aria-label={view.sentence}
+			aria-label={[view.sentence, view.rateText].filter(Boolean).join(" ")}
 			className={cn(
-				"flex items-start gap-2.5 py-1.5",
+				cloudRowInset,
+				"items-start",
 				view.disabled
 					? "cursor-not-allowed text-ink-muted focus:bg-transparent"
 					: "",
@@ -82,22 +85,22 @@ export const CloudComputeRow: FC<{
 		>
 			<Cloud
 				aria-hidden="true"
-				className="mt-0.5 size-4 shrink-0 text-ink-dim"
+				className="absolute start-2 mt-0.5 size-4 text-ink-dim"
 			/>
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<span className="truncate text-body-sm text-ink">{view.label}</span>
-				<span className="truncate text-meta text-ink-muted">{view.status}</span>
+				<div className="flex flex-wrap items-center gap-x-2">
+					<span className="text-body-sm text-ink">{view.label}</span>
+					{view.current ? (
+						<Check aria-hidden="true" className="text-ink-dim" />
+					) : null}
+					{view.rateText ? (
+						<span className="ms-auto text-meta text-ink-dim">
+							{view.rateText}
+						</span>
+					) : null}
+				</div>
+				<span className="text-meta text-ink-muted">{view.status}</span>
 			</div>
-			{view.current ? (
-				<Check
-					aria-hidden="true"
-					className="ms-auto mt-0.5 size-3.5 shrink-0 text-ink-dim"
-				/>
-			) : view.rateText ? (
-				<span className="ms-auto mt-0.5 shrink-0 text-meta text-ink-dim">
-					{view.rateText}
-				</span>
-			) : null}
 		</DropdownMenuItem>
 	);
 };
@@ -108,6 +111,7 @@ export const SpeedChoices: FC<{
 	capacity: CloudCapacity | null | undefined;
 	onSelectMode: (mode: CloudComputeMode) => void;
 }> = ({ radio, value, capacity, onSelectMode }) => {
+	const locale = useI18nLocale();
 	const modes: readonly CloudComputeMode[] = ["cheap", "fast"];
 	if (radio) {
 		return (
@@ -118,7 +122,9 @@ export const SpeedChoices: FC<{
 				}}
 			>
 				{modes.map((mode) => {
-					const rateLabel = cloudModeRateLabel(mode, capacity);
+					const rateLabel = capacity
+						? cloudModeRateLabel(mode, capacity, locale)
+						: null;
 					return (
 						<DropdownMenuRadioItem
 							key={mode}
@@ -127,13 +133,8 @@ export const SpeedChoices: FC<{
 							className="items-start py-1.5 [&>span:first-child]:top-2"
 						>
 							<div className="flex flex-col gap-0.5">
-								<span className="flex items-center gap-2 text-body-sm text-ink">
+								<span className="text-body-sm text-ink">
 									{cloudModeLabel(mode)}
-									{mode === "cheap" ? (
-										<Badge variant="neutral" className="text-meta-sm">
-											{t("ui.chat.cloud_session.tier.recommended")}
-										</Badge>
-									) : null}
 								</span>
 								{rateLabel ? (
 									<span className="text-meta text-ink-muted">{rateLabel}</span>
@@ -148,7 +149,9 @@ export const SpeedChoices: FC<{
 	return (
 		<>
 			{modes.map((mode) => {
-				const rateLabel = cloudModeRateLabel(mode, capacity);
+				const rateLabel = capacity
+					? cloudModeRateLabel(mode, capacity, locale)
+					: null;
 				return (
 					<DropdownMenuItem
 						key={mode}
@@ -198,16 +201,18 @@ export const CloudComputeSpeedSub: FC<{
 		nextWake;
 	return (
 		<DropdownMenuSub>
-			<DropdownMenuSubTrigger
-				data-cloud-speed-sub=""
-				className="ms-4 flex items-center text-body-sm text-ink"
-			>
+			<DropdownMenuSubTrigger data-cloud-speed-sub="" className={cloudRowInset}>
 				{nextWake
 					? t("ui.chat.cloud_session.compute.next_wake")
 					: t("ui.chat.cloud_session.compute.label")}
+				{radio && !nextWake ? (
+					<span className="flex-1 text-end text-meta text-ink-muted">
+						{cloudModeLabel(preferredMode)}
+					</span>
+				) : null}
 			</DropdownMenuSubTrigger>
 			<DropdownMenuPortal>
-				<DropdownMenuSubContent className="w-64 p-1">
+				<DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 overflow-y-auto p-1">
 					<DropdownMenuLabel className="text-meta text-ink-dim">
 						{nextWake
 							? t("ui.chat.cloud_session.compute.next_wake")
@@ -224,6 +229,9 @@ export const CloudComputeSpeedSub: FC<{
 							{t("ui.chat.cloud_session.compute.default_hint")}
 						</DropdownMenuLabel>
 					) : null}
+					<DropdownMenuLabel className="text-meta text-ink-muted">
+						{t("ui.chat.cloud_session.tier.billing_note")}
+					</DropdownMenuLabel>
 				</DropdownMenuSubContent>
 			</DropdownMenuPortal>
 		</DropdownMenuSub>
@@ -283,7 +291,7 @@ export const CloudComputeSection: FC<{
 		placement.kind === "cloud-draft"
 			? placement.mode
 			: placement.kind === "cloud"
-				? (liveComputeMode ?? preferredCloudMode)
+				? (liveComputeMode ?? "cheap")
 				: preferredCloudMode;
 
 	const view = useMemo(
@@ -334,7 +342,7 @@ export const CloudComputeSection: FC<{
 				const key = draftKey ?? st.stageDraft(undefined, true);
 				st.setDraftComputeTarget(key, {
 					kind: "cloud",
-					mode: preferredCloudMode,
+					mode: preferredMode,
 				});
 				handOff.handOff(() => onComposerFocus?.());
 				handOff.close();
@@ -342,7 +350,7 @@ export const CloudComputeSection: FC<{
 			}
 			case "new-draft":
 				event.preventDefault();
-				openNewCloudDraft(preferredCloudMode);
+				openNewCloudDraft(preferredMode);
 				break;
 			default:
 				// Current live cloud row: keep menu open for the speed submenu.
@@ -359,9 +367,9 @@ export const CloudComputeSection: FC<{
 		switch (intent.kind) {
 			case "update-draft-mode":
 				if (draftKey) {
-					useCanonicalSessionsStore
-						.getState()
-						.setDraftComputeTarget(draftKey, { kind: "cloud", mode });
+					const st = useCanonicalSessionsStore.getState();
+					st.setDraftComputeTarget(draftKey, { kind: "cloud", mode });
+					st.setPreferredCloudMode(mode);
 				}
 				break;
 			case "save-default-only":
@@ -404,7 +412,7 @@ export const CloudComputeSection: FC<{
 			{onOpenRunOnce && isAuthenticated ? (
 				<DropdownMenuItem
 					data-radient-run-once=""
-					className="pl-[30px] text-meta text-ink-muted"
+					className={cn(cloudRowInset, "text-ink-muted")}
 					onSelect={(event) => {
 						event.preventDefault();
 						handOff.handOff(() => onOpenRunOnce());

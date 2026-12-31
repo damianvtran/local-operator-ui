@@ -24,6 +24,9 @@
 
 export type CloudComputeMode = "cheap" | "fast";
 
+/** New desktop choices only. Never reinterpret an existing session's wire mode. */
+export const DESKTOP_CLOUD_DEFAULT_MODE: CloudComputeMode = "fast";
+
 export type CloudComputeTarget = {
 	kind: "cloud";
 	mode: CloudComputeMode;

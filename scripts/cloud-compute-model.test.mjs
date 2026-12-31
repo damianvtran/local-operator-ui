@@ -93,8 +93,43 @@ const CAP = m.normalizeCloudCapacity({
 	},
 });
 
-test("desktop default mode is cheap and labels are Cheaper / Faster", () => {
-	assert.equal(m.DESKTOP_CLOUD_DEFAULT_MODE, "cheap");
+test("desktop first-use mode is fast and labels are Cheaper / Faster", () => {
+	assert.equal(m.DESKTOP_CLOUD_DEFAULT_MODE, "fast");
+	const row = (capacity) =>
+		m.radientCloudRowView({
+			signedIn: true,
+			placementKind: "draft",
+			preferredMode: m.DESKTOP_CLOUD_DEFAULT_MODE,
+			capacity,
+		});
+	assert.equal(row(CAP).rateText, "$0.13/hr");
+	assert.equal(
+		row({
+			...CAP,
+			modes: {
+				...CAP.modes,
+				fast: {
+					...CAP.modes.fast,
+					displayPrice: "$0.19",
+				},
+			},
+		}).rateText,
+		"$0.19/hr",
+	);
+	assert.equal(
+		row({
+			...CAP,
+			modes: {
+				...CAP.modes,
+				fast: {
+					...CAP.modes.fast,
+					displayPrice: null,
+					priceUsdPerHour: null,
+				},
+			},
+		}).rateText,
+		null,
+	);
 	assert.equal(m.cloudModeLabel("cheap"), "Cheaper");
 	assert.equal(m.cloudModeLabel("fast"), "Faster");
 });
