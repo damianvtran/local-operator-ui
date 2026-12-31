@@ -132,6 +132,8 @@ import {
 	sendDesktopDiagnostics,
 	subscribeDesktopStream,
 } from "@shared/api/local-operator/desktop-api";
+import { recordedStreamCapabilityFlags } from "@shared/api/local-operator/desktop-stream-capabilities";
+import { peekPrewarmedSnapshot } from "@shared/api/local-operator/stream-prewarm-seam";
 import { useAsideStore } from "@shared/store/aside-store";
 /*
  * Read at APPLY TIME rather than subscribed to (U7): the stopped-turn fact is
@@ -262,6 +264,12 @@ import {
 	streamFailureNotice,
 } from "../../features/chat/canonical/session-failure-notice";
 /* The child-pulse rule (§ 5.3): the event set, the id rule and the bump. */
+import {
+	type PrewarmedSnapshotSeed,
+	buildPrewarmedSnapshotSeed,
+	parsePrewarmedSnapshotFrame,
+	prewarmedSnapshotCovered,
+} from "./prewarmed-snapshot-seed";
 import { applySubagentPulse, seedSubagentPulses } from "./subagent-pulse";
 
 /**
@@ -3412,11 +3420,92 @@ export function useCanonicalSessionStream(
 			? readCompatiblePaint(sessionId, currentProjection())
 			: null;
 	}
+	/*
+	 * THE PREWARMED SNAPSHOT, WHEN THIS MOUNT CAN START FROM ONE.
+	 *
+	 * A conversation switch used to pay two commits: the paint-seeded mount, then
+	 * the prewarmed stream's snapshot fold one microtask + rAF later (`routed` /
+	 * `content` fire on that second commit - the tail the open receipt measures).
+	 * A prewarm opened on hover (or at the click) usually holds its `open` +
+	 * `snapshot` before React commits the switch; reading that buffered snapshot
+	 * HERE lets the initial state BE the snapshot's state, so the first commit is
+	 * the one the trace sees. The replay still runs: its snapshot frame is
+	 * recognised as covered by the seed cursor (`prewarmedSnapshotCovered`) and
+	 * keeps only the bookkeeping the fold would have done, so there is no second
+	 * setState for it.
+	 *
+	 * Fails closed at every step: no prewarm, a prewarm `takePrewarmedStream`
+	 * would refuse (negotiation or cursor mismatch), a delta-resume prewarm, a
+	 * cold/attaching/empty/unverified snapshot, or a buffer with state-bearing
+	 * frames before the snapshot all leave today's paint-seed + replay path.
+	 */
+	const readPrewarmSnapshotSeed = useCallback(
+		(targetSessionId: string): PrewarmedSnapshotSeed | null => {
+			const peek = peekPrewarmedSnapshot(targetSessionId);
+			if (peek === null) return null;
+			if (peek.deltaResume === true) return null;
+			const capabilities = recordedStreamCapabilityFlags();
+			const condensed = condensedQueryArgs();
+			const inlineUi =
+				inlineUiRef.current === true && capabilities?.inlineUi === true;
+			const wanted = {
+				inlineUi,
+				inlineUiProviderLogin:
+					inlineUi &&
+					inlineUiProviderLoginRef.current === true &&
+					capabilities?.inlineUiProviderLogin === true,
+				openFrame: openFrameRef.current === true,
+				journalOrder: journalOrderRef.current === true,
+				peerJournalSource: peerDeclarable(),
+				condensed: condensed.condensed === true,
+				displayMode: condensed.displayMode ?? "by-turn",
+				hideCrossSession: condensed.hideCrossSession === true,
+			};
+			const held = peek.negotiation;
+			if (
+				wanted.inlineUi !== held.inlineUi ||
+				wanted.inlineUiProviderLogin !== held.inlineUiProviderLogin ||
+				wanted.openFrame !== held.openFrame ||
+				wanted.journalOrder !== held.journalOrder ||
+				wanted.peerJournalSource !== held.peerJournalSource ||
+				wanted.condensed !== held.condensed ||
+				(wanted.condensed &&
+					(wanted.displayMode !== held.displayMode ||
+						wanted.hideCrossSession !== held.hideCrossSession))
+			)
+				return null;
+			// The cursor this pane's first connect() will send is the paint cache's,
+			// so the held prewarm is adopted only if its own request cursor matches.
+			const resume = readPaintCursor(seedPaintRef.current ?? null);
+			if ((resume?.epoch ?? undefined) !== peek.epoch) return null;
+			if ((resume?.afterSeq ?? undefined) !== peek.afterSeq) return null;
+			const frame = parsePrewarmedSnapshotFrame(targetSessionId, peek.data);
+			if (frame === null) return null;
+			return buildPrewarmedSnapshotSeed({
+				sessionId: targetSessionId,
+				frame,
+				projection: currentProjection(),
+				baseTranscript: seedPaintRef.current?.transcript ?? EMPTY_TRANSCRIPT,
+			});
+		},
+		[condensedQueryArgs, currentProjection, peerDeclarable],
+	);
+	const prewarmSnapshotSeedRef = useRef<
+		PrewarmedSnapshotSeed | null | undefined
+	>(undefined);
+	if (prewarmSnapshotSeedRef.current === undefined) {
+		prewarmSnapshotSeedRef.current =
+			enabled && sessionId ? readPrewarmSnapshotSeed(sessionId) : null;
+	}
+	/** The mount whose initial state already IS the prewarmed snapshot. */
+	const seededSnapshotMountRef = useRef(prewarmSnapshotSeedRef.current != null);
 	// Undefined precedes any journal page; null means a mix we cannot attest to.
 	const paintProjectionRef = useRef<HistoryProjection | null | undefined>(
 		seedPaintRef.current?.projection,
 	);
-	const paintCursorProvenRef = useRef(seedPaintRef.current !== null);
+	const paintCursorProvenRef = useRef(
+		seedPaintRef.current !== null || prewarmSnapshotSeedRef.current !== null,
+	);
 	const noteMergedProjection = useCallback(
 		(projection: HistoryProjection | null) => {
 			const held = paintProjectionRef.current;
@@ -3430,7 +3519,9 @@ export function useCanonicalSessionStream(
 			enabled && sessionId
 				? paintSeed(sessionId, seedPaintRef.current ?? null)
 				: null;
-		return {
+		const snapshotSeed =
+			enabled && sessionId ? (prewarmSnapshotSeedRef.current ?? null) : null;
+		const base: CanonicalSessionView = {
 			status: "connecting",
 			verifiedSessionId: null,
 			frontend: null,
@@ -3523,6 +3614,43 @@ export function useCanonicalSessionStream(
 			// No walk of this mount has been dispatched yet; the first read raises
 			// this, and its exit lowers it again.
 			historyReadPending: false,
+		};
+		if (snapshotSeed === null) return base;
+		/*
+		 * THE PREWARMED SNAPSHOT IS THE INITIAL STATE (see
+		 * `readPrewarmSnapshotSeed`): the fields below are the ones the flush's
+		 * snapshot arm publishes on its commit, so the first commit already IS the
+		 * state the replay's snapshot frame would have produced - and the covered
+		 * snapshot arm then folds nothing, leaving that commit as the only one.
+		 * `heldFrontend` follows `frontend` as the flush's own tail does.
+		 */
+		return {
+			...base,
+			status: "live",
+			verifiedSessionId: snapshotSeed.verifiedSessionId,
+			frontend: snapshotSeed.frontend,
+			heldFrontend: snapshotSeed.frontend,
+			// The readings are the owner's own snapshot now, not a cached display
+			// copy: the cache's sanitized frontend is retired exactly as the
+			// snapshot arm retires it.
+			cachedFrontend: null,
+			contextCarried: false,
+			history: snapshotSeed.history,
+			cold: snapshotSeed.cold,
+			attaching: snapshotSeed.attaching,
+			ownerEpoch: snapshotSeed.ownerEpoch,
+			receipt: snapshotSeed.cursor,
+			subagentPulses: snapshotSeed.subagentPulses,
+			transcript: identity
+				? seedPendingSends(identity, snapshotSeed.transcript)
+				: snapshotSeed.transcript,
+			stale: false,
+			paintScroll: null,
+			paintBusy: false,
+			paintComplete: null,
+			cachedOpenFrame: null,
+			cachedHasMore: false,
+			hydrated: snapshotSeed.hydrated,
 		};
 	});
 
@@ -3781,7 +3909,9 @@ export function useCanonicalSessionStream(
 	 * running stops where the durable rows end instead of paging to the walk's
 	 * bound.
 	 */
-	const receiptRef = useRef<{ epoch: string; seq: number } | null>(null);
+	const receiptRef = useRef<{ epoch: string; seq: number } | null>(
+		prewarmSnapshotSeedRef.current?.cursor ?? null,
+	);
 	const initialCursorRef = useRef<
 		| { epoch: string; afterSeq: number; deltaResume?: boolean }
 		| null
@@ -3956,6 +4086,14 @@ export function useCanonicalSessionStream(
 		 * only for frames accepted by this guard.
 		 */
 		let acceptedReceipt: { epoch: string; seq: number } | null = null;
+		/*
+		 * The seed cursor of the prewarmed snapshot this visit mounted from, armed
+		 * ONLY when the subscription ADOPTED that prewarm: the covered-snapshot
+		 * frame guard below may skip a frame only for the connection the seed's
+		 * state came from, never for a later stream that opened its own connection.
+		 * Cleared at every `connect()` and set by the adoption decision.
+		 */
+		let adoptedSeedCursor: DesktopStreamCursor | null = null;
 		let askReplayCutoff: (DesktopStreamCursor & { connection: number }) | null =
 			null;
 		const askIngress = new WeakMap<
@@ -5949,7 +6087,10 @@ export function useCanonicalSessionStream(
 							acceptedReceipt =
 								isDeltaResumeOpen && seedCursorRef.current !== null
 									? { epoch: frame.epoch, seq: seedCursorRef.current.afterSeq }
-									: null;
+									: adoptedSeedCursor !== null &&
+											adoptedSeedCursor.epoch === frame.epoch
+										? adoptedSeedCursor
+										: null;
 						}
 					} else if ("seq" in frame) {
 						// `"seq" in frame` is what narrows away the two cursor-less
@@ -6187,6 +6328,102 @@ export function useCanonicalSessionStream(
 							cachedOpenFrame: null,
 							cachedHasMore: false,
 						};
+					}
+					/*
+					 * THE PREWARMED SNAPSHOT THIS MOUNT SEEDED FROM, REPLAYED.
+					 *
+					 * The pane's initial state already IS this snapshot
+					 * (`readPrewarmSnapshotSeed` + `PrewarmedSnapshotSeed`): the rows
+					 * were folded and `frontend` published in the mount commit, so the
+					 * ordinary snapshot arm below - which exists to turn a replay into
+					 * exactly that state - must not fold it again (that second setState
+					 * is the extra commit and paint the open receipt measured). Only the
+					 * bookkeeping that is NOT view state is kept, mirroring the arm:
+					 * projection/cursor proofs, diff bindings, replay-born and page-born
+					 * marks, held-send resolution, the settle/echo triggers and the cold
+					 * flags. The frame guard above has already advanced `acceptedReceipt`
+					 * and `receiptRef` to this cursor (armed from the adoption decision),
+					 * and a same-epoch snapshot at or below the seed cursor is the state
+					 * the seed already holds.
+					 */
+					if (
+						frame.type === "snapshot" &&
+						prewarmedSnapshotCovered(adoptedSeedCursor, frame)
+					) {
+						const source = snapshotSources.get(frame);
+						const pageFenced = snapshotPageFenced(frame, next.transcript);
+						if (pageFenced) fencedPage = true;
+						const snapshot = frame.payload;
+						const pageUsable = !snapshot.history.cursor_missing && !pageFenced;
+						const pageProvesHistory =
+							pageUsable &&
+							(snapshot.history.entries.length > 0 ||
+								(snapshot.history.collapsed_segments?.length ?? 0) > 0);
+						paintCursorProvenRef.current = pageProvesHistory;
+						liveBridgeEpoch =
+							pageProvesHistory &&
+							source?.identityVerified &&
+							source.connection === connectionRef.current &&
+							snapshot.cold === false
+								? frame.epoch
+								: undefined;
+						if (snapshot.frontend.snapshot.streaming === false) {
+							settleIdle = true;
+						} else if (
+							pageProvesHistory &&
+							next.transcript.echoCandidates?.length
+						) {
+							echoBeforeMs = echoWindowStartMs(snapshot.history);
+						}
+						if (pageUsable) {
+							const projection = source
+								? deliveredHistoryProjection(
+										snapshot.history,
+										source.projection,
+									)
+								: null;
+							if (pageProvesHistory) paintProjectionRef.current = projection;
+							admitPageDiffBindings(
+								snapshot.history,
+								streamBindingScopeRef.current,
+								streamBindingScopeRef.current !== null,
+							);
+							forgetReplayBorn(replayBornIds.current, snapshot.history.entries);
+							markPageBorn(
+								pageBornIds.current,
+								snapshot.history.entries,
+								snapshot.history.collapsed_segments,
+							);
+						}
+						if (sessionId) {
+							useCanonicalSessionsStore
+								.getState()
+								.resolveHeldFromServer(
+									sessionId,
+									snapshot.history.entries,
+									pageUsable,
+								);
+						}
+						liveAsks = undefined;
+						nextHydratedFromCold = snapshot.cold === true;
+						warmedFromCold = false;
+						snapshotted = true;
+						replayTranscript = null;
+						continue;
+					}
+					if (
+						frame.type === "snapshot" &&
+						adoptedSeedCursor !== null &&
+						snapshotted
+					) {
+						/*
+						 * A snapshot this adopted connection delivered that the seed does
+						 * NOT cover - a newer watermark, or another epoch. The seeded view
+						 * already carries a `frontend`, which would normally route this
+						 * frame away from the replay arm (`!snapshotted`); fold it through
+						 * that arm instead so the authoritative state replaces the seed.
+						 */
+						snapshotted = false;
 					}
 					if (!snapshotted) {
 						if (frame.type === "event") {
@@ -7433,6 +7670,16 @@ export function useCanonicalSessionStream(
 			// A's trace (a reconnect under the second A captures the new token).
 			const openTraceToken = openTrace.currentToken();
 			/*
+			 * The prewarmed-snapshot seed this visit mounted from, for THIS connection
+			 * only: `isInitialCachedPaint` below must omit journal `orderIds` on the
+			 * first ask (the prewarm was opened without them, and `takePrewarmedStream`
+			 * refuses any request carrying ids), and the adoption decision arms the
+			 * seed cursor the replay's snapshot is recognised by. Both are spent here;
+			 * a later reconnect is an ordinary subscription.
+			 */
+			const prewarmSeedForConnect = prewarmSnapshotSeedRef.current;
+			adoptedSeedCursor = null;
+			/*
 			 * EVERY NEW CONNECTION ASKS THE OWNER AGAIN, whoever opened it (Try again,
 			 * a resync, a capability change), so the notice goes here rather than in
 			 * each of them: rows that load must never sit under a claim that they
@@ -7592,7 +7839,8 @@ export function useCanonicalSessionStream(
 			// On an initial cached-paint connect (`stale`), omit `orderIds` even when
 			// sending a cached `(epoch, afterSeq)` delta cursor so `takePrewarmedStream`
 			// adopts the click/hover prewarmed stream carrying the same cursor.
-			const isInitialCachedPaint = viewRef.current.stale;
+			const isInitialCachedPaint =
+				viewRef.current.stale || prewarmSeedForConnect !== null;
 			const hasDurableJournalState =
 				sameStreamSession &&
 				!isInitialCachedPaint &&
@@ -8198,8 +8446,15 @@ export function useCanonicalSessionStream(
 					 */
 					if (decision === "requested")
 						openTrace.note(sessionId, "request", openTraceToken);
+					else if (prewarmSeedForConnect !== null)
+						adoptedSeedCursor = prewarmSeedForConnect.cursor;
 				},
 			);
+			if (
+				prewarmSeedForConnect !== null &&
+				prewarmSnapshotSeedRef.current === prewarmSeedForConnect
+			)
+				prewarmSnapshotSeedRef.current = null;
 			/*
 			 * RECORDED ONLY NOW, once the handle exists: from here until the next
 			 * closeStream the reads that consult `peerScopedNow` may declare, and from
@@ -8524,6 +8779,21 @@ export function useCanonicalSessionStream(
 	// per-session too, so both reset together.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on session change only
 	useEffect(() => {
+		/*
+		 * THE SEEDED MOUNT KEEPS ITS STATE. When the initial state was built from
+		 * the prewarmed stream's snapshot (`prewarmed-snapshot-seed.ts`), this
+		 * effect's first run would reset exactly what the seed published - `frontend`
+		 * to null, `status` to "connecting", `hydrated` to false, `receiptRef` to
+		 * null - and turn the single seed commit back into two. Nothing has changed
+		 * session: the effect's refs are already initialised for this conversation
+		 * in the same render that seeded the view, so the first run is a no-op the
+		 * seed makes destructive. Every later run (a real session change) resets as
+		 * before.
+		 */
+		if (seededSnapshotMountRef.current) {
+			seededSnapshotMountRef.current = false;
+			return;
+		}
 		/*
 		 * A warmed draft adopted in place (`streamId` unchanged, `isSession`
 		 * flipping `false -> true`) keeps its live SSE stream, `frontend`,

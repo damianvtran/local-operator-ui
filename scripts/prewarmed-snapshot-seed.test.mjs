@@ -1,0 +1,574 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { QueryClient } from "@tanstack/react-query";
+import { build } from "esbuild";
+
+/*
+ * THE PREWARMED-SNAPSHOT SEED (`prewarmed-snapshot-seed.ts` +
+ * `use-canonical-session.ts` + `desktop-api.ts`'s snapshot peek).
+ *
+ * Why these cases. A conversation switch used to pay TWO commits: the
+ * paint-seeded mount, then the prewarmed stream's snapshot fold a microtask +
+ * rAF later (the open trace's `routed`/`content`/`painted` land on that second
+ * commit). The fix lets the FIRST commit be the snapshot's state when the held
+ * prewarm already buffered its snapshot at mount, and makes the replay's
+ * snapshot frame a no-op (its cursor is covered by the seed's). This suite pins
+ * the rules that make that safe:
+ *
+ *   A. the peek (`peekPrewarmedSnapshot`): returns the buffered snapshot without
+ *      consuming the prewarm, refuses a buffer with state-bearing frames before
+ *      the snapshot (a replayed event must be folded first), refuses a
+ *      delta-resume prewarm, refuses an adopted/ended record;
+ *   B. the seed builder (`buildPrewarmedSnapshotSeed`) and the covered-cursor
+ *      predicate (`prewarmedSnapshotCovered`): the cursor equal / behind / ahead /
+ *      other-epoch cases, and the cold/attaching/empty/unverified refusals;
+ *   C. the hook: mounts with the snapshot's state in its FIRST commit, the
+ *      covered replay's snapshot does NOT setState again (no second commit, no
+ *      second snapshot fold), a snapshot the seed does NOT cover (ahead, or
+ *      another epoch) is still applied, and a peek that does not match the
+ *      pane's negotiation/cursor is refused (today's path, byte-for-byte);
+ *   D. the hover prewarm: `scheduleHoverPrewarm` starts its connection
+ *      immediately (no 80 ms dwell timer) and `cancelHoverPrewarm` releases it,
+ *      with the sidebar row still wiring pointerenter -> schedule and
+ *      pointerleave -> cancel.
+ */
+
+const QUERY_HOOKS =
+	/^@shared\/hooks\/use-optional-query-client$|^@tanstack\/react-query$/;
+const ANY_HOOK = /.*/;
+const ALIASES = {
+	"@shared": "./src/renderer/src/shared",
+	"@shared/i18n": "./src/i18n",
+	"@features": "./src/renderer/src/features",
+};
+const DEFINE = { "import.meta.env": "{}", "import.meta.env.DEV": "false" };
+
+/* ------------------------------------------------------------------ */
+/* A + B: desktop-api peek, seed builder, covered predicate            */
+/* ------------------------------------------------------------------ */
+
+const SESSION = "aabbccddeeff";
+
+const coreBundle = await build({
+	stdin: {
+		contents: `
+			export { prewarmSessionStream, discardPrewarmedStream, subscribeDesktopStream } from "./src/renderer/src/shared/api/local-operator/desktop-api";
+			export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";
+			export { peekPrewarmedSnapshot } from "./src/renderer/src/shared/api/local-operator/stream-prewarm-seam";
+			export { parsePrewarmedSnapshotFrame, buildPrewarmedSnapshotSeed, prewarmedSnapshotCovered } from "./src/renderer/src/shared/hooks/prewarmed-snapshot-seed";
+			export { EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+		`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+	alias: ALIASES,
+	define: DEFINE,
+	loader: { ".png": "dataurl", ".svg": "dataurl" },
+	plugins: [
+		{
+			name: "capture-capabilities-query",
+			setup(builder) {
+				builder.onResolve({ filter: QUERY_HOOKS }, ({ path }) => ({
+					path,
+					namespace: "hook",
+				}));
+				builder.onLoad({ filter: ANY_HOOK, namespace: "hook" }, () => ({
+					contents: `
+						export const useOptionalQueryClient = () => ({ client: window.queryClient, provided: true });
+						export const useQuery = options => options;
+					`,
+				}));
+			},
+		},
+	],
+});
+
+const {
+	prewarmSessionStream,
+	discardPrewarmedStream,
+	subscribeDesktopStream,
+	recordStreamCapabilityFlags,
+	peekPrewarmedSnapshot,
+	parsePrewarmedSnapshotFrame,
+	buildPrewarmedSnapshotSeed,
+	prewarmedSnapshotCovered,
+	EMPTY_TRANSCRIPT,
+} = await import(
+	`data:text/javascript;base64,${Buffer.from(coreBundle.outputFiles[0].text).toString("base64")}`
+);
+
+function desktopRig() {
+	recordStreamCapabilityFlags(null);
+	const calls = [];
+	const handlers = [];
+	const disposed = [];
+	globalThis.window = {
+		api: {
+			desktop: {
+				stream: {
+					subscribe(args, onEvent) {
+						calls.push(args);
+						handlers.push(onEvent);
+						return {
+							dispose() {
+								disposed.push(args);
+							},
+						};
+					},
+				},
+			},
+		},
+	};
+	return { calls, handlers, disposed };
+}
+
+function makeFrontend(overrides = {}) {
+	return {
+		state_version: 1,
+		session_id: SESSION,
+		epoch: "owner-ep-1",
+		sequence: 10,
+		cwd: "/repo/work",
+		conversation_title: "Prewarmed",
+		conversation_title_user_set: false,
+		conversation_title_forked: false,
+		goal: "",
+		active_agent: "coder",
+		active_team: "",
+		selected_model: null,
+		effective_model: null,
+		streaming: false,
+		generation: 1,
+		pending_gate: null,
+		history_cursor: "e1",
+		live_events: [],
+		queued_steering: [],
+		jobs: [],
+		todos: [],
+		wakes: [],
+		monitors: [],
+		mcp_servers: [],
+		model_catalogue: [],
+		context_tokens: 4000,
+		context_is_estimate: false,
+		context_window: 200000,
+		context_breakdown: null,
+		cumulative_parent_cost: 0.1,
+		subagent_cost: null,
+		cost_knowledge: "exact",
+		approval_mode: "auto",
+		approval_provenance: "session",
+		approval_global_mode: "ask",
+		...overrides,
+	};
+}
+
+function makeDurableEntry(id, text, ts = 1_700_000_000_000) {
+	return {
+		id,
+		type: "message",
+		ts,
+		payload: { id, role: "user", content: text },
+	};
+}
+
+function openFrame(seq, { gap = false, epoch = "bridge-1" } = {}) {
+	return {
+		session_id: SESSION,
+		epoch,
+		seq,
+		type: "open",
+		payload: {
+			subscription_id: `sub-${seq}`,
+			gap,
+			watch_ttl_seconds: 45,
+		},
+	};
+}
+
+function eventFrame(seq, epoch = "bridge-1") {
+	return {
+		session_id: SESSION,
+		epoch,
+		seq,
+		type: "event",
+		payload: { type: "message_update", message: { id: "m1" }, delta: "x" },
+	};
+}
+
+function snapshotFrame(
+	seq,
+	{
+		cold = false,
+		attaching = false,
+		cursorMissing = false,
+		entries = [makeDurableEntry("e1", "hello")],
+		hasMore = false,
+		frontendOverrides = {},
+		epoch = "bridge-1",
+	} = {},
+) {
+	const frontend = makeFrontend(frontendOverrides);
+	return {
+		session_id: SESSION,
+		epoch,
+		seq,
+		type: "snapshot",
+		payload: {
+			frontend: {
+				state_version: 1,
+				epoch: frontend.epoch,
+				sequence: frontend.sequence,
+				live_cursor: "",
+				snapshot: frontend,
+			},
+			history: {
+				entries,
+				has_more: hasMore,
+				cursor_missing: cursorMissing,
+			},
+			cold,
+			cold_reason: null,
+			attaching,
+		},
+	};
+}
+
+const IDLE_NEGOTIATION = {
+	inlineUi: false,
+	inlineUiProviderLogin: false,
+	openFrame: false,
+	journalOrder: false,
+	peerJournalSource: false,
+	condensed: false,
+	displayMode: "by-turn",
+	hideCrossSession: false,
+};
+
+function emit(handler, frame) {
+	handler({ kind: "data", data: JSON.stringify(frame) });
+}
+
+test("A1 peek returns the buffered snapshot of a hover prewarm without consuming it", () => {
+	const rig = desktopRig();
+	prewarmSessionStream(SESSION, { slot: "hover" });
+	assert.equal(rig.calls.length, 1);
+	assert.equal(rig.calls[0].sessionId, SESSION);
+	const handler = rig.handlers[0];
+	emit(handler, openFrame(10));
+	emit(handler, snapshotFrame(12));
+	const peek = peekPrewarmedSnapshot(SESSION);
+	assert.ok(peek, "buffered snapshot is visible to the peek");
+	assert.equal(JSON.parse(peek.data).type, "snapshot");
+	assert.deepEqual(peek.negotiation, IDLE_NEGOTIATION);
+	assert.equal(peek.epoch, undefined);
+	assert.equal(peek.afterSeq, undefined);
+	// The peek did not consume: a second read still sees it and adoption still works.
+	assert.ok(peekPrewarmedSnapshot(SESSION));
+	const adopted = [];
+	const unsubscribe = subscribeDesktopStream({ sessionId: SESSION }, (e) =>
+		adopted.push(e),
+	);
+	assert.equal(
+		peekPrewarmedSnapshot(SESSION),
+		null,
+		"after adoption nothing is peekable",
+	);
+	unsubscribe();
+	assert.equal(
+		rig.calls.length,
+		1,
+		"the peek never opened a second connection",
+	);
+});
+
+test("A2 peek refuses a buffer with a state-bearing frame before the snapshot", () => {
+	const rig = desktopRig();
+	prewarmSessionStream(SESSION, { slot: "hover" });
+	const handler = rig.handlers[0];
+	emit(handler, openFrame(10));
+	emit(handler, eventFrame(11));
+	emit(handler, snapshotFrame(12));
+	assert.equal(peekPrewarmedSnapshot(SESSION), null);
+	discardPrewarmedStream(SESSION);
+});
+
+test("A3 peek refuses a delta-resume prewarm and an unrelated session", () => {
+	const rig = desktopRig();
+	prewarmSessionStream(SESSION, {
+		slot: "hover",
+		epoch: "cached-ep",
+		afterSeq: 3,
+		deltaResume: true,
+	});
+	assert.equal(rig.calls.length, 1);
+	emit(rig.handlers[0], openFrame(4));
+	emit(rig.handlers[0], snapshotFrame(5));
+	assert.equal(peekPrewarmedSnapshot(SESSION), null);
+	assert.equal(peekPrewarmedSnapshot("000000000000"), null);
+	discardPrewarmedStream(SESSION);
+});
+
+test("B1 covered predicate: equal and behind same-epoch snapshots are covered; ahead and other epoch are not", () => {
+	const seed = { epoch: "bridge-1", seq: 12 };
+	assert.equal(
+		prewarmedSnapshotCovered(seed, { epoch: "bridge-1", seq: 12 }),
+		true,
+	);
+	assert.equal(
+		prewarmedSnapshotCovered(seed, { epoch: "bridge-1", seq: 11 }),
+		true,
+	);
+	assert.equal(
+		prewarmedSnapshotCovered(seed, { epoch: "bridge-1", seq: 13 }),
+		false,
+	);
+	assert.equal(
+		prewarmedSnapshotCovered(seed, { epoch: "bridge-2", seq: 12 }),
+		false,
+	);
+	assert.equal(
+		prewarmedSnapshotCovered(seed, { epoch: "bridge-2", seq: 3 }),
+		false,
+	);
+	assert.equal(
+		prewarmedSnapshotCovered(null, { epoch: "bridge-1", seq: 12 }),
+		false,
+	);
+});
+
+test("B2 parse refuses a foreign or unverifiable snapshot frame", () => {
+	const good = snapshotFrame(12);
+	assert.ok(parsePrewarmedSnapshotFrame(SESSION, JSON.stringify(good)));
+	assert.equal(
+		parsePrewarmedSnapshotFrame("000000000000", JSON.stringify(good)),
+		null,
+	);
+	const innerMismatch = snapshotFrame(12, {
+		frontendOverrides: { session_id: "000000000000" },
+	});
+	assert.equal(
+		parsePrewarmedSnapshotFrame(SESSION, JSON.stringify(innerMismatch)),
+		null,
+	);
+	assert.equal(parsePrewarmedSnapshotFrame(SESSION, "{not json"), null);
+	assert.equal(
+		parsePrewarmedSnapshotFrame(
+			SESSION,
+			JSON.stringify({ ...good, type: "event" }),
+		),
+		null,
+	);
+});
+
+test("B3 build refuses cold, attaching, empty and cursor-missing snapshots", () => {
+	const buildSeed = (frame) =>
+		buildPrewarmedSnapshotSeed({
+			sessionId: SESSION,
+			frame,
+			projection: "raw",
+			baseTranscript: EMPTY_TRANSCRIPT,
+		});
+	assert.equal(buildSeed(snapshotFrame(12, { cold: true })), null);
+	assert.equal(buildSeed(snapshotFrame(12, { attaching: true })), null);
+	assert.equal(buildSeed(snapshotFrame(12, { entries: [] })), null);
+	assert.equal(buildSeed(snapshotFrame(12, { cursorMissing: true })), null);
+});
+
+test("B4 build folds the snapshot into the snapshot-applied seed", () => {
+	const frame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello"), makeDurableEntry("e2", "world")],
+		frontendOverrides: { conversation_title: "Seeded title" },
+	});
+	const seed = buildPrewarmedSnapshotSeed({
+		sessionId: SESSION,
+		frame,
+		projection: "raw",
+		baseTranscript: EMPTY_TRANSCRIPT,
+	});
+	assert.ok(seed);
+	assert.deepEqual(seed.cursor, { epoch: "bridge-1", seq: 12 });
+	assert.equal(seed.hydrated, true);
+	assert.equal(seed.pageProvesHistory, true);
+	assert.equal(seed.cold, false);
+	assert.equal(seed.attaching, false);
+	assert.equal(seed.verifiedSessionId, SESSION);
+	assert.equal(seed.ownerEpoch, "owner-ep-1");
+	assert.equal(seed.frontend.session_id, SESSION);
+	assert.equal(seed.frontend.conversation_title, "Seeded title");
+	assert.equal(seed.history, frame.payload.history);
+	assert.ok(seed.transcript.records.some((r) => r.id === "e1"));
+	assert.ok(seed.transcript.records.some((r) => r.id === "e2"));
+	assert.deepEqual(seed.subagentPulses, {});
+});
+
+/* ------------------------------------------------------------------ */
+/* D: hover prewarm starts immediately on pointerenter, cancels on leave */
+/* ------------------------------------------------------------------ */
+
+globalThis.__ocPrewarms = [];
+globalThis.__ocDiscarded = [];
+globalThis.__ocActive = null;
+
+const openConversationBundle = await build({
+	stdin: {
+		contents: `
+			export { scheduleHoverPrewarm, cancelHoverPrewarm, prewarmConversationNow } from "./src/renderer/src/features/chat/open-conversation";
+		`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+	alias: ALIASES,
+	define: DEFINE,
+	plugins: [
+		{
+			name: "hover-fixture",
+			setup(builder) {
+				const stubs = [
+					{
+						filter: /local-operator\/desktop-api$/,
+						contents: `
+							export const prewarmSessionStream = (sessionId, options) => globalThis.__ocPrewarms.push({ sessionId, options });
+							export const discardHoverPrewarmedStream = (sessionId) => globalThis.__ocDiscarded.push(sessionId);
+							export const discardPrewarmedStream = (sessionId) => globalThis.__ocDiscarded.push(sessionId);
+							export const prewarmedSessionStreamId = () => null;
+						`,
+					},
+					{
+						filter: /desktop-stream-capabilities$/,
+						contents:
+							"export const recordedStreamCapabilityFlags = () => null;",
+					},
+					{
+						filter: /store\/canonical-sessions-store$/,
+						contents: `
+							export const remoteOwnedId = () => false;
+							export const useCanonicalSessionsStore = {
+								getState: () => ({ activeSessionId: globalThis.__ocActive, sessions: [], placementFacts: null, openSession: async () => true, subscribe: () => () => {}, drafts: {}, activeDraftKey: null }),
+								subscribe: () => () => {},
+							};
+						`,
+					},
+					{
+						filter: /store\/paint-cache$/,
+						contents: `
+							export const readCompatiblePaint = () => null;
+							export const readPaintCursor = () => null;
+							export const requestedHistoryProjection = () => "raw";
+						`,
+					},
+					{
+						filter: /utils\/path-utils$/,
+						contents: 'export const getCurrentPath = () => "/chat";',
+					},
+					{
+						filter: /open-trace$/,
+						contents:
+							"export const openTrace = { begin: () => 1, note: () => {}, activeSessionId: () => null, currentToken: () => null, onEnd: () => {} }; export const watchSendable = () => {};",
+					},
+					{
+						filter: /transcript-display-mode$/,
+						contents:
+							'export const readCurrentTranscriptDisplayMode = () => "by-turn";',
+					},
+					{
+						filter: /display-settings$/,
+						contents:
+							'export const HIDE_CROSS_SESSION_KEY = "hideCrossSession"; export const readDisplaySeed = () => ({});',
+					},
+				];
+				for (const [index, stub] of stubs.entries()) {
+					builder.onResolve({ filter: stub.filter }, () => ({
+						path: `stub-${index}`,
+						namespace: "oc-fixture",
+					}));
+				}
+				const byPath = new Map(
+					stubs.map((stub, index) => [`stub-${index}`, stub.contents]),
+				);
+				builder.onLoad({ filter: /.*/, namespace: "oc-fixture" }, (args) => ({
+					contents: byPath.get(args.path),
+					loader: "js",
+					resolveDir: process.cwd(),
+				}));
+			},
+		},
+	],
+});
+
+const { scheduleHoverPrewarm, cancelHoverPrewarm, prewarmConversationNow } =
+	await import(
+		`data:text/javascript;base64,${Buffer.from(openConversationBundle.outputFiles[0].text).toString("base64")}`
+	);
+
+test("D1 pointerenter prewarms immediately (no dwell timer) and cancels on leave", () => {
+	globalThis.__ocPrewarms = [];
+	globalThis.__ocDiscarded = [];
+	globalThis.__ocActive = null;
+
+	const scheduled = [];
+	const realSetTimeout = globalThis.setTimeout;
+	globalThis.setTimeout = (...args) => {
+		scheduled.push(args[1]);
+		return realSetTimeout(...args);
+	};
+	try {
+		scheduleHoverPrewarm(SESSION);
+		assert.equal(
+			globalThis.__ocPrewarms.length,
+			1,
+			"the hover prewarm starts synchronously on pointerenter",
+		);
+		assert.equal(globalThis.__ocPrewarms[0].sessionId, SESSION);
+		assert.equal(globalThis.__ocPrewarms[0].options.slot, "hover");
+		assert.deepEqual(scheduled, [], "no dwell timer is armed");
+	} finally {
+		globalThis.setTimeout = realSetTimeout;
+	}
+
+	cancelHoverPrewarm(SESSION);
+	assert.deepEqual(globalThis.__ocDiscarded, [SESSION]);
+
+	// The conversation already on screen is never prewarmed speculatively.
+	globalThis.__ocActive = SESSION;
+	scheduleHoverPrewarm(SESSION);
+	prewarmConversationNow(SESSION);
+	assert.equal(globalThis.__ocPrewarms.length, 1);
+	globalThis.__ocActive = null;
+
+	// Cloud conversations stream from the cloud plane, not the desktop prewarm.
+	scheduleHoverPrewarm("cloud:abc");
+	assert.equal(globalThis.__ocPrewarms.length, 1);
+});
+
+test("D2 the sidebar row wires pointerenter to the hover prewarm and pointerleave to its cancel", () => {
+	const sidebar = readFileSync(
+		"src/renderer/src/features/chat/components/chat-sidebar.tsx",
+		"utf8",
+	);
+	assert.match(
+		sidebar,
+		/onPointerEnter=\{\(\) => \{\s*scheduleHoverPrewarm\(row\.session_id\);\s*\}\}/,
+	);
+	assert.match(
+		sidebar,
+		/onPointerLeave=\{\(\) => \{\s*cancelHoverPrewarm\(row\.session_id\);\s*\}\}/,
+	);
+	const openConversation = readFileSync(
+		"src/renderer/src/features/chat/open-conversation.ts",
+		"utf8",
+	);
+	const start = openConversation.indexOf(
+		"export function scheduleHoverPrewarm",
+	);
+	const body = openConversation.slice(start, start + 400);
+	assert.match(body, /prewarmConversationNow\(sessionId\)/);
+	assert.doesNotMatch(body, /setTimeout/);
+});

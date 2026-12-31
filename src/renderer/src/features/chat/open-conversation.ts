@@ -214,11 +214,6 @@ export function openConversation(
 		 * for a local target's stream under a peer's declaration (agent review
 		 * round 1, MINOR 1).
 		 */
-		const pendingHover = hoverTimers.get(sessionId);
-		if (pendingHover !== undefined) {
-			clearTimeout(pendingHover);
-			hoverTimers.delete(sessionId);
-		}
 		if (!isCloudTarget) {
 			try {
 				prewarmSessionStream(sessionId, {
@@ -282,9 +277,6 @@ export function openConversation(
 	return pending;
 }
 
-const HOVER_PREWARM_DELAY_MS = 80;
-const hoverTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
 function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
 	const before = useCanonicalSessionsStore.getState();
 	const remoteOwned = remoteOwnedId(
@@ -313,11 +305,6 @@ function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
 /** Immediately start a speculative hover-slot prewarm on primary `pointerdown`. */
 export function prewarmConversationNow(sessionId: string): void {
 	if (!sessionId) return;
-	const pending = hoverTimers.get(sessionId);
-	if (pending !== undefined) {
-		clearTimeout(pending);
-		hoverTimers.delete(sessionId);
-	}
 	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
 		return;
 	try {
@@ -328,39 +315,29 @@ export function prewarmConversationNow(sessionId: string): void {
 	}
 }
 
-/** Debounce a speculative hover-slot prewarm (80 ms) for a sidebar session item. */
+/**
+ * Start a speculative hover-slot prewarm for a sidebar session item.
+ *
+ * IMMEDIATELY on `pointerenter`, with no dwell debounce (was 80 ms). The click
+ * that follows a pointer resting on a row usually lands 80-100 ms after the
+ * entry; waiting that dwell out spent exactly the headroom the prewarm exists to
+ * buy, so the daemon's snapshot answered after the click (a `live` open) instead
+ * of before it (a `replay` open the pane can mount from -
+ * `prewarmed-snapshot-seed.ts`). The hover slot's cap (two records) and
+ * `cancelHoverPrewarm` on `pointerleave` bound the speculative cost: a pointer
+ * that sweeps across rows opens one short-lived stream per row it pauses on and
+ * drops it on the way out.
+ *
+ * A record already held for this session is reused by `prewarmSessionStream`
+ * (cursor-identical re-entry just refreshes its LRU position), so repeated
+ * `pointerenter` events cost nothing.
+ */
 export function scheduleHoverPrewarm(sessionId: string): void {
-	if (!sessionId) return;
-	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
-		return;
-	if (hoverTimers.has(sessionId)) return;
-	const timer = setTimeout(() => {
-		hoverTimers.delete(sessionId);
-		if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
-			return;
-		try {
-			if (!sessionId.startsWith("cloud:"))
-				prewarmSessionStream(
-					sessionId,
-					buildPrewarmOptions(sessionId, "hover"),
-				);
-		} catch {
-			// Ignore speculative failures.
-		}
-	}, HOVER_PREWARM_DELAY_MS);
-	if (typeof (timer as { unref?: () => void }).unref === "function") {
-		(timer as unknown as { unref: () => void }).unref();
-	}
-	hoverTimers.set(sessionId, timer);
+	prewarmConversationNow(sessionId);
 }
 
-/** Cancel a pending hover debounce timer and release any unclaimed hover stream. */
+/** Cancel any pending hover prewarm and release any unclaimed hover stream. */
 export function cancelHoverPrewarm(sessionId: string): void {
 	if (!sessionId) return;
-	const pending = hoverTimers.get(sessionId);
-	if (pending !== undefined) {
-		clearTimeout(pending);
-		hoverTimers.delete(sessionId);
-	}
 	discardHoverPrewarmedStream(sessionId);
 }
