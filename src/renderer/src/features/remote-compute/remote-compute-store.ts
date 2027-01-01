@@ -66,6 +66,7 @@ import {
 } from "@shared/cloud-types";
 import {
 	observedRadientAuthority,
+	radientAuthorityPending,
 	radientAuthoritySnapshot,
 	readForRadientAccount,
 	subscribeRadientAuthority,
@@ -826,12 +827,14 @@ export function useCloudCatalogueSync(): void {
 			const { accountId } = observedRadientAuthority(client);
 			const owner = accountId ? radientAuthoritySnapshot(client) : null;
 			const st = useCanonicalSessionsStore.getState();
+			const profilePending = !owner && radientAuthorityPending(client);
 			if (
 				st.cloudCatalogueOwner === owner &&
-				(owner || !st.cloudCatalogueEnabled)
+				(owner || !st.cloudCatalogueEnabled) &&
+				(!st.cloudDraftRecovery || profilePending)
 			)
 				return;
-			resetCloudAccess(owner, !!owner, accountId);
+			resetCloudAccess(owner, !!owner, accountId, { profilePending });
 			if (st.cloudCatalogueOwner) {
 				client.removeQueries({
 					queryKey: ["desktop", "sessions", "search"],

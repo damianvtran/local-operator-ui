@@ -1,0 +1,22 @@
+{
+	"ui.chat.cloud_prepare.account": "Account: {account}",
+	"ui.chat.cloud_prepare.confirm": "Start or reuse paid draft",
+	"ui.chat.cloud_prepare.hold": "Radient may hold up to 2 hours of compute on your balance. A hold is not a charge.",
+	"ui.chat.cloud_prepare.idle": "Unused drafts time out 5 minutes after the download starts. After Send, the {minutes}-minute idle timer can reset without your input.",
+	"ui.chat.cloud_prepare.lost": "Can’t verify this paid draft. Charges may apply. Check Cloud sessions before starting again.",
+	"ui.chat.cloud_prepare.menu": "Prepare Cloud…",
+	"ui.chat.cloud_prepare.preparing": "Preparing Cloud · You can send now",
+	"ui.chat.cloud_prepare.rate": "{mode} · USD {rate}/hour",
+	"ui.chat.cloud_prepare.ready": "Cloud is running · Send your first message",
+	"ui.chat.cloud_prepare.requirements": "Choose a specific Radient Pass text model without overrides. Use a new, text-only draft with no repository or attachments.",
+	"ui.chat.cloud_prepare.reserve_unknown": "Start not confirmed. Charges may apply. Check Cloud sessions or retry the same request.",
+	"ui.chat.cloud_prepare.reserving": "Requesting paid draft…",
+	"ui.chat.cloud_prepare.send_unknown": "Send not confirmed. Charges may apply. Check Cloud sessions or resend the exact same text.",
+	"ui.chat.cloud_prepare.sending": "Sending to the paid draft…",
+	"ui.chat.cloud_prepare.settlement": "The final charge depends on the actual compute pool and the rate at settlement. No fallback requested.",
+	"ui.chat.cloud_prepare.stale": "The draft expired or the request no longer matches. Charges may still apply. Check Cloud sessions before starting again.",
+	"ui.chat.cloud_prepare.terms": "Billing starts when the cloud machine begins its setup download and continues until the machine stops, even if you never send a message. The minimum is 1 minute per start. Model usage costs extra.",
+	"ui.chat.cloud_prepare.text": "Use plain text only, up to 32 KiB. Remove attachments, replies and special commands.",
+	"ui.chat.cloud_prepare.title": "Prepare Radient Cloud while you write?",
+	"ui.chat.cloud_prepare.unavailable": "Couldn’t verify the price or model. No draft requested. Close and try again."
+}

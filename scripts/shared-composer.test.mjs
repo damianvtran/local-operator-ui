@@ -378,6 +378,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";
+			export { CloudPrepareDialog } from "./src/renderer/src/features/remote-compute/cloud-prepare-dialog";
 			export { applyAppearance } from "@shared/themes/appearance";
 			export { applyThemeToDocument, themes } from "@shared/themes";
  export { InlineUiProvider } from "./src/renderer/src/features/chat/canonical/inline-ui-context";
@@ -441,6 +442,7 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	COMPOSER_PLACEHOLDER,
 	MessageInput,
+	CloudPrepareDialog,
 	applyAppearance,
 	applyThemeToDocument,
 	themes,
@@ -3553,6 +3555,142 @@ test("STT paths require a transcriber, and unpriced, estimated and covered takes
 		dictationCost([billed, plan, estimated, direct]).text,
 		"≥$0.000341",
 	);
+});
+
+async function mountCloudDraft(t, key, options) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0, retry: false } },
+	});
+	t.after(() => client.clear());
+	return mountAt(key, {
+		component: (props) =>
+			h(QueryClientProvider, { client }, h(MessageInput, props)),
+		...options,
+	});
+}
+
+test("Cloud disclosure: Cancel starts focused and the scroll region is the preceding Tab stop", async () => {
+	const root = createRoot(document.createElement("div"));
+	try {
+		await act(async () =>
+			root.render(
+				h(CloudPrepareDialog, { draftKey: "unselected", close() {} }),
+			),
+		);
+		const dialog = document.querySelector("[data-cloud-prepare-dialog]");
+		const cancel = dialog.querySelector("button");
+		assert.equal(document.activeElement, cancel);
+		const terms = dialog.querySelector("section[aria-label]");
+		assert.ok(terms.classList.contains("overflow-y-auto"));
+		assert.equal(terms.tabIndex, 0);
+		assert.ok(
+			terms.compareDocumentPosition(cancel) & Node.DOCUMENT_POSITION_FOLLOWING,
+		);
+		// JSDOM lacks native keyboard scrolling. Exercise focus inside Radix's
+		// actual trap here; the compact Electron check covers Shift+Tab and End.
+		terms.focus();
+		assert.equal(document.activeElement, terms);
+		cancel.focus();
+		assert.equal(document.activeElement, cancel);
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
+test("Cloud Cancel: repeated Enter cannot submit an ordinary draft; a new press still sends", async (t) => {
+	useConversationInputStore.setState(RESET);
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	state.setDraftComputeTarget(key, { kind: "cloud", mode: "fast" });
+	const { calls, spy } = spySends();
+	useConversationInputStore.getState().setCurrentInput(key, "unsent words");
+	const frame = await mountCloudDraft(t, key, { onSendMessage: spy });
+	try {
+		const field = frame.textarea();
+		const enter = async (repeat) => {
+			const event = new window.KeyboardEvent("keydown", {
+				key: "Enter",
+				repeat,
+				bubbles: true,
+				cancelable: true,
+			});
+			await act(async () => {
+				field.focus();
+				field.dispatchEvent(event);
+			});
+			await settle();
+			assert.ok(event.defaultPrevented);
+		};
+		await enter(true);
+		await enter(true);
+		assert.equal(calls.length, 0);
+		assert.equal(field.value, "unsent words");
+		await enter(false);
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].content, "unsent words");
+	} finally {
+		await frame.unmount();
+		useCanonicalSessionsStore.setState(state, true);
+	}
+});
+
+test("Cloud preparation: late dictation cannot bind audio; expiry blocks keyboard and button together", async (t) => {
+	useConversationInputStore.setState(RESET);
+	const state = useCanonicalSessionsStore.getState();
+	const key = state.stageDraft();
+	const session_id = "cd".repeat(16);
+	const id = `cloud:${session_id}`;
+	const { calls, spy } = spySends();
+	state.setDraftComputeTarget(key, { kind: "cloud", mode: "fast" });
+	useConversationInputStore
+		.getState()
+		.setCurrentInput(key, "editable transcript");
+	const draft = { session_id, status: "running", compute_mode: "fast" };
+	state.updateDraft(key, {
+		cloudPreparation: {
+			phase: "prepared",
+			draft,
+			quote: { account_id: "test" },
+		},
+	});
+	const frame = await mountCloudDraft(t, key, {
+		onSendMessage: spy,
+		chatDictation: { available: true },
+	});
+	try {
+		assert.equal(frame.record("Start recording"), null);
+		recordDictation(key, speechResult);
+		assert.equal(
+			useCanonicalSessionsStore.getState().drafts[key].dictation,
+			undefined,
+		);
+		assert.equal(frame.record("Send message").disabled, false);
+		const summary = useCanonicalSessionsStore.getState().cloudSummaries[id];
+		await act(async () => {
+			state.settleCloudCatalogue([{ ...summary, status: "hibernated" }], {
+				capacityEnabled: true,
+			});
+			state.settleCloudCatalogue([summary]);
+		});
+		assert.equal(frame.record("Send message").disabled, true);
+		await act(async () => {
+			frame.textarea().dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Enter",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+			frame.record("Send message").click();
+		});
+		await settle();
+		assert.equal(frame.textarea().value, "editable transcript");
+		assert.equal(calls.length, 0);
+	} finally {
+		await frame.unmount();
+		state.discardDraft(key);
+		useCanonicalSessionsStore.setState(state, true);
+	}
 });
 
 test("New Chat: Insert transcript follows the tail once and prices the draft without a Send", async () => {

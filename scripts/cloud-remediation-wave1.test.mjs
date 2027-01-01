@@ -39,11 +39,13 @@ const bundle = await build({
 			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudCapacity, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
 			'export { cloudRefusalView, cloudSessionBannerModel, uploadFailureBody, uploadItemStatusLabel, normalizePublicRepoUrl } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
 			'export { admitChatDraft, resetCloudAccess, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";',
+			'export { canSendPreparedText, supportsPreparation, quotePreparation, reservePreparation } from "./src/renderer/src/features/remote-compute/cloud-prepare";',
 			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
 			'export { useCloudCatalogueSync, cloudKeys, useCloudSessionDetail, useCloudSessionFiles, useCloudSwitchComputeMode, useCloudSessionPatch, useCloudSessionWake, useCloudSessionUpload, useCloudSessionStop } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
 			'export { defaultQueryOptions } from "./src/renderer/src/shared/api/query-client";',
-			'export { commissionAccountRead } from "./src/renderer/src/shared/hooks/use-radient-user-query";',
+			'export { commissionAccountRead, useRadientUserQuery } from "./src/renderer/src/shared/hooks/use-radient-user-query";',
 			'export { radientUserKeys, beginRadientAuthorityTransition, beginRadientAuthoritySignOut, settleRadientAuthority, radientAuthorityEpoch } from "./src/renderer/src/shared/hooks/radient-account-authority";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -819,6 +821,520 @@ test("a list denial on the tail invalidates all private data before a same-accou
 	assert.ok(store.getState().cloudCatalogueEnabled);
 	assert.deepEqual(store.getState().cloudSummaries, {});
 });
+
+// Exercise paid preparation over the same desktop schema -> HTTP -> canonical
+// store path as ordinary Cloud. An unrecognized request fails the call ledger.
+function paidFixture(t, mode = "fast") {
+	const store = m.useCanonicalSessionsStore;
+	const original = store.getState();
+	const key = `draft:${crypto.randomUUID()}`;
+	const account_id = "account-fixture";
+	const model = {
+		provider: "radient",
+		model_id: "vendor/text",
+		reasoning_effort: null,
+	};
+	m.resetCloudAccess("fixture", true, account_id);
+	seedCloudDraft(key, { model, computeTarget: { kind: "cloud", mode } });
+	const price = "0.130290000001";
+	const capacity = (rate) =>
+		m.normalizeCloudCapacity({
+			funded: true,
+			compute_modes: [{ id: mode, ready: true, price_usd_per_hour: rate }],
+		});
+	store.setState({
+		activeDraftKey: key,
+		cloudCreateCapacity: capacity(price),
+		fetchSessions: async () => {},
+	});
+	const selection = { account_id, compute_mode: mode, model: model.model_id };
+	const session_id = "ab".repeat(16);
+	const quote = {
+		...selection,
+		version: 1,
+		approval: "opaque-approval",
+		price_usd_per_hour: price,
+		idle_timeout_seconds: mode === "fast" ? 1800 : 600,
+		prepare_policy: {
+			version: 1,
+			draft_idle_seconds: 300,
+			minimum_billable_seconds: 60,
+			hold_horizon_seconds: 7200,
+		},
+	};
+	const draft = {
+		...selection,
+		version: 1,
+		session_id,
+		status: "provisioning",
+		receipt: "opaque-receipt",
+	};
+	const ack = {
+		version: 1,
+		session_id,
+		accepted: true,
+		status: "provisioning",
+		command_id: crypto.randomUUID(),
+		queued: true,
+	};
+	const calls = [];
+	const base = "/v1/desktop/cloud-prepare/v1";
+	const replies = {
+		"": { body: { version: 1 } },
+		"/quote": { body: quote },
+		"/reserve": { status: 202, body: draft },
+		"/send": { body: ack },
+	};
+	currentHandler = async ({ method, url, body }) => {
+		const path = url.startsWith(base) ? url.slice(base.length) : url;
+		calls.push([method, path, body]);
+		return replies[path] ?? { status: 404 };
+	};
+	t.after(() => {
+		m.clearQueuedCloudUploads(key);
+		m.discardPendingSends({ cloud: true });
+		store.setState(original);
+	});
+	return {
+		store,
+		key,
+		model,
+		selection,
+		quote,
+		draft,
+		ack,
+		replies,
+		calls,
+		capacity,
+		paid: () => store.getState().drafts[key]?.cloudPreparation,
+	};
+}
+
+for (const mode of ["cheap", "fast"])
+	test(`paid ${mode}: explicit reserve then immediate byte-exact first prompt while provisioning`, async (t) => {
+		const { store, key, selection, quote, draft, calls, paid } = paidFixture(
+			t,
+			mode,
+		);
+		assert.equal(await m.supportsPreparation(), true);
+		const offer = await m.quotePreparation(key);
+		assert.deepEqual(calls, [
+			["GET", "", undefined],
+			["POST", "/quote", selection],
+		]);
+		assert.deepEqual(offer.quote, quote);
+		assert.equal(paid(), undefined);
+		await Promise.all([
+			m.reservePreparation(offer),
+			m.reservePreparation(offer),
+		]);
+		assert.equal(paid().phase, "prepared");
+		store.getState().setDraftComputeTarget(key, null);
+		store.getState().setDraftPeer(key, "other");
+		store.getState().setDraftModel(key, null);
+		assert.equal(await m.quotePreparation(key), null);
+		const saved = JSON.stringify(
+			store.persist.getOptions().partialize(store.getState()),
+		);
+		assert.ok(
+			!saved.includes(quote.approval) &&
+				!saved.includes(draft.receipt) &&
+				saved.includes('"phase":"lost"'),
+		);
+		const text = "  exact bytes\n東京  ";
+		store.setState({ cloudCreateCapacity: null });
+		const send = () => m.admitChatDraft(key, sendInput(text));
+		const id = `cloud:${draft.session_id}`;
+		assert.deepEqual(await Promise.all([send(), send()]), [id, null]);
+		assert.equal(store.getState().activeSessionId, id);
+		assert.equal(store.getState().cloudSummaries[id].computeMode, mode);
+		assert.deepEqual(calls.slice(2), [
+			["POST", "/reserve", { quote, confirmed: true }],
+			["POST", "/send", { draft, text }],
+		]);
+	});
+
+test("paid draft: lost responses retain the identical quote, receipt and first text; conflicts never create or wake", async (t) => {
+	const { key, calls, paid, replies, draft, ack } = paidFixture(t);
+	const offer = await m.quotePreparation(key);
+	replies["/reserve"] = { status: 502 };
+	await m.reservePreparation(offer);
+	assert.equal(paid().phase, "reserve_unknown");
+	const send = (text) => m.admitChatDraft(key, sendInput(text));
+	assert.equal(await send("before receipt"), null);
+	await m.reservePreparation(offer);
+	replies["/reserve"] = { status: 202, body: draft };
+	await m.reservePreparation(paid());
+	assert.deepEqual(calls[1], calls[2]);
+	replies["/send"] = { body: { ...ack, session_id: "cd".repeat(16) } };
+	assert.equal(await send("hello "), null);
+	assert.equal(paid().phase, "send_unknown");
+	assert.equal(await send("hello"), null);
+	replies["/send"] = { status: 409 };
+	assert.equal(await send("hello "), null);
+	assert.equal(paid().phase, "stale");
+	assert.equal(await send("hello "), null);
+	assert.deepEqual(calls[3], calls[4]);
+	assert.equal(calls.length, 5);
+});
+
+test("paid offer: exact version, account, policy, model and price; revalidate selection before charging", async (t) => {
+	const { store, key, model, quote, replies, calls, capacity } = paidFixture(t);
+	for (const r of [
+		{ status: 404 },
+		{ body: { version: 2 } },
+		{ body: { version: 1, extra: true } },
+	]) {
+		replies[""] = r;
+		assert.equal(await m.supportsPreparation(), false);
+	}
+	for (const change of [
+		{ account_id: "other" },
+		{ prepare_policy: {} },
+		{ price_usd_per_hour: "0" },
+		{ price_usd_per_hour: 0.13 },
+		{ idle_timeout_seconds: 10 },
+		{ version: 2 },
+		{ compute_mode: "cheap" },
+		{ model: "other" },
+	]) {
+		replies["/quote"] = { body: { ...quote, ...change } };
+		assert.equal(await m.quotePreparation(key), null);
+	}
+	replies["/quote"] = { body: quote };
+	const offer = await m.quotePreparation(key);
+	store.setState({ cloudCreateCapacity: capacity("0.131") });
+	await m.reservePreparation(offer);
+	store.setState({ cloudCreateCapacity: capacity(quote.price_usd_per_hour) });
+	for (const patch of [
+		{ model_id: "auto" },
+		{ provider: "local" },
+		{ reasoning_effort: "high" },
+		{ fast_mode: true },
+	]) {
+		store.getState().setDraftModel(key, { ...model, ...patch });
+		assert.equal(await m.quotePreparation(key), null);
+	}
+	store.getState().setDraftModel(key, model);
+	await m.reservePreparation(offer);
+	store
+		.getState()
+		.updateDraft(key, { cloudRepoUrl: "https://example.org/repo" });
+	assert.equal(await m.quotePreparation(key), null);
+	assert.equal(calls.length, 12);
+});
+
+test("paid Send: reject non-text, oversized prompts and account changes at the mutation boundary", async (t) => {
+	const { key, store, calls, paid } = paidFixture(t);
+	await m.reservePreparation(await m.quotePreparation(key));
+	for (const patch of [
+		{ attachments: ["x"] },
+		{ images: [{}] },
+		{ files: [{}] },
+		{ text: " " },
+		{ text: "界".repeat(11000) },
+		{ mode: "steer" },
+		{ delivery: "queue" },
+	]) {
+		assert.equal(
+			await m.admitChatDraft(key, { ...sendInput("text"), ...patch }),
+			null,
+		);
+	}
+	assert.equal(
+		await m.admitChatDraft(
+			key,
+			sendInput("text"),
+			undefined,
+			undefined,
+			async () => "expand",
+		),
+		null,
+	);
+	m.stageCloudUploadFiles(key, [new File(["x"], "x")]);
+	assert.equal(await m.admitChatDraft(key, sendInput("text")), null);
+	m.clearQueuedCloudUploads(key);
+	assert.equal(calls.length, 2);
+	const sending = m.admitChatDraft(key, sendInput("text"));
+	assert.equal(paid().phase, "sending");
+	m.resetCloudAccess("new-generation", true, "other");
+	assert.equal(await sending, null);
+	assert.equal(paid(), undefined);
+	assert.deepEqual(store.getState().cloudSummaries, {});
+});
+
+test("paid reserve: a mismatched receipt cannot authorize Send or escape through undo", async (t) => {
+	const { key, store, calls, paid, replies, draft } = paidFixture(t);
+	const offer = await m.quotePreparation(key);
+	replies["/reserve"] = {
+		status: 202,
+		body: { ...draft, account_id: "other" },
+	};
+	await m.reservePreparation(offer);
+	assert.equal(paid().phase, "reserve_unknown");
+	assert.equal(await m.admitChatDraft(key, sendInput("text")), null);
+	replies["/reserve"] = { status: 202, body: draft };
+	const attempt = m.reservePreparation(paid());
+	store.getState().discardDraft(key);
+	await attempt;
+	store.getState().restoreDraftsUndo();
+	assert.equal(paid().phase, "reserve_unknown");
+	store.getState().discardDraft(key);
+	m.resetCloudAccess("new-generation", true, "other");
+	store.getState().restoreDraftsUndo();
+	assert.equal(paid(), undefined);
+	assert.equal(calls.length, 3);
+});
+
+test("paid protocol: wrong success status and result wrappers never prove acceptance", async (t) => {
+	const { key, draft, ack, replies, paid, calls } = paidFixture(t);
+	for (const answer of [
+		{ status: 202, body: { version: 1 } },
+		{ body: { result: { version: 1 } } },
+	]) {
+		replies[""] = answer;
+		assert.equal(await m.supportsPreparation(), false);
+	}
+	const offer = await m.quotePreparation(key);
+	for (const answer of [
+		{ status: 200, body: draft },
+		{ status: 202, body: { result: draft } },
+	]) {
+		replies["/reserve"] = answer;
+		await m.reservePreparation(paid() ?? offer);
+		assert.equal(paid().phase, "reserve_unknown");
+	}
+	replies["/reserve"] = { status: 202, body: draft };
+	await m.reservePreparation(paid());
+	for (const answer of [
+		{ status: 202, body: ack },
+		{ body: { result: ack } },
+	]) {
+		replies["/send"] = answer;
+		assert.equal(await m.admitChatDraft(key, sendInput("first")), null);
+		assert.equal(paid().phase, "send_unknown");
+	}
+	assert.deepEqual(calls.at(-1), calls.at(-2));
+});
+
+for (const reason of [
+	"hibernated",
+	"deleting",
+	"removed",
+	"delete",
+	"removed during Undo",
+]) {
+	test(`paid receipt stays invalid after ${reason}, even when the session returns`, async (t) => {
+		const { key, store, draft, calls, replies, paid } = paidFixture(t);
+		const {
+			settleCloudCatalogue,
+			discardDraft,
+			restoreDraftsUndo,
+			deleteSession,
+		} = store.getState();
+		const id = `cloud:${draft.session_id}`;
+		const row = (status) => m.normalizeCloudSession({ ...draft, status });
+		await m.reservePreparation(await m.quotePreparation(key));
+		settleCloudCatalogue([], { complete: false });
+		assert.equal(paid().phase, "prepared");
+		settleCloudCatalogue([row("running")]);
+		assert.equal(m.canSendPreparedText(paid(), "first"), true);
+		if (reason === "removed during Undo") discardDraft(key);
+		if (reason === "delete") {
+			replies[`/v1/desktop/cloud-sessions/${draft.session_id}`] = { body: {} };
+			assert.equal((await deleteSession(id)).ok, true);
+		} else if (reason.startsWith("removed"))
+			settleCloudCatalogue([], { complete: true });
+		else settleCloudCatalogue([row(reason)]);
+		settleCloudCatalogue([row("running")]);
+		if (reason === "removed during Undo") restoreDraftsUndo();
+		assert.equal(paid().phase, "stale");
+		assert.equal(m.canSendPreparedText(paid(), "first"), false);
+		assert.equal(await m.admitChatDraft(key, sendInput("first")), null);
+		assert.deepEqual(
+			calls.filter(([method]) => method === "POST").map(([, path]) => path),
+			["/quote", "/reserve"],
+		);
+	});
+}
+
+test("paid receipt: removal during an unconfirmed Send preserves only exact reconciliation", async (t) => {
+	const { key, store, ack, calls, replies, paid } = paidFixture(t);
+	await m.reservePreparation(await m.quotePreparation(key));
+	replies["/send"] = { status: 502 };
+	const attempt = m.admitChatDraft(key, sendInput("first "));
+	store.getState().settleCloudCatalogue([], { complete: true });
+	assert.equal(await attempt, null);
+	assert.equal(paid().phase, "send_unknown");
+	assert.equal(m.canSendPreparedText(paid(), "first"), false);
+	assert.equal(await m.admitChatDraft(key, sendInput("first")), null);
+	replies["/send"] = { body: { ...ack, status: "hibernated" } };
+	assert.equal(
+		await m.admitChatDraft(key, sendInput("first ")),
+		`cloud:${ack.session_id}`,
+	);
+	assert.deepEqual(calls[2], calls[3]);
+	assert.equal(calls.length, 4);
+});
+
+// A real account query announces settlement before QueryClient commits its
+// answer. Neither that gap nor the initial disabled catalogue means sign-out.
+async function mountColdProfile(t, id) {
+	const { createElement: h } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { flushSync } = await import("react-dom");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0 } },
+	});
+	const root = createRoot(document.createElement("div"));
+	const profile = Promise.withResolvers();
+	const request = window.api.desktop.request;
+	let reading = false;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "capabilities")
+			return {
+				status: 200,
+				body: { result: { desktop_available: true, features: { radient: 1 } } },
+			};
+		if (req.op !== "radient.request") return request(req);
+		assert.equal(req.control.operation, "account");
+		reading = true;
+		await profile.promise;
+		return {
+			status: 200,
+			body: { data: { result: { account: { id, status: "active" } } } },
+		};
+	};
+	t.after(() => {
+		root.unmount();
+		client.clear();
+		profile.resolve();
+		window.api.desktop.request = request;
+	});
+	function Sync() {
+		m.useRadientUserQuery();
+		m.useCloudCatalogueSync();
+		return null;
+	}
+	flushSync(() => root.render(h(QueryClientProvider, { client }, h(Sync))));
+	await eventually(() => reading);
+	return { client, profile };
+}
+
+for (const owner of ["same", "different", "signed out", "started writing"]) {
+	test(`paid restart: verified ${owner} account`, async (t) => {
+		const { key, store, selection, calls, replies, paid } = paidFixture(t);
+		const text = "  my unsent writing  ";
+		const inputs = m.useConversationInputStore;
+		const original = inputs.getState();
+		t.after(() => inputs.setState(original));
+		const ordinary = `draft:${crypto.randomUUID()}`;
+		original.setCurrentInput(key, text);
+		await m.reservePreparation(await m.quotePreparation(key));
+		replies["/send"] = { status: 502 };
+		assert.equal(await m.admitChatDraft(key, sendInput(text)), null);
+		seedCloudDraft(ordinary);
+		original.setCurrentInput(ordinary, "private");
+		const { partialize, merge } = store.persist.getOptions();
+		const saved = JSON.parse(JSON.stringify(partialize(store.getState())));
+		const marker = { phase: "lost", accountId: selection.account_id };
+		assert.deepEqual(saved.drafts[key].cloudPreparation, marker);
+		const { partialize: saveInput, merge: mergeInput } =
+			inputs.persist.getOptions();
+		inputs.setState(
+			mergeInput(
+				JSON.parse(JSON.stringify(saveInput(inputs.getState()))),
+				inputs.getInitialState(),
+			),
+		);
+		store.setState(merge(saved, store.getInitialState()), true);
+		const landing = store.getState().activeDraftKey;
+		assert.notEqual(landing, key);
+		assert.equal(paid(), undefined);
+		assert.deepEqual(
+			partialize(store.getState()).drafts[key].cloudPreparation,
+			marker,
+		);
+		if (owner === "started writing")
+			inputs.getState().setCurrentInput(landing, "new writing");
+		const input = () =>
+			inputs.getState().inputByConversation[key]?.currentInput;
+		// No preloaded identity: fence the catalogue, leave the editor unreachable,
+		// and keep the inert marker through further persistence while we wait.
+		const id = owner === "different" ? "another" : selection.account_id;
+		const reads = [];
+		currentHandler = async ({ method, url }) => {
+			reads.push(method);
+			return {
+				body: url.endsWith("capacity")
+					? { enabled: true, offered: true }
+					: { sessions: [] },
+			};
+		};
+		assert.ok(store.getState().drafts[ordinary]);
+		const { client, profile } = await mountColdProfile(t, id);
+		assert.equal(store.getState().cloudCatalogueEnabled, false);
+		assert.equal(store.getState().drafts[ordinary], undefined);
+		assert.equal(inputs.getState().inputByConversation[ordinary], undefined);
+		assert.equal(paid(), undefined);
+		store.getState().openDraft(key);
+		assert.equal(store.getState().activeDraftKey, landing);
+		assert.equal(await m.admitChatDraft(key, sendInput(text)), null);
+		assert.equal(await m.quotePreparation(key), null);
+		assert.deepEqual(
+			partialize(store.getState()).drafts[key]?.cloudPreparation,
+			marker,
+		);
+		assert.equal(input(), text);
+		assert.deepEqual(reads, []);
+		if (owner === "signed out") m.beginRadientAuthoritySignOut(client);
+		profile.resolve();
+		await eventually(
+			() => client.getQueryData(m.radientUserKeys.user())?.account?.id === id,
+		);
+		if (owner !== "signed out") {
+			await eventually(
+				() => store.getState().cloudCatalogueDedicated && !client.isFetching(),
+			);
+			assert.deepEqual(reads, ["GET", "GET"]);
+		} else assert.deepEqual(reads, []);
+		assert.equal(store.getState().cloudDraftRecovery, undefined);
+		if (owner === "same" || owner === "started writing") {
+			assert.equal(
+				store.getState().activeDraftKey,
+				owner === "same" ? key : landing,
+			);
+			assert.deepEqual(paid(), marker);
+			assert.equal(input(), text);
+			assert.equal(await m.admitChatDraft(key, sendInput(text)), null);
+			assert.equal(await m.quotePreparation(key), null);
+			// A → B → A must not replay the cold recovery a second time.
+			for (const account of ["another", id]) {
+				m.beginRadientAuthorityTransition(client);
+				m.settleRadientAuthority(
+					client,
+					m.radientAuthorityEpoch(client),
+					account,
+				);
+				client.setQueryData(m.radientUserKeys.user(), {
+					account: { id: account },
+				});
+				assert.equal(paid(), undefined);
+			}
+			// Drain the final owner's reads before the shared HTTP fixture changes.
+			await eventually(
+				() => store.getState().cloudCatalogueDedicated && !client.isFetching(),
+			);
+			assert.ok(reads.every((method) => method === "GET"));
+		}
+		assert.equal(paid(), undefined);
+		assert.equal(input(), undefined);
+		assert.equal(calls.length, 3);
+	});
+}
 
 test("a write during the network walk outranks its older complete answer", async (t) => {
 	const { store, client } = await mountCatalogue(t, () => ({

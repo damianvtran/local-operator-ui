@@ -60,7 +60,9 @@ export function recordDictation(
 	const store = useCanonicalSessionsStore.getState();
 	const draft = store.drafts[key];
 	const item = draftDictation(result);
-	if (!draft || !item) return;
+	// A take begun before paid confirmation can finish afterwards. Keep the
+	// editable transcription, but never bind an unsupported audio receipt.
+	if (!draft || draft.cloudPreparation || !item) return;
 	const takes = draft.dictation ?? [];
 	if (
 		takes.some(

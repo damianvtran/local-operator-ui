@@ -1,0 +1,58 @@
+{
+  "auditor": "copy-reviewer",
+  "instance": "6e15c3d9b6c9-vi",
+  "session": "6e15c3d9b6c9",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": null,
+  "date": "2027-01-01",
+  "locale": "vi",
+  "namespace": "ui.chat.cloud_prepare",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+  "base": "3babb0f621a489097e4a1836e72b3b7656207b6c",
+  "snapshot": "Uncommitted catalogue delta, bound by SHA-256.",
+  "independence": "Different session from translator; no authoring or editing of translation, source or implementation.",
+  "translator": {
+    "instance": "cfda8e30c525",
+    "model": "openai/gpt-6.3-astra",
+    "provenance": "Manager brief; translator profile and fallback not separately attested here."
+  },
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.cloud_prepare.json",
+    "context": "src/i18n/catalogues/en/ui.chat.cloud_prepare.context.json",
+    "vi": "src/i18n/catalogues/vi/ui.chat.cloud_prepare.json"
+  },
+  "sha256": {
+    "en": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+    "context": "7c69c7f61144018be113831108f482eaaf6c8f433dbd4c0244558c70d08045b2",
+    "vi": "ba48804186e0a6afd8933860443e4ac2b8831850d8db29efefa677a6d2d8d0ec"
+  },
+  "references": {
+    "repository": "damianvtran/local-operator",
+    "revision": "e615bfd9c8fe1e43fd656a11985de5c744b71f24",
+    "glossary": "i18n/glossary.md",
+    "glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+    "style": "i18n/style-guides/vi.md",
+    "style_sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51"
+  },
+  "checks": [
+    "All 20 translations compared with English and context, including paid start or reuse, eligibility, progress, 32 KiB plain-text restrictions, and no draft requested on failed verification.",
+    "Billing from setup download start to machine stop even without a message; 1 minute minimum per start; model cost extra; actual pool and settlement rate; no fallback requested; possible hold up to 2 compute hours, not a charge.",
+    "Unused expiry 5 minutes from download start; after Send the 10/30-minute idle timer may reset without input. Lost/stale outcomes retain possible charges and session check before restart; unconfirmed start and send distinguish identical request from unchanged text.",
+    "Exact key and ICU argument parity; no plural or select branches. No embedded bidi controls. Node in-memory desktop translate/translateRaw: 22 cases including localized tier labels, exact USD sample strings 0.040010 and 0.130000, timers 10 and 30 and sample account ID. Repeated with accented, bracketed, 35% padded pseudo-copy in memory."
+  ],
+  "language_review": "Bạn register, NFC. Tạm giữ tiền is distinct from thu phí. Từ lúc … cho đến khi máy dừng and thời điểm quyết toán preserve timing. Cùng yêu cầu differs from nguyên văn nội dung trước đó. See C2 on settings vocabulary.",
+  "limitations": "No frame, fit, mirroring, live billing or release sign-off. Second independent audit and UI verification are separate.",
+  "findings": [
+    {
+      "id": "C2",
+      "severity": "NIT",
+      "key": "ui.chat.cloud_prepare.requirements",
+      "current": "Chọn một mô hình văn bản cụ thể của Radient Pass và giữ nguyên các thiết lập mặc định. Dùng bản nháp mới chỉ có văn bản, không kèm kho lưu trữ hay tệp đính kèm.",
+      "replacement": "Chọn một mô hình văn bản cụ thể của Radient Pass và giữ nguyên các cài đặt mặc định. Dùng bản nháp mới chỉ có văn bản, không kèm kho lưu trữ hay tệp đính kèm.",
+      "reason": "The wording is understandable. The Vietnamese guide reserves cài đặt for settings and assigns thiết lập to setup, as used in terms.",
+      "disposition": "Non-blocking follow-up; retain reviewed bytes for this audit."
+    }
+  ]
+}

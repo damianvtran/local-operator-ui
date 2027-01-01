@@ -61,6 +61,10 @@ import {
 import type { NetworkSummary, PeerRow } from "../../mesh/mesh-types";
 import { radientCloudRowView } from "../../remote-compute/cloud-compute-model";
 import { CloudComputeSection } from "../../remote-compute/cloud-compute-row";
+import {
+	CloudPrepareDialog,
+	usePrepareSupport,
+} from "../../remote-compute/cloud-prepare-dialog";
 import { remoteSheetDirectory } from "../../remote-compute/remote-compute-model";
 import { useCloudCapacity } from "../../remote-compute/remote-compute-store";
 import {
@@ -396,6 +400,16 @@ export const ChatDeviceSlot: FC<{
 		],
 	);
 
+	const [prepareKey, setPrepareKey] = useState<string | null>(null);
+	const canPrepare = usePrepareSupport(
+		Boolean(
+			radientSignedIn &&
+				!sessionId &&
+				draftKey &&
+				placement.kind === "cloud-draft" &&
+				!draft?.cloudPreparation,
+		),
+	);
 	const isLiveCloudRow = Boolean(
 		row && (row.locality === "cloud" || row.host_kind === "radient_cloud"),
 	);
@@ -621,6 +635,9 @@ export const ChatDeviceSlot: FC<{
 			placement={placement}
 			draftKey={draftKey}
 			sessionId={sessionId}
+			onPrepare={
+				canPrepare && draftKey ? () => setPrepareKey(draftKey) : undefined
+			}
 			onOpenRunOnce={identity ? () => setRemoteSurface("sheet") : undefined}
 			onComposerFocus={onComposerFocus}
 			onRequestSignIn={() => setCloudSignInOpen(true)}
@@ -632,7 +649,7 @@ export const ChatDeviceSlot: FC<{
 				placement={placement}
 				model={model}
 				sessionId={sessionId}
-				busy={move?.kind === "moving"}
+				busy={move?.kind === "moving" || !!draft?.cloudPreparation}
 				onPick={onPick}
 				cloudGroup={cloudGroup}
 				cloudBusy={
@@ -665,6 +682,14 @@ export const ChatDeviceSlot: FC<{
 							: draftCwd
 					}
 					onSubmitted={(run) => pinRun(identity, run.id)}
+				/>
+			) : null}
+			{canPrepare && draftKey && prepareKey === draftKey ? (
+				<CloudPrepareDialog
+					key={draftKey}
+					draftKey={draftKey}
+					close={() => setPrepareKey(null)}
+					returnFocus={onComposerFocus}
 				/>
 			) : null}
 			{cloudSignInOpen ? (

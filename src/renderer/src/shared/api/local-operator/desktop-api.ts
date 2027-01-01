@@ -720,11 +720,22 @@ function receiptValidationMessage(
 	return null;
 }
 
-export async function desktopResult<T>(
+// Some protocols distinguish different 2xx replies and forbid a `result`
+// wrapper. Let those callers validate the exact wire pair at the same seam.
+export function desktopResult(
+	request: DesktopRequest,
+	options: DesktopRequestOptions & { rawResponse: true },
+): Promise<DesktopResponse>;
+export function desktopResult<T>(
 	request: DesktopRequest,
 	options?: DesktopRequestOptions,
-): Promise<T> {
+): Promise<T>;
+export async function desktopResult<T>(
+	request: DesktopRequest,
+	options?: DesktopRequestOptions & { rawResponse?: boolean },
+): Promise<T | DesktopResponse> {
 	const response = await desktopRequest(request, options);
+	if (options?.rawResponse) return response;
 	const envelope = response.body as {
 		result?: T;
 		detail?:

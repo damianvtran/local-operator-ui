@@ -91,7 +91,11 @@ import {
 	registerComposerQuoteInserter,
 } from "@features/chat/composer-field";
 import type { DeliveryMode as ComposerDeliveryMode } from "@features/chat/composer-send-key";
-import { sendChordBindings, sendKeyOf } from "@features/chat/composer-send-key";
+import {
+	isRepeatedSendPress,
+	sendChordBindings,
+	sendKeyOf,
+} from "@features/chat/composer-send-key";
 import {
 	type SendRecordingPhase,
 	dictatedSendCheck,
@@ -141,6 +145,7 @@ import {
 } from "@features/chat/utils/attachment-encode";
 import { CONFIG_QUERY_KEY } from "@features/providers/use-provider-status";
 import { cloudImagesDisabledReason } from "@features/remote-compute/cloud-compute-model";
+import { canSendPreparedText } from "@features/remote-compute/cloud-prepare";
 import { CloudWorkspaceMenu } from "@features/remote-compute/cloud-workspace-menu";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import {
@@ -2328,8 +2333,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			}
 			return false;
 		});
+		const paidDraft = useCanonicalSessionsStore((state) =>
+			conversationId
+				? state.drafts[conversationId]?.cloudPreparation
+				: undefined,
+		);
 		const cloudWorkspaceNode = paneIsCloud ? (
 			<CloudWorkspaceMenu
+				disabled={!!paidDraft}
 				sessionId={conversationId}
 				draftKey={
 					conversationId && !conversationId.startsWith("cloud:")
@@ -2797,7 +2808,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const { canUseRadientSpeech, speechBlock } = recordingProbe;
 		const canEnableRecordingFeature =
-			chatDictation?.available ?? canUseRadientSpeech;
+			!paidDraft && (chatDictation?.available ?? canUseRadientSpeech);
 
 		/*
 		 * ONE MICROPHONE, TWO INPUT MODES (design spec `voice-composer/SPEC.md` §3).
@@ -3721,6 +3732,19 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * (`readPlannedSkillBodies`): a second read inside the seam would be a
 					 * second request for an answer already in hand.
 					 */
+					// A paid draft has one byte-bound first prompt. Reject expansions
+					// rather than silently dropping a credential, skill or quote.
+					if (
+						paidDraft &&
+						(planned.length ||
+							replies.length ||
+							attachments.length ||
+							unbackedMarkers(message, []).length ||
+							!canSendPreparedText(paidDraft, message))
+					) {
+						onSlashNote?.(t("ui.chat.cloud_prepare.text"));
+						return false;
+					}
 					const readPlanned = () =>
 						readPlannedSkillBodies(planned, (name) =>
 							readSkillBody(skillReadClient, cwd ?? "", name),
@@ -3861,14 +3885,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						 * markers as before — the bodies were read from the TYPED line, and the
 						 * prose is whichever text the credential step settled on.
 						 */
-						outgoingText,
+						paidDraft ? message : outgoingText,
 						attachments.map((a) => a.path),
 						onEchoPainted,
 						// The typed text, beside the composed payload: the gate answer path
 						// resolves an option ordinal against THIS, never against the string
 						// the reply prefix or inline quote markers produced.
 						stripQuoteMarkers(message, replies).trim(),
-						seam,
+						paidDraft ? undefined : seam,
 						/*
 						 * HOW THIS MESSAGE WAS PRODUCED, stamped at the press (arch §4.2):
 						 * `typed`, `dictated`, or `mixed`. Carriage only - nothing in this
@@ -3960,6 +3984,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					return accepted;
 				},
 			[
+				paidDraft,
 				onSendMessage,
 				conversationId,
 				attachments,
@@ -7046,6 +7071,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		// biome-ignore lint/correctness/useExhaustiveDependencies: `textareaRef.current` is read at event time, not at render time - the caret position only has meaning for the keypress being handled, so listing the ref's current value as a dependency would rebuild this handler on every caret move while still reading the same live node.
 		const handleComposerKeyDown = useCallback(
 			(event: KeyboardEvent<HTMLTextAreaElement>) => {
+				if (isRepeatedSendPress(event.nativeEvent)) {
+					event.preventDefault();
+					return;
+				}
 				/*
 				 * THE REFUSAL COMES FIRST, because `readOnly` is not `disabled`: this
 				 * handler still RUNS while the composer refuses input (the attribute
@@ -7448,6 +7477,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					},
 					sendChordBindings(useUiPreferencesStore.getState().shortcutBindings),
 				);
+				if (
+					sendKey &&
+					paidDraft &&
+					!canSendPreparedText(paidDraft, newMessage)
+				) {
+					event.preventDefault();
+					return;
+				}
 				if (sendRefused && sendKey) {
 					/*
 					 * NOTHING CAN ANSWER, so Enter does not send. The button was already
@@ -7535,6 +7572,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 * its own, with its own review, rather than a tidy-up to fold in here.
 			 */
 			[
+				paidDraft,
 				slash,
 				handleSlashPick,
 				handleSlashExtend,
@@ -11430,7 +11468,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const micControlShown =
 			isPreparing ||
-			(!inlineSpeechBlocked &&
+			(!paidDraft &&
+				!inlineSpeechBlocked &&
 				!isRecording &&
 				!isTranscribing &&
 				!(isLoading && currentJobId));
@@ -11472,6 +11511,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			localFallbackAtSend: false,
 			imagesCount: cloudImageCount,
 		});
+		const paidSendBlocked =
+			paidDraft && !canSendPreparedText(paidDraft, newMessage);
 		const slotBBase = slotBRole({
 			dictation: dictationPhase,
 			alive: Boolean(canonicalStop?.active),
@@ -11493,7 +11534,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		// without widening the box-level `refused` input above - the textarea stays
 		// editable so the reader can remove the image that caused the refusal.
 		const slotB =
-			cloudImagesReason !== null ? { ...slotBBase, enabled: false } : slotBBase;
+			cloudImagesReason !== null || paidSendBlocked
+				? { ...slotBBase, enabled: false }
+				: slotBBase;
 		/*
 		 * Stop and its pressed face are ONE element (same key): the press flips
 		 * `stopping` while the pointer or the keyboard focus is still on it, and a
@@ -13471,6 +13514,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											aria-label={t("ui.chat.composer.attach_file")}
 											data-tour-tag="chat-input-attach-file-button"
 											disabled={
+												!!paidDraft ||
 												Boolean(inline.active) ||
 												isInputDisabled ||
 												isRecording ||

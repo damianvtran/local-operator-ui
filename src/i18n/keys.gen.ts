@@ -73,6 +73,7 @@ import arUiChatAttachments from "./catalogues/ar/ui.chat.attachments.json";
 import arUiChatBridgeReceipt from "./catalogues/ar/ui.chat.bridgeReceipt.json";
 import arUiChatCanonical from "./catalogues/ar/ui.chat.canonical.json";
 import arUiChatClippedRow from "./catalogues/ar/ui.chat.clipped_row.json";
+import arUiChatCloudPrepare from "./catalogues/ar/ui.chat.cloud_prepare.json";
 import arUiChatCloudSession from "./catalogues/ar/ui.chat.cloud_session.json";
 import arUiChatCommentaryActions from "./catalogues/ar/ui.chat.commentary_actions.json";
 import arUiChatComposer from "./catalogues/ar/ui.chat.composer.json";
@@ -291,6 +292,7 @@ import enUiChatAttachments from "./catalogues/en/ui.chat.attachments.json";
 import enUiChatBridgeReceipt from "./catalogues/en/ui.chat.bridgeReceipt.json";
 import enUiChatCanonical from "./catalogues/en/ui.chat.canonical.json";
 import enUiChatClippedRow from "./catalogues/en/ui.chat.clipped_row.json";
+import enUiChatCloudPrepare from "./catalogues/en/ui.chat.cloud_prepare.json";
 import enUiChatCloudSession from "./catalogues/en/ui.chat.cloud_session.json";
 import enUiChatCommentaryActions from "./catalogues/en/ui.chat.commentary_actions.json";
 import enUiChatComposer from "./catalogues/en/ui.chat.composer.json";
@@ -509,6 +511,7 @@ import esUiChatAttachments from "./catalogues/es/ui.chat.attachments.json";
 import esUiChatBridgeReceipt from "./catalogues/es/ui.chat.bridgeReceipt.json";
 import esUiChatCanonical from "./catalogues/es/ui.chat.canonical.json";
 import esUiChatClippedRow from "./catalogues/es/ui.chat.clipped_row.json";
+import esUiChatCloudPrepare from "./catalogues/es/ui.chat.cloud_prepare.json";
 import esUiChatCloudSession from "./catalogues/es/ui.chat.cloud_session.json";
 import esUiChatCommentaryActions from "./catalogues/es/ui.chat.commentary_actions.json";
 import esUiChatComposer from "./catalogues/es/ui.chat.composer.json";
@@ -727,6 +730,7 @@ import frUiChatAttachments from "./catalogues/fr/ui.chat.attachments.json";
 import frUiChatBridgeReceipt from "./catalogues/fr/ui.chat.bridgeReceipt.json";
 import frUiChatCanonical from "./catalogues/fr/ui.chat.canonical.json";
 import frUiChatClippedRow from "./catalogues/fr/ui.chat.clipped_row.json";
+import frUiChatCloudPrepare from "./catalogues/fr/ui.chat.cloud_prepare.json";
 import frUiChatCloudSession from "./catalogues/fr/ui.chat.cloud_session.json";
 import frUiChatCommentaryActions from "./catalogues/fr/ui.chat.commentary_actions.json";
 import frUiChatComposer from "./catalogues/fr/ui.chat.composer.json";
@@ -945,6 +949,7 @@ import hiUiChatAttachments from "./catalogues/hi/ui.chat.attachments.json";
 import hiUiChatBridgeReceipt from "./catalogues/hi/ui.chat.bridgeReceipt.json";
 import hiUiChatCanonical from "./catalogues/hi/ui.chat.canonical.json";
 import hiUiChatClippedRow from "./catalogues/hi/ui.chat.clipped_row.json";
+import hiUiChatCloudPrepare from "./catalogues/hi/ui.chat.cloud_prepare.json";
 import hiUiChatCloudSession from "./catalogues/hi/ui.chat.cloud_session.json";
 import hiUiChatCommentaryActions from "./catalogues/hi/ui.chat.commentary_actions.json";
 import hiUiChatComposer from "./catalogues/hi/ui.chat.composer.json";
@@ -1163,6 +1168,7 @@ import koUiChatAttachments from "./catalogues/ko/ui.chat.attachments.json";
 import koUiChatBridgeReceipt from "./catalogues/ko/ui.chat.bridgeReceipt.json";
 import koUiChatCanonical from "./catalogues/ko/ui.chat.canonical.json";
 import koUiChatClippedRow from "./catalogues/ko/ui.chat.clipped_row.json";
+import koUiChatCloudPrepare from "./catalogues/ko/ui.chat.cloud_prepare.json";
 import koUiChatCloudSession from "./catalogues/ko/ui.chat.cloud_session.json";
 import koUiChatCommentaryActions from "./catalogues/ko/ui.chat.commentary_actions.json";
 import koUiChatComposer from "./catalogues/ko/ui.chat.composer.json";
@@ -1381,6 +1387,7 @@ import ptUiChatAttachments from "./catalogues/pt/ui.chat.attachments.json";
 import ptUiChatBridgeReceipt from "./catalogues/pt/ui.chat.bridgeReceipt.json";
 import ptUiChatCanonical from "./catalogues/pt/ui.chat.canonical.json";
 import ptUiChatClippedRow from "./catalogues/pt/ui.chat.clipped_row.json";
+import ptUiChatCloudPrepare from "./catalogues/pt/ui.chat.cloud_prepare.json";
 import ptUiChatCloudSession from "./catalogues/pt/ui.chat.cloud_session.json";
 import ptUiChatCommentaryActions from "./catalogues/pt/ui.chat.commentary_actions.json";
 import ptUiChatComposer from "./catalogues/pt/ui.chat.composer.json";
@@ -1599,6 +1606,7 @@ import ruUiChatAttachments from "./catalogues/ru/ui.chat.attachments.json";
 import ruUiChatBridgeReceipt from "./catalogues/ru/ui.chat.bridgeReceipt.json";
 import ruUiChatCanonical from "./catalogues/ru/ui.chat.canonical.json";
 import ruUiChatClippedRow from "./catalogues/ru/ui.chat.clipped_row.json";
+import ruUiChatCloudPrepare from "./catalogues/ru/ui.chat.cloud_prepare.json";
 import ruUiChatCloudSession from "./catalogues/ru/ui.chat.cloud_session.json";
 import ruUiChatCommentaryActions from "./catalogues/ru/ui.chat.commentary_actions.json";
 import ruUiChatComposer from "./catalogues/ru/ui.chat.composer.json";
@@ -1817,6 +1825,7 @@ import ukUiChatAttachments from "./catalogues/uk/ui.chat.attachments.json";
 import ukUiChatBridgeReceipt from "./catalogues/uk/ui.chat.bridgeReceipt.json";
 import ukUiChatCanonical from "./catalogues/uk/ui.chat.canonical.json";
 import ukUiChatClippedRow from "./catalogues/uk/ui.chat.clipped_row.json";
+import ukUiChatCloudPrepare from "./catalogues/uk/ui.chat.cloud_prepare.json";
 import ukUiChatCloudSession from "./catalogues/uk/ui.chat.cloud_session.json";
 import ukUiChatCommentaryActions from "./catalogues/uk/ui.chat.commentary_actions.json";
 import ukUiChatComposer from "./catalogues/uk/ui.chat.composer.json";
@@ -2035,6 +2044,7 @@ import urUiChatAttachments from "./catalogues/ur/ui.chat.attachments.json";
 import urUiChatBridgeReceipt from "./catalogues/ur/ui.chat.bridgeReceipt.json";
 import urUiChatCanonical from "./catalogues/ur/ui.chat.canonical.json";
 import urUiChatClippedRow from "./catalogues/ur/ui.chat.clipped_row.json";
+import urUiChatCloudPrepare from "./catalogues/ur/ui.chat.cloud_prepare.json";
 import urUiChatCloudSession from "./catalogues/ur/ui.chat.cloud_session.json";
 import urUiChatCommentaryActions from "./catalogues/ur/ui.chat.commentary_actions.json";
 import urUiChatComposer from "./catalogues/ur/ui.chat.composer.json";
@@ -2253,6 +2263,7 @@ import viUiChatAttachments from "./catalogues/vi/ui.chat.attachments.json";
 import viUiChatBridgeReceipt from "./catalogues/vi/ui.chat.bridgeReceipt.json";
 import viUiChatCanonical from "./catalogues/vi/ui.chat.canonical.json";
 import viUiChatClippedRow from "./catalogues/vi/ui.chat.clipped_row.json";
+import viUiChatCloudPrepare from "./catalogues/vi/ui.chat.cloud_prepare.json";
 import viUiChatCloudSession from "./catalogues/vi/ui.chat.cloud_session.json";
 import viUiChatCommentaryActions from "./catalogues/vi/ui.chat.commentary_actions.json";
 import viUiChatComposer from "./catalogues/vi/ui.chat.composer.json";
@@ -2471,6 +2482,7 @@ import zhCNUiChatAttachments from "./catalogues/zh-CN/ui.chat.attachments.json";
 import zhCNUiChatBridgeReceipt from "./catalogues/zh-CN/ui.chat.bridgeReceipt.json";
 import zhCNUiChatCanonical from "./catalogues/zh-CN/ui.chat.canonical.json";
 import zhCNUiChatClippedRow from "./catalogues/zh-CN/ui.chat.clipped_row.json";
+import zhCNUiChatCloudPrepare from "./catalogues/zh-CN/ui.chat.cloud_prepare.json";
 import zhCNUiChatCloudSession from "./catalogues/zh-CN/ui.chat.cloud_session.json";
 import zhCNUiChatCommentaryActions from "./catalogues/zh-CN/ui.chat.commentary_actions.json";
 import zhCNUiChatComposer from "./catalogues/zh-CN/ui.chat.composer.json";
@@ -2692,6 +2704,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatBridgeReceipt,
 	...enUiChatCanonical,
 	...enUiChatClippedRow,
+	...enUiChatCloudPrepare,
 	...enUiChatCloudSession,
 	...enUiChatCommentaryActions,
 	...enUiChatComposer,
@@ -2917,6 +2930,7 @@ export const bundledCatalogues: Readonly<
 		...arUiChatBridgeReceipt,
 		...arUiChatCanonical,
 		...arUiChatClippedRow,
+		...arUiChatCloudPrepare,
 		...arUiChatCloudSession,
 		...arUiChatCommentaryActions,
 		...arUiChatComposer,
@@ -3138,6 +3152,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatBridgeReceipt,
 		...esUiChatCanonical,
 		...esUiChatClippedRow,
+		...esUiChatCloudPrepare,
 		...esUiChatCloudSession,
 		...esUiChatCommentaryActions,
 		...esUiChatComposer,
@@ -3358,6 +3373,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatBridgeReceipt,
 		...frUiChatCanonical,
 		...frUiChatClippedRow,
+		...frUiChatCloudPrepare,
 		...frUiChatCloudSession,
 		...frUiChatCommentaryActions,
 		...frUiChatComposer,
@@ -3578,6 +3594,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatBridgeReceipt,
 		...hiUiChatCanonical,
 		...hiUiChatClippedRow,
+		...hiUiChatCloudPrepare,
 		...hiUiChatCloudSession,
 		...hiUiChatCommentaryActions,
 		...hiUiChatComposer,
@@ -3798,6 +3815,7 @@ export const bundledCatalogues: Readonly<
 		...koUiChatBridgeReceipt,
 		...koUiChatCanonical,
 		...koUiChatClippedRow,
+		...koUiChatCloudPrepare,
 		...koUiChatCloudSession,
 		...koUiChatCommentaryActions,
 		...koUiChatComposer,
@@ -4018,6 +4036,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiChatBridgeReceipt,
 		...ptUiChatCanonical,
 		...ptUiChatClippedRow,
+		...ptUiChatCloudPrepare,
 		...ptUiChatCloudSession,
 		...ptUiChatCommentaryActions,
 		...ptUiChatComposer,
@@ -4238,6 +4257,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatBridgeReceipt,
 		...ruUiChatCanonical,
 		...ruUiChatClippedRow,
+		...ruUiChatCloudPrepare,
 		...ruUiChatCloudSession,
 		...ruUiChatCommentaryActions,
 		...ruUiChatComposer,
@@ -4458,6 +4478,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiChatBridgeReceipt,
 		...ukUiChatCanonical,
 		...ukUiChatClippedRow,
+		...ukUiChatCloudPrepare,
 		...ukUiChatCloudSession,
 		...ukUiChatCommentaryActions,
 		...ukUiChatComposer,
@@ -4678,6 +4699,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatBridgeReceipt,
 		...urUiChatCanonical,
 		...urUiChatClippedRow,
+		...urUiChatCloudPrepare,
 		...urUiChatCloudSession,
 		...urUiChatCommentaryActions,
 		...urUiChatComposer,
@@ -4898,6 +4920,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatBridgeReceipt,
 		...viUiChatCanonical,
 		...viUiChatClippedRow,
+		...viUiChatCloudPrepare,
 		...viUiChatCloudSession,
 		...viUiChatCommentaryActions,
 		...viUiChatComposer,
@@ -5118,6 +5141,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatBridgeReceipt,
 		...zhCNUiChatCanonical,
 		...zhCNUiChatClippedRow,
+		...zhCNUiChatCloudPrepare,
 		...zhCNUiChatCloudSession,
 		...zhCNUiChatCommentaryActions,
 		...zhCNUiChatComposer,
@@ -8421,6 +8445,26 @@ export type MessageParams = {
 	"ui.chat.clipped_row.viewer.retry": undefined;
 	"ui.chat.clipped_row.viewer.size": { total: string };
 	"ui.chat.clipped_row.viewer.title": undefined;
+	"ui.chat.cloud_prepare.account": { account: string };
+	"ui.chat.cloud_prepare.confirm": undefined;
+	"ui.chat.cloud_prepare.hold": undefined;
+	"ui.chat.cloud_prepare.idle": { minutes: string };
+	"ui.chat.cloud_prepare.lost": undefined;
+	"ui.chat.cloud_prepare.menu": undefined;
+	"ui.chat.cloud_prepare.preparing": undefined;
+	"ui.chat.cloud_prepare.rate": { mode: string; rate: string };
+	"ui.chat.cloud_prepare.ready": undefined;
+	"ui.chat.cloud_prepare.requirements": undefined;
+	"ui.chat.cloud_prepare.reserve_unknown": undefined;
+	"ui.chat.cloud_prepare.reserving": undefined;
+	"ui.chat.cloud_prepare.send_unknown": undefined;
+	"ui.chat.cloud_prepare.sending": undefined;
+	"ui.chat.cloud_prepare.settlement": undefined;
+	"ui.chat.cloud_prepare.stale": undefined;
+	"ui.chat.cloud_prepare.terms": undefined;
+	"ui.chat.cloud_prepare.text": undefined;
+	"ui.chat.cloud_prepare.title": undefined;
+	"ui.chat.cloud_prepare.unavailable": undefined;
 	"ui.chat.cloud_session.allowance.exhausted": { rate: string };
 	"ui.chat.cloud_session.allowance.mixed": { hours: number; rate: string };
 	"ui.chat.cloud_session.allowance.model_note": undefined;

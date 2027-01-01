@@ -1,0 +1,22 @@
+{
+	"ui.chat.cloud_prepare.account": "Compte : {account}",
+	"ui.chat.cloud_prepare.confirm": "Démarrer ou réutiliser un brouillon payant",
+	"ui.chat.cloud_prepare.hold": "Radient peut bloquer temporairement sur votre solde l’équivalent de 2 heures de calcul au maximum. Ce blocage n’est pas un débit.",
+	"ui.chat.cloud_prepare.idle": "Les brouillons inutilisés expirent 5 minutes après le début du téléchargement. Une fois que vous avez sélectionné « Envoyer », le délai d’inactivité de {minutes} minutes peut repartir de zéro sans intervention de votre part.",
+	"ui.chat.cloud_prepare.lost": "Impossible de vérifier ce brouillon payant. Des frais peuvent s’appliquer. Vérifiez les sessions cloud avant de recommencer.",
+	"ui.chat.cloud_prepare.menu": "Préparer le cloud…",
+	"ui.chat.cloud_prepare.preparing": "Préparation du cloud · Vous pouvez déjà envoyer votre message",
+	"ui.chat.cloud_prepare.rate": "{mode} · {rate} USD/h",
+	"ui.chat.cloud_prepare.ready": "Machine cloud en marche · Envoyez votre premier message",
+	"ui.chat.cloud_prepare.requirements": "Choisissez un modèle de texte précis de Radient Pass sans modifier ses paramètres par défaut. Utilisez un nouveau brouillon contenant uniquement du texte, sans dépôt ni pièce jointe.",
+	"ui.chat.cloud_prepare.reserve_unknown": "Démarrage non confirmé. Des frais peuvent s’appliquer. Vérifiez les sessions cloud ou relancez la même demande.",
+	"ui.chat.cloud_prepare.reserving": "Demande de brouillon payant en cours…",
+	"ui.chat.cloud_prepare.send_unknown": "Envoi non confirmé. Des frais peuvent s’appliquer. Vérifiez les sessions cloud ou renvoyez exactement le même texte.",
+	"ui.chat.cloud_prepare.sending": "Envoi au brouillon payant…",
+	"ui.chat.cloud_prepare.settlement": "Le montant final dépend du pool de calcul effectivement utilisé et du tarif en vigueur au moment du règlement. Aucune solution de repli n’a été demandée.",
+	"ui.chat.cloud_prepare.stale": "Le brouillon a expiré ou la demande ne correspond plus. Des frais restent possibles. Vérifiez les sessions cloud avant de recommencer.",
+	"ui.chat.cloud_prepare.terms": "La facturation commence dès que la machine cloud lance le téléchargement nécessaire à sa configuration et se poursuit jusqu’à son arrêt, même si vous n’envoyez aucun message. Chaque démarrage est facturé au minimum 1 minute. L’utilisation du modèle est facturée en supplément.",
+	"ui.chat.cloud_prepare.text": "Utilisez uniquement du texte brut, dans la limite de 32 KiB. Retirez les pièces jointes, les réponses et les commandes spéciales.",
+	"ui.chat.cloud_prepare.title": "Préparer Radient Cloud pendant que vous écrivez ?",
+	"ui.chat.cloud_prepare.unavailable": "Impossible de vérifier le prix ou le modèle. Aucun brouillon n’a été demandé. Fermez cette fenêtre et réessayez."
+}

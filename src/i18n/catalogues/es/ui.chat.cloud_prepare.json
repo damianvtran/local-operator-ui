@@ -1,0 +1,22 @@
+{
+	"ui.chat.cloud_prepare.account": "Cuenta: {account}",
+	"ui.chat.cloud_prepare.confirm": "Iniciar o reutilizar un borrador de pago",
+	"ui.chat.cloud_prepare.hold": "Radient puede retener en tu saldo el importe de hasta 2 horas de cómputo. Una retención no es un cargo.",
+	"ui.chat.cloud_prepare.idle": "Los borradores sin usar caducan 5 minutos después de que empiece la descarga. Tras pulsar “Enviar”, el temporizador de inactividad de {minutes} minutos puede reiniciarse sin que hagas nada.",
+	"ui.chat.cloud_prepare.lost": "No se puede verificar este borrador de pago. Es posible que se apliquen cargos. Revisa las sesiones en la nube antes de volver a empezar.",
+	"ui.chat.cloud_prepare.menu": "Preparar la nube…",
+	"ui.chat.cloud_prepare.preparing": "Preparando la nube · Ya puedes enviar tu mensaje",
+	"ui.chat.cloud_prepare.rate": "{mode} · {rate} USD/hora",
+	"ui.chat.cloud_prepare.ready": "La nube está en marcha · Envía tu primer mensaje",
+	"ui.chat.cloud_prepare.requirements": "Elige un modelo de texto concreto de Radient Pass sin cambiar sus ajustes predeterminados. Usa un borrador nuevo de solo texto, sin repositorio ni archivos adjuntos.",
+	"ui.chat.cloud_prepare.reserve_unknown": "No se ha confirmado el inicio. Es posible que se apliquen cargos. Revisa las sesiones en la nube o vuelve a enviar la misma solicitud.",
+	"ui.chat.cloud_prepare.reserving": "Solicitando un borrador de pago…",
+	"ui.chat.cloud_prepare.send_unknown": "No se ha confirmado el envío. Es posible que se apliquen cargos. Revisa las sesiones en la nube o vuelve a enviar exactamente el mismo texto.",
+	"ui.chat.cloud_prepare.sending": "Enviando al borrador de pago…",
+	"ui.chat.cloud_prepare.settlement": "El importe final depende del grupo de recursos de cómputo que se use y de la tarifa vigente en el momento de la liquidación. No se ha solicitado el cambio a una opción de reserva.",
+	"ui.chat.cloud_prepare.stale": "El borrador ha caducado o la solicitud ya no coincide. Aún podrían aplicarse cargos. Revisa las sesiones en la nube antes de volver a empezar.",
+	"ui.chat.cloud_prepare.terms": "La facturación comienza cuando la máquina en la nube inicia la descarga para configurarse y continúa hasta que la máquina se detiene, aunque nunca envíes un mensaje. Se cobra un mínimo de 1 minuto por cada arranque. El uso del modelo se cobra aparte.",
+	"ui.chat.cloud_prepare.text": "Usa solo texto sin formato, hasta 32 KiB. Quita los archivos adjuntos, las respuestas y los comandos especiales.",
+	"ui.chat.cloud_prepare.title": "¿Preparar Radient Cloud mientras escribes?",
+	"ui.chat.cloud_prepare.unavailable": "No se ha podido verificar el precio o el modelo. No se ha solicitado ningún borrador. Cierra este cuadro de diálogo y vuelve a intentarlo."
+}

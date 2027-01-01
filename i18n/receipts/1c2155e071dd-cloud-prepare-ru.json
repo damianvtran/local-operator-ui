@@ -1,0 +1,52 @@
+{
+	"auditor": "copy-reviewer",
+	"instance": "1c2155e071dd-cloud-prepare-ru",
+	"session": "1c2155e071dd",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"date": "2027-01-01",
+	"locale": "ru",
+	"namespace": "ui.chat.cloud_prepare",
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"independent": true,
+	"translator": {
+		"session": "cfda8e30c525",
+		"model": "openai/gpt-6.3-astra",
+		"source": "Manager-provided audit brief; separate translator session."
+	},
+	"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+	"base_commit": "3babb0f621a489097e4a1836e72b3b7656207b6c",
+	"source_state": "Frozen uncommitted catalogues",
+	"source_path": "src/i18n/catalogues/en/ui.chat.cloud_prepare.json",
+	"context_path": "src/i18n/catalogues/en/ui.chat.cloud_prepare.context.json",
+	"target_path": "src/i18n/catalogues/ru/ui.chat.cloud_prepare.json",
+	"sha256": {
+		"en": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+		"context": "7c69c7f61144018be113831108f482eaaf6c8f433dbd4c0244558c70d08045b2",
+		"ru": "174a9b3b10cb00984e4dcfc0d23709618c265bbb1f0ec7ca77735adfa4882eaa"
+	},
+	"references": {
+		"repository": "local-operator",
+		"revision": "e615bfd9c8fe1e43fd656a11985de5c744b71f24",
+		"glossary": "i18n/glossary.md",
+		"glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+		"style_guide": "i18n/style-guides/ru.md",
+		"style_guide_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+	},
+	"review": {
+		"coverage": "20/20 target values read against English and context. Checked account, tiers, explicit paid start or reuse, no automatic retry, text-only draft, no repository or attachments and 32 KiB limit.",
+		"billing": "Setup download start through machine stop even without a send; one-minute minimum per start; model extra. Up to two hours of compute held, not charged. Actual pool and settlement rate, no fallback requested. Five-minute unused expiry from download start; post-send timer can reset without user input.",
+		"recovery": "Unconfirmed start: check sessions or retry same request. Unconfirmed send: check sessions or resend identical text. Lost/stale: charges still possible, check sessions before restarting. Unavailable: no draft requested, close and retry.",
+		"locale": "Lowercase вы, infinitive actions and correct минут for 5, 10 and 30. Блокировка — не списание uses a Russian predicate dash, not a parenthetical aside. Тот же запрос and тот же текст без изменений preserve separate retries."
+	},
+	"checks": {
+		"catalogue": "Generation freshness, context parity, duplicate check and manifest coverage passed. This namespace has 20 context records and no maxCells budgets.",
+		"copy_scan": "design-qa copy_scan.py across English and 11 targets: 12 files, 209 candidate strings, 0 findings. Separate semantic review covered every value.",
+		"structure": "Exact keys and ordered FormatJS argument kinds: account, minutes, mode, rate are plain arguments. No plural/select or tag branches. No manual bidi controls. Radient, Radient Cloud, Radient Pass, USD and 32 KiB preserved.",
+		"runtime": "40/40 in-memory translate and translateRaw cases agreed with catalogue substitutions after stripping runtime isolates: Cheaper/10 or Faster/30, synthetic account IDs and exact USD decimals including trailing zeros. 20/20 expanded pseudo-localized strings passed interpolation.",
+		"rtl": "LTR locale; no manual controls."
+	},
+	"limitations": "Source and text runtime only. No UI rendering, visual fit, screen-reader, billing transaction, ledger or release claim."
+}
