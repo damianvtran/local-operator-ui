@@ -229,6 +229,10 @@ import {
 	withRememberedDirectory,
 } from "./picker-directory";
 import {
+	hasInBundlePythonRuntime,
+	pruneStalePythonBytecodeCache,
+} from "./python-bytecode-cache";
+import {
 	createQuitExitDeadline,
 	quitExitDeadlineMs,
 } from "./quit-exit-deadline";
@@ -5896,6 +5900,37 @@ app
 			}
 			activeUpdateService?.observeAttachedPromotion();
 		});
+
+		// Reclaim leaked `<userData>/python-bytecode-cache` entries accumulated by
+		// older builds that forced `PYTHONPYCACHEPREFIX` on out-of-bundle installs.
+		// Deferred, bounded, non-blocking, and unref'd so it never delays startup
+		// or holds the app open on quit.
+		const bytecodePruneAbort = new AbortController();
+		app.once("before-quit", () => {
+			bytecodePruneAbort.abort();
+		});
+		const bytecodePruneTimer = setTimeout(() => {
+			void pruneStalePythonBytecodeCache({
+				userDataDir: app.getPath("userData"),
+				hasInBundlePython: () => hasInBundlePythonRuntime(),
+				signal: bytecodePruneAbort.signal,
+			})
+				.then((result) => {
+					if (result.removedEntries > 0) {
+						logger.info(
+							`Pruned ${result.removedEntries} stale python-bytecode-cache entry(s) (${result.remainingEntries} remaining).`,
+							LogFileType.BACKEND,
+						);
+					}
+				})
+				.catch((error) => {
+					logger.warn(
+						`Stale python-bytecode-cache cleanup skipped: ${error instanceof Error ? error.message : String(error)}`,
+						LogFileType.BACKEND,
+					);
+				});
+		}, 20_000);
+		bytecodePruneTimer.unref();
 
 		// Check if backend manager is disabled via environment variable
 		const isBackendManagerDisabled =

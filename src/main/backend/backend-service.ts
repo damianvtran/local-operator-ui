@@ -182,16 +182,45 @@ export const OWNED_STOP_WORST_MS =
  * naming a number, and every rung of `readinessPollDelayMs` is at most this. */
 export const READINESS_POLL_INTERVAL_MS = 1_000;
 
-/** How long an owned serve gets to answer `/health` before the start fails,
- * counted as the sum of the waits BETWEEN attempts - exactly what the old
- * `30 attempts x 1 s` loop counted (it never added the probes' own time
- * either), so the bound is the one it always was. It is a sum of scheduled
- * waits rather than a wall clock so the loop stays a pure function of its
- * schedule: `owned-serve-lifecycle.test.mjs` shortens those waits to drive a
- * start that never becomes ready, and a wall-clock bound would make that test
- * sit out the whole 30 s. */
+/** Initial readiness budget for a silent/stalled owned serve before timing out,
+ * counted as the sum of the waits BETWEEN attempts so the loop stays a pure
+ * function of its schedule (`owned-serve-lifecycle.test.mjs` shortens those
+ * waits to drive a start that never becomes ready). */
 export const READINESS_BUDGET_MS = 30_000;
+/** Hard upper bound when an alive owned serve is actively making startup
+ * progress (emitting stdout/stderr output or answering HTTP) under heavy host
+ * load so Electron does not SIGTERM a healthy booting server at 30 s. */
+export const READINESS_PROGRESS_CEILING_MS = 90_000;
+/** How long a positive launcher usability verdict is reused across back-to-back
+ * startup checks for the same resolved launcher fingerprint. */
+export const LAUNCHER_PROBE_CACHE_TTL_MS = 15_000;
 const HEALTH_CHECK_TIMEOUT_MS = 3_000;
+
+/**
+ * Compute the current readiness budget given observed startup progress.
+ *
+ * Pure function of the virtual readiness schedule so tests remain deterministic:
+ * - A silent/stalled process stays at `baseBudgetMs` (`READINESS_BUDGET_MS`).
+ * - A live process that emitted output or answered HTTP extends its budget to
+ *   `lastProgressAtWaitedMs + baseBudgetMs`, capped at `ceilingMs`.
+ */
+export function resolveReadinessBudgetMs(input: {
+	waitedMs: number;
+	currentBudgetMs: number;
+	lastProgressAtWaitedMs: number | null;
+	baseBudgetMs?: number;
+	ceilingMs?: number;
+}): number {
+	const base = input.baseBudgetMs ?? READINESS_BUDGET_MS;
+	const ceiling = input.ceilingMs ?? READINESS_PROGRESS_CEILING_MS;
+	if (input.lastProgressAtWaitedMs === null) {
+		return Math.min(input.currentBudgetMs, ceiling);
+	}
+	return Math.min(
+		ceiling,
+		Math.max(input.currentBudgetMs, input.lastProgressAtWaitedMs + base),
+	);
+}
 
 /**
  * The shortest gap between two recoveries this app's own ANSWERED requests start.
@@ -262,12 +291,12 @@ export function readinessPollDelayMs(elapsedMs: number): number {
 }
 
 /** The first-run watchdog needs wall time, not just the accumulated sleeps.
- * Walk the same schedule as startOwned, including the last sleep and one
- * bounded HTTP probe per rung (currently 90 probes, plus 30 s of sleeps). */
+ * Walk the same schedule as startOwned up to `READINESS_PROGRESS_CEILING_MS`,
+ * including the last sleep and one bounded HTTP probe per rung. */
 export const READINESS_WALL_WORST_MS = (() => {
 	let waited = 0;
 	let probes = 0;
-	while (waited < READINESS_BUDGET_MS) {
+	while (waited < READINESS_PROGRESS_CEILING_MS) {
 		waited += readinessPollDelayMs(waited);
 		probes++;
 	}
@@ -897,7 +926,11 @@ export class BackendServiceManager {
 	private launcherVerdict: {
 		fingerprint: string;
 		verdict: Promise<LauncherUsability>;
+		settledAt: number | null;
+		usable: boolean | null;
 	} | null = null;
+	private launcherCheckInFlight: Promise<boolean> | null = null;
+	private lastHealthAnsweredAt = 0;
 	private port: number;
 	private backendUrl: string;
 	/**
@@ -2212,9 +2245,11 @@ export class BackendServiceManager {
 	 * one that decides whether the backend this app spawns can banner the
 	 * operator (see the comment on that entry, and `./notification-launch`).
 	 */
-	private backendSpawnEnv(): Record<string, string | undefined> {
+	private backendSpawnEnv(
+		target?: string | null,
+	): Record<string, string | undefined> {
 		return withoutAgentShellMarker({
-			...withPythonBytecodeCache(this.shellEnv, this.appDataPath),
+			...withPythonBytecodeCache(this.shellEnv, this.appDataPath, target),
 			// Managed starts rotate the token; set after the spread so the spawn
 			// can never inherit a stale one from the shell environment. `start()`
 			// mints it before it can reach a spawn site, so the `??` only satisfies
@@ -2611,6 +2646,19 @@ export class BackendServiceManager {
 	 * answered, false when there is none or it could not be used.
 	 */
 	async checkLocalOperatorExists(): Promise<boolean> {
+		if (this.launcherCheckInFlight) return this.launcherCheckInFlight;
+		const run = this.checkLocalOperatorExistsUncached();
+		this.launcherCheckInFlight = run;
+		try {
+			return await run;
+		} finally {
+			if (this.launcherCheckInFlight === run) {
+				this.launcherCheckInFlight = null;
+			}
+		}
+	}
+
+	private async checkLocalOperatorExistsUncached(): Promise<boolean> {
 		const command = this.globalConsoleScript();
 		if (!command) {
 			logger.info(
@@ -2693,27 +2741,51 @@ export class BackendServiceManager {
 	private probeLauncherFor(command: string): Promise<LauncherUsability> {
 		let fingerprint = command;
 		try {
+			let resolved = command;
+			try {
+				resolved = fs.realpathSync(command);
+			} catch {
+				// Keep the unresolved path if realpath fails; statSync below handles it.
+			}
 			const stat = fs.statSync(command);
-			fingerprint = `${command}\u0000${stat.size}\u0000${stat.mtimeMs}`;
+			fingerprint = `${command}\u0000${resolved}\u0000${stat.size}\u0000${stat.mtimeMs}`;
 		} catch {
 			// Not an answer: the probe below is.
 		}
-		if (this.launcherVerdict?.fingerprint === fingerprint) {
-			return this.launcherVerdict.verdict;
+		const cached = this.launcherVerdict;
+		if (cached && cached.fingerprint === fingerprint) {
+			if (
+				cached.settledAt === null ||
+				(cached.usable === true &&
+					Date.now() - cached.settledAt < LAUNCHER_PROBE_CACHE_TTL_MS)
+			) {
+				return cached.verdict;
+			}
 		}
 		const verdict = probeGlobalLauncher(
 			command,
-			withPythonBytecodeCache(process.env, this.appDataPath),
+			withPythonBytecodeCache(process.env, this.appDataPath, command),
 		);
-		this.launcherVerdict = { fingerprint, verdict };
+		const entry: NonNullable<BackendServiceManager["launcherVerdict"]> = {
+			fingerprint,
+			verdict,
+			settledAt: null,
+			usable: null,
+		};
+		this.launcherVerdict = entry;
 		/*
 		 * The negative is released the moment it settles, and the check names THIS
 		 * promise so a newer probe that has already replaced the slot is never cleared
-		 * by an older one. See the field for why the directions are asymmetric.
+		 * by an older one. Positives carry a brief TTL so startup calls back-to-back
+		 * share one `--version` probe without holding a stale verdict indefinitely.
 		 */
 		verdict.then((answer) => {
-			if (!answer.usable && this.launcherVerdict?.verdict === verdict) {
+			if (this.launcherVerdict !== entry) return;
+			if (!answer.usable) {
 				this.launcherVerdict = null;
+			} else {
+				entry.settledAt = Date.now();
+				entry.usable = true;
 			}
 		});
 		return verdict;
@@ -3778,7 +3850,23 @@ export class BackendServiceManager {
 			 * its own bound instead of spawning with the PATH the app was launched with.
 			 */
 			await this.settleUserShellPath();
-			const env = this.backendSpawnEnv();
+			const globalExecutable = globalInstall
+				? await this.resolveGlobalConsole()
+				: null;
+			const bundledBin = join(
+				this.venvPath,
+				process.platform === "win32" ? "Scripts" : "bin",
+			);
+			const bundledPython = join(
+				bundledBin,
+				process.platform === "win32" ? "python.exe" : "python",
+			);
+			const targetExecutable = globalExecutable
+				? process.platform === "win32"
+					? globalExecutable
+					: consoleInterpreter(globalExecutable)
+				: bundledPython;
+			const env = this.backendSpawnEnv(targetExecutable);
 			/*
 			 * The interpreter to own, as CLAIMS rather than one path.
 			 *
@@ -3791,26 +3879,19 @@ export class BackendServiceManager {
 			 * an app that cannot start (review round 2, F8).
 			 */
 			let interpreters: string[];
-			if (globalInstall) {
+			if (globalExecutable) {
 				this.startupMode = LocalOperatorStartupMode.GLOBAL_INSTALL;
-				const executable = await this.resolveGlobalConsole();
 				interpreters =
 					process.platform === "win32"
-						? await windowsInterpreterCandidates(executable, env)
-						: [consoleInterpreter(executable)];
+						? await windowsInterpreterCandidates(globalExecutable, env)
+						: [targetExecutable];
 			} else {
 				this.startupMode = LocalOperatorStartupMode.APP_BUNDLED_VENV;
-				const bin = join(
-					this.venvPath,
-					process.platform === "win32" ? "Scripts" : "bin",
-				);
-				interpreters = [
-					join(bin, process.platform === "win32" ? "python.exe" : "python"),
-				];
+				interpreters = [bundledPython];
 				// Preserve activation's environment without leaving an activation
 				// shell between the ChildProcess handle and the actual HTTP server.
 				env.VIRTUAL_ENV = this.venvPath;
-				env.PATH = `${bin}${process.platform === "win32" ? ";" : ":"}${env.PATH ?? ""}`;
+				env.PATH = `${bundledBin}${process.platform === "win32" ? ";" : ":"}${env.PATH ?? ""}`;
 				env.PYTHONHOME = undefined;
 			}
 			this.beginStartupAttempt();
@@ -3873,41 +3954,53 @@ export class BackendServiceManager {
 				child.stdin?.on("error", () => {});
 				child.stdin?.end(`${token}\n`);
 			}
+			const startupStartedAt = Date.now();
+			let readinessWaitedMs = 0;
+			let readinessBudgetMs = READINESS_BUDGET_MS;
+			let lastProgressAtWaitedMs: number | null = null;
+
 			this.setStartup({
 				phase: "starting",
 				// From the spawn, not `attemptStartedAt`: the bar is drawn against
 				// the readiness budget, which the loop below measures from here.
-				startedAt: Date.now(),
-				budgetMs: READINESS_BUDGET_MS,
+				startedAt: startupStartedAt,
+				budgetMs: readinessBudgetMs,
 				attempt: this.startupAttempts,
 				settledAt: null,
 				failure: null,
 				failuresInRow: this.failuresInRow,
 			});
 
-			// Log output
+			// Log output and treat live output from the booting child as startup
+			// progress so heavy host load does not SIGTERM a server actively booting.
 			if (child.stdout) {
 				child.stdout.on("data", (data) => {
+					const text = String(data);
+					if (text.trim().length > 0) {
+						lastProgressAtWaitedMs = readinessWaitedMs;
+					}
 					logger.info(`Backend stdout: ${data}`, LogFileType.BACKEND);
 				});
 			}
 
 			if (child.stderr) {
 				child.stderr.on("data", (data) => {
+					const text = String(data);
+					if (text.trim().length > 0) {
+						lastProgressAtWaitedMs = readinessWaitedMs;
+					}
 					logger.error(`Backend stderr: ${data}`, LogFileType.BACKEND);
-					generation.stderrTail = appendStderrTail(
-						generation.stderrTail,
-						String(data),
-					);
+					generation.stderrTail = appendStderrTail(generation.stderrTail, text);
 				});
 			}
 
 			// Wait for backend to be healthy, polling fast while readiness is
-			// likely and backing off after (see `readinessPollDelayMs`), inside the
-			// same 30 s bound the flat 30 x 1 s loop gave.
-			let readinessWaitedMs = 0;
-
-			while (readinessWaitedMs < READINESS_BUDGET_MS) {
+			// likely and backing off after (see `readinessPollDelayMs`). A silent
+			// hung process still fails at `READINESS_BUDGET_MS` (30 s), while a live
+			// process emitting startup output or answering HTTP extends up to
+			// `READINESS_PROGRESS_CEILING_MS` (90 s).
+			while (readinessWaitedMs < readinessBudgetMs) {
+				const probeStartedAt = Date.now();
 				const healthy = await this.checkHealth();
 				if (epoch !== this.startEpoch || generation.exited || generation.stop)
 					break;
@@ -3940,6 +4033,30 @@ export class BackendServiceManager {
 					this.notifyBackendReady();
 					return true;
 				}
+				if (this.lastHealthAnsweredAt >= probeStartedAt) {
+					lastProgressAtWaitedMs = readinessWaitedMs;
+				}
+				const nextBudgetMs = resolveReadinessBudgetMs({
+					waitedMs: readinessWaitedMs,
+					currentBudgetMs: readinessBudgetMs,
+					lastProgressAtWaitedMs,
+				});
+				if (nextBudgetMs > readinessBudgetMs) {
+					readinessBudgetMs = nextBudgetMs;
+					logger.info(
+						`Backend process is alive and making startup progress; extending readiness budget to ${Math.round(readinessBudgetMs / 1000)} s.`,
+						LogFileType.BACKEND,
+					);
+					this.setStartup({
+						phase: "starting",
+						startedAt: startupStartedAt,
+						budgetMs: readinessBudgetMs,
+						attempt: this.startupAttempts,
+						settledAt: null,
+						failure: null,
+						failuresInRow: this.failuresInRow,
+					});
+				}
 
 				const delay = readinessPollDelayMs(readinessWaitedMs);
 				readinessWaitedMs += delay;
@@ -3968,7 +4085,7 @@ export class BackendServiceManager {
 			this.recordStartupFailure(
 				generation,
 				timedOut
-					? `The server did not answer within ${Math.round(READINESS_BUDGET_MS / 1000)} s of starting.`
+					? `The server did not answer within ${Math.round(readinessBudgetMs / 1000)} s of starting.`
 					: "The server process ended before it answered.",
 				timedOut,
 			);
@@ -4587,6 +4704,7 @@ export class BackendServiceManager {
 			// An answer of ANY status proves the transport reached the daemon, so the
 			// failure cause is cleared here and set only by the catch below.
 			this.lastHealthFailure = null;
+			this.lastHealthAnsweredAt = Date.now();
 			return response.ok;
 		} catch (error) {
 			/*

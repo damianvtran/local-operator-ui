@@ -1,5 +1,15 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import {
+	closeSync,
+	existsSync,
+	openSync,
+	readFileSync,
+	readSync,
+	readdirSync,
+	realpathSync,
+	writeFileSync,
+} from "node:fs";
+import { lstat, readdir, rm, rmdir } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /**
  * Keep CPython's bytecode cache out of the application bundle.
@@ -92,17 +102,160 @@ export const PYTHON_BYTECODE_CACHE_DIR_NAME = "python-bytecode-cache";
 const PATH_SEPARATORS = /[\\/]/;
 
 /**
- * Whether a path names something inside an `.app` bundle.
+ * Whether a lexical path names something inside an `.app` bundle.
  *
  * A path-segment test rather than a `resolve()`-and-prefix test because the
  * bundle root is not known here: any segment ending in `.app` is a bundle, and
- * the value this function is asked about is an environment variable that may
- * point into a different application's bundle than ours.
+ * the value this function is asked about is an environment variable or target
+ * path that may point into a different application's bundle than ours.
  */
 function insideAppBundle(path: string): boolean {
 	return path
 		.split(PATH_SEPARATORS)
 		.some((segment) => segment.length > 4 && segment.endsWith(".app"));
+}
+
+function isPathInsideDir(root: string, candidate: string): boolean {
+	const rel = relative(resolve(root), resolve(candidate));
+	return (
+		rel === "" ||
+		(!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel))
+	);
+}
+
+const SHEBANG_HEADER_BYTES = 512;
+const PYVENV_HOME_LINE = /^\s*home\s*=\s*(.+)$/m;
+const DISTLIB_EXEC_TRICK = /'''exec'\s+('(?:[^'\\]|'\\''|\\.)*'|\S+)/;
+const SHEBANG_TRAILING_FLAG = /\s+-[A-Za-z]+$/;
+
+function extractShebangInterpreter(filePath: string): string | null {
+	let fd: number | null = null;
+	try {
+		fd = openSync(filePath, "r");
+		const buffer = Buffer.alloc(SHEBANG_HEADER_BYTES);
+		const bytesRead = readSync(fd, buffer, 0, buffer.length, 0);
+		if (bytesRead < 2 || buffer[0] !== 0x23 || buffer[1] !== 0x21) return null;
+		const head = buffer.toString("utf8", 0, bytesRead);
+		const firstLineEnd = head.indexOf("\n");
+		const firstLine = (firstLineEnd === -1 ? head : head.slice(0, firstLineEnd))
+			.slice(2)
+			.trim();
+		if (!firstLine) return null;
+		if (firstLine === "/bin/sh") {
+			const match = DISTLIB_EXEC_TRICK.exec(head);
+			if (!match) return null;
+			const raw = match[1];
+			return raw.startsWith("'") && raw.endsWith("'")
+				? raw.slice(1, -1).replace(/'\\''/g, "'")
+				: raw;
+		}
+		// Handle optional interpreter flags such as `#!/path/to/python -E` while
+		// preserving spaces inside macOS `.app` paths like `/Applications/Local Operator.app/...`.
+		const stripped = firstLine.replace(SHEBANG_TRAILING_FLAG, "").trim();
+		return stripped || null;
+	} catch {
+		return null;
+	} finally {
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Best-effort close.
+			}
+		}
+	}
+}
+
+function pyvenvHomeInsideAppBundle(executablePath: string): boolean {
+	try {
+		const venvRoot = dirname(dirname(executablePath));
+		const cfgPath = join(venvRoot, "pyvenv.cfg");
+		if (!existsSync(cfgPath)) return false;
+		const match = PYVENV_HOME_LINE.exec(readFileSync(cfgPath, "utf8"));
+		const home = match?.[1]?.trim();
+		if (!home) return false;
+		if (insideAppBundle(home)) return true;
+		try {
+			return insideAppBundle(realpathSync(home));
+		} catch {
+			return false;
+		}
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Whether `executablePath` (or the Python runtime it resolves to) lives inside
+ * a code-sealed macOS `.app` bundle.
+ *
+ * Why this checks more than lexical segments:
+ * - A symlink under `~/.local/bin` or a venv `bin/python` can point inside
+ *   `/Applications/Local Operator.app/Contents/Resources/...`, so `realpathSync`
+ *   follows it when the path exists on disk.
+ * - A console script's shebang (or distlib `/bin/sh` exec trick) or a legacy
+ *   venv's `pyvenv.cfg` `home = ...` can name an in-bundle interpreter even
+ *   when the launcher itself sits in userData or `~/.local/bin`.
+ * - For out-of-bundle installs (generations under `~/.local/share/lop/`,
+ *   `managed-python`, Homebrew, uv tools, etc.), all checks answer `false`,
+ *   letting CPython read the install's pre-compiled `__pycache__/*.pyc` files
+ *   directly instead of recompiling every import on every launch.
+ */
+export function isInsideAppBundle(
+	targetPath: string,
+	options?: { resolveSymlinks?: boolean; resourcesPath?: string | null },
+): boolean {
+	const trimmed = targetPath.trim();
+	if (!trimmed) return false;
+	if (insideAppBundle(trimmed)) return true;
+	const resourcesPath =
+		options?.resourcesPath !== undefined
+			? options.resourcesPath
+			: typeof process.resourcesPath === "string"
+				? process.resourcesPath
+				: null;
+	if (
+		resourcesPath &&
+		insideAppBundle(resourcesPath) &&
+		isAbsolute(trimmed) &&
+		isPathInsideDir(resourcesPath, trimmed)
+	) {
+		return true;
+	}
+	if (options?.resolveSymlinks === false) return false;
+
+	let resolved = trimmed;
+	try {
+		resolved = realpathSync(trimmed);
+		if (insideAppBundle(resolved)) return true;
+		if (
+			resourcesPath &&
+			insideAppBundle(resourcesPath) &&
+			isPathInsideDir(resourcesPath, resolved)
+		) {
+			return true;
+		}
+	} catch {
+		// Non-existent path (for example synthetic paths in unit tests): lexical
+		// checks above already gave the deterministic answer.
+		return false;
+	}
+
+	if (pyvenvHomeInsideAppBundle(resolved)) return true;
+
+	const shebang = extractShebangInterpreter(resolved);
+	if (shebang) {
+		if (insideAppBundle(shebang)) return true;
+		try {
+			const realShebang = realpathSync(shebang);
+			if (insideAppBundle(realShebang)) return true;
+			if (pyvenvHomeInsideAppBundle(realShebang)) return true;
+		} catch {
+			// Unresolvable shebang target; lexical check above already ran.
+		}
+	}
+
+	return false;
 }
 
 /** The bytecode cache directory for an app whose state lives in `userDataDir`. */
@@ -111,46 +264,39 @@ export function pythonBytecodeCacheDir(userDataDir: string): string {
 }
 
 /**
- * `env` with bytecode writing disabled, and any cache it does write placed
- * outside the application bundle.
+ * `env` prepared for a Python child process:
  *
- * Every other variable is passed through untouched - the backend needs the
- * operator's `PATH` to reach `gh` and `brew`, so a spawn environment is
- * additive here, never a replacement.
+ * - When `executablePath` names an install OUTSIDE any `.app` bundle (for
+ *   example `~/.local/share/lop/generations/<gen>`, `managed-python`, Homebrew,
+ *   or uv tools), `PYTHONPYCACHEPREFIX` and `PYTHONDONTWRITEBYTECODE` are
+ *   explicitly stripped so CPython uses the install's pre-compiled
+ *   `__pycache__/*.pyc` files directly instead of recompiling its entire import
+ *   graph into `<userData>/python-bytecode-cache` on every launch.
+ * - When `executablePath` is inside a code-sealed `.app` bundle — OR omitted
+ *   (unknown interpreter, fail-safe default) — `PYTHONDONTWRITEBYTECODE=1` and
+ *   an out-of-bundle `PYTHONPYCACHEPREFIX` are applied so no bytecode write can
+ *   break macOS's code seal.
  *
- * Two variables, one invariant, and each answers a case the other does not:
- *
- * - `PYTHONDONTWRITEBYTECODE=1` refuses the write at the interpreter. It is set
- *   unconditionally, including over an operator's own value, because measured
- *   on CPython `0` and the empty string are the two falsy spellings a stray
- *   shell `export` can carry and a stale one would silently restore the writes
- *   this module exists to prevent. The cost is real and is the reason the two
- *   variables travel together rather than the flag alone: a process under the
- *   flag compiles its imports and keeps nothing, so every python the app starts
- *   recompiles its import graph per launch. Paying that on an app start is the
- *   trade this module makes against a bundle macOS refuses to open, and it is
- *   paid only by the pythons the app spawns - the app-managed venv, which is the
- *   environment anything else on the machine reaches, is covered by
- *   `ensureVenvBytecodeGuard` instead.
- * - `PYTHONPYCACHEPREFIX` is kept for the processes that write bytecode anyway:
- *   a python the app spawns is not the only python that runs under this
- *   environment (a `bash -c` child can spawn its own), and a redirected write is
- *   a cached module rather than a recompile. It defaults to a directory under
- *   `userData`, which is never inside the thing that gets signed and swapped.
- *
- * An operator's own `PYTHONPYCACHEPREFIX` is kept when it points somewhere
- * outside an `.app` bundle: they have already solved the placement problem for
- * themselves, and silently rewriting a variable they set would change where
- * their own bytecode lives for no gain. A value that *does* point inside a
- * bundle is replaced, because that is the exact configuration this module
- * exists to prevent - and it is reachable, since the backend service sources the
- * operator's shell rc files, so a stray `export` would otherwise be inherited
- * by every python the app runs.
+ * Every other variable is passed through untouched (including keys mapped to
+ * `undefined`) and the input object is never mutated.
  */
 export function withPythonBytecodeCache(
 	env: Record<string, string | undefined>,
 	userDataDir: string,
+	executablePath?: string | null,
 ): Record<string, string | undefined> {
+	if (
+		typeof executablePath === "string" &&
+		executablePath.trim() !== "" &&
+		!isInsideAppBundle(executablePath)
+	) {
+		const {
+			PYTHONPYCACHEPREFIX: _prefix,
+			PYTHONDONTWRITEBYTECODE: _dontWrite,
+			...cleanEnv
+		} = env;
+		return cleanEnv;
+	}
 	const existing = env.PYTHONPYCACHEPREFIX?.trim();
 	const prefix = isUsablePrefix(existing)
 		? existing
@@ -160,6 +306,143 @@ export function withPythonBytecodeCache(
 		PYTHONPYCACHEPREFIX: prefix,
 		PYTHONDONTWRITEBYTECODE: "1",
 	};
+}
+
+/**
+ * Whether the packaged app bundle carries a runnable legacy in-bundle Python
+ * tree (`Contents/Resources/python` or `Contents/Resources/python_aarch64`).
+ *
+ * `python-runtime-seed` is deliberately NOT counted: the app copies that seed
+ * outside the bundle into `managed-python` before running it and never executes
+ * Python directly from inside the seed directory.
+ */
+export function hasInBundlePythonRuntime(
+	resourcesPath?: string | null,
+): boolean {
+	const root =
+		resourcesPath !== undefined
+			? resourcesPath
+			: typeof process.resourcesPath === "string"
+				? process.resourcesPath
+				: null;
+	if (!root || !insideAppBundle(root)) return false;
+	return (
+		existsSync(join(root, "python")) || existsSync(join(root, "python_aarch64"))
+	);
+}
+
+export type BytecodeCachePruneResult = {
+	removedEntries: number;
+	remainingEntries: number;
+	skippedReason?: string;
+};
+
+const DEFAULT_PRUNE_MAX_ENTRIES = 64;
+const DEFAULT_PRUNE_MAX_DURATION_MS = 5_000;
+
+/**
+ * Non-blocking, bounded background cleanup of `<userData>/python-bytecode-cache`.
+ *
+ * Prior releases unconditionally injected `PYTHONPYCACHEPREFIX=<userData>/
+ * python-bytecode-cache` into every spawned Python process — including
+ * generation installs under `~/.local/share/lop/generations/<gen>` — leaking
+ * tens of thousands of `.pyc` files (multi-GB) that CPython never cleans up.
+ *
+ * Called asynchronously after app startup (never blocking startup). Skips
+ * immediately when an in-bundle Python runtime is present, yields between
+ * top-level entries, bounds both entry count and wall time per run, refuses
+ * symlink escapes outside `cacheDir`, and never throws.
+ */
+export async function pruneStalePythonBytecodeCache(options: {
+	userDataDir: string;
+	hasInBundlePython?: () => boolean;
+	maxEntries?: number;
+	maxDurationMs?: number;
+	signal?: AbortSignal;
+}): Promise<BytecodeCachePruneResult> {
+	if (options.signal?.aborted) {
+		return {
+			removedEntries: 0,
+			remainingEntries: 0,
+			skippedReason: "aborted",
+		};
+	}
+	if (options.hasInBundlePython?.()) {
+		return {
+			removedEntries: 0,
+			remainingEntries: 0,
+			skippedReason: "in-bundle-python-present",
+		};
+	}
+
+	const cacheDir = resolve(pythonBytecodeCacheDir(options.userDataDir));
+	let entries: string[];
+	try {
+		const stats = await lstat(cacheDir);
+		if (!stats.isDirectory() || stats.isSymbolicLink()) {
+			return {
+				removedEntries: 0,
+				remainingEntries: 0,
+				skippedReason: "not-a-directory",
+			};
+		}
+		entries = await readdir(cacheDir);
+	} catch {
+		return {
+			removedEntries: 0,
+			remainingEntries: 0,
+			skippedReason: "absent",
+		};
+	}
+
+	const maxEntries = Math.max(
+		1,
+		options.maxEntries ?? DEFAULT_PRUNE_MAX_ENTRIES,
+	);
+	const maxDurationMs = Math.max(
+		1,
+		options.maxDurationMs ?? DEFAULT_PRUNE_MAX_DURATION_MS,
+	);
+	const startedAt = Date.now();
+	let removedEntries = 0;
+
+	for (let i = 0; i < entries.length; i++) {
+		if (options.signal?.aborted) break;
+		if (removedEntries >= maxEntries) break;
+		if (i > 0 && Date.now() - startedAt >= maxDurationMs) break;
+
+		const entry = entries[i];
+		const entryPath = resolve(cacheDir, entry);
+		if (!isPathInsideDir(cacheDir, entryPath) || entryPath === cacheDir) {
+			continue;
+		}
+		try {
+			const entryStat = await lstat(entryPath);
+			if (entryStat.isSymbolicLink()) {
+				await rm(entryPath, { force: true });
+			} else {
+				await rm(entryPath, { recursive: true, force: true });
+			}
+			removedEntries++;
+		} catch {
+			// Best-effort cleanup: ignore transient lock/permission errors.
+		}
+		// Yield back to the event loop between entries so UI and IPC stay responsive.
+		await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+	}
+
+	let remainingEntries = 0;
+	try {
+		const leftover = await readdir(cacheDir);
+		remainingEntries = leftover.length;
+		if (remainingEntries === 0) {
+			await rmdir(cacheDir);
+		}
+	} catch {
+		// Ignore cleanup races.
+	}
+
+	return { removedEntries, remainingEntries };
 }
 
 /**

@@ -200,6 +200,8 @@ export type ServingInstallReadings = {
 	 * test beside it.
 	 */
 	startedByApp: boolean;
+	/** Present when the serve record explicitly declares reloadability. */
+	reloadable?: boolean;
 };
 
 /** The readings above, from a record that may be absent. */
@@ -214,6 +216,9 @@ export function servingInstallReadings(
 		prefix: record?.prefix?.trim() ?? "",
 		installKind: record?.install_kind?.trim() ?? "",
 		startedByApp: record?.desktop === true && (record.claim_key ?? "") === "",
+		...(typeof record?.reloadable === "boolean"
+			? { reloadable: record.reloadable }
+			: {}),
 	};
 }
 
