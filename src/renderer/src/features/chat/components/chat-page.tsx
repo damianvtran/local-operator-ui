@@ -1233,11 +1233,14 @@ function SessionPanel({
 		() => activityFingerprint(canonical.transcript.records),
 		[canonical.transcript.records],
 	);
-	const { store: scrollToBottomStore, scrollToBottom } =
-		useScrollToBottomController(container, {
-			contentKey: paneStreamTarget,
-			activity: newActivityFingerprint,
-		});
+	const {
+		containerRef: scrollContainerRef,
+		store: scrollToBottomStore,
+		scrollToBottom,
+	} = useScrollToBottomController(container, {
+		contentKey: paneStreamTarget,
+		activity: newActivityFingerprint,
+	});
 	/*
 	 * THE TURN-IS-ALIVE READING, read through the HOLD - `frontend ?? heldFrontend` -
 	 * for the CLAIM surfaces AND, since round 1's D2, for every consumer that
@@ -6505,7 +6508,7 @@ function SessionPanel({
 					isLoading={false}
 					isLoadingMessages={false}
 					scrollToBottomStore={scrollToBottomStore}
-					messagesContainerRef={container}
+					messagesContainerRef={scrollContainerRef}
 					scrollToBottom={scrollToBottom}
 					rawInfoContent={
 						tab === "raw" ? JSON.stringify(canonical.frontend, null, 2) : ""

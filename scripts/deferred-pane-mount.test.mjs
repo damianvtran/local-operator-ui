@@ -575,7 +575,7 @@ test("(M1) the scroll-to-bottom controller re-arms on the scroller the gate moun
 				waiting: false,
 				loadingOlder: false,
 				onLoadOlder: async () => false,
-				containerRef,
+				containerRef: controller.containerRef,
 				isSmallView: false,
 				status: "live",
 				failure: null,
@@ -678,7 +678,7 @@ test("(M1b) a caller-supplied sealed ref (non-configurable current) works unchan
 				waiting: false,
 				loadingOlder: false,
 				onLoadOlder: async () => false,
-				containerRef,
+				containerRef: controller.containerRef,
 				isSmallView: false,
 				status: "live",
 				failure: null,
@@ -741,5 +741,106 @@ test("(M1b) a caller-supplied sealed ref (non-configurable current) works unchan
 		controller.store.getSnapshot().isFarFromBottom,
 		true,
 		"scroll-to-top on the mounted scroller flips isFarFromBottom through a sealed ref",
+	);
+});
+
+test("(M2) the deadline opens the gate from the transcript's own commit and the controller still rebinds", async (t) => {
+	openTrace.begin(SID, "sidebar");
+	// The hook's owner renders ONCE with `frontend` null and never re-renders
+	// with new props: the 80 ms deadline gate opens inside CanonicalTranscript's
+	// own state (a child-only commit), so the hook sees no owner commit between
+	// the placeholder and the real pane.
+	const containerRef = { current: null };
+	let controller = null;
+	let ownerRenders = 0;
+	function Harness() {
+		ownerRenders += 1;
+		controller = useScrollToBottomController(containerRef, {
+			contentKey: SID,
+		});
+		return h(
+			QueryClientProvider,
+			{ client: queryClient },
+			h(CanonicalTranscript, {
+				frontend: null,
+				transcript: transcriptOf([]),
+				conversationId: SID,
+				pagingSessionId: SID,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => false,
+				containerRef: controller.containerRef,
+				isSmallView: false,
+				status: "connecting",
+				failure: null,
+				awaitingHydration: true,
+				hydrationProven: false,
+				onReconnect: () => {},
+				restoredScroll: null,
+			}),
+		);
+	}
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(() => {
+		rafQueue.length = 0;
+		act(() => root.unmount());
+		container.remove();
+		openTrace.fail(SID, "left");
+	});
+	const flushFrames = () => {
+		for (let round = 0; round < 4 && rafQueue.length > 0; round += 1) {
+			const batch = rafQueue.splice(0);
+			act(() => {
+				for (const entry of batch) entry.callback(0);
+			});
+		}
+	};
+	act(() => root.render(h(Harness)));
+	assert.ok(
+		container.querySelector("[data-lo-transcript-placeholder-scroller]"),
+		"the placeholder scroller is mounted",
+	);
+	assert.equal(ownerRenders, 1, "the owner has rendered once");
+	// Wait past the deadline with no prop change: the gate's timer opens the
+	// gate in the transcript's own subtree.
+	await act(async () => {
+		await sleep(TRANSCRIPT_DEFER_DEADLINE_MS + 80);
+	});
+	const scroller = container
+		.querySelector("[data-lo-transcript-content]")
+		?.closest("[data-lo-canonical-transcript]");
+	assert.ok(scroller, "the deadline mounted the real transcript");
+	assert.notEqual(
+		scroller,
+		container.querySelector("[data-lo-transcript-placeholder-scroller]"),
+		"the real scroller replaced the placeholder",
+	);
+	assert.equal(containerRef.current, scroller);
+	Object.defineProperties(scroller, {
+		clientHeight: { configurable: true, value: 500 },
+		scrollHeight: { configurable: true, value: 2000 },
+	});
+	act(() => {
+		scroller.scrollTop = 1500;
+		scroller.dispatchEvent(new window.Event("scroll"));
+	});
+	flushFrames();
+	assert.equal(controller.store.getSnapshot().isFarFromBottom, false);
+	act(() => {
+		scroller.scrollTop = 0;
+		scroller.dispatchEvent(new window.Event("scroll"));
+	});
+	flushFrames();
+	assert.equal(
+		controller.store.getSnapshot().isFarFromBottom,
+		true,
+		"scroll-to-top on the deadline-mounted scroller flips isFarFromBottom",
+	);
+	assert.ok(
+		[...resizeObservers].some((observer) => observer.targets.has(scroller)),
+		"the ResizeObserver follows the deadline-mounted scroller",
 	);
 });
