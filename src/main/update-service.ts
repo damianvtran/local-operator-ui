@@ -207,6 +207,7 @@ import {
 	installerSearchPath,
 	isDiskImageLaunch,
 	isInstallInFlight,
+	isSourceBuildRef,
 	matchArtifactMetadata,
 	measureDirectoryBytes,
 	moveToApplications,
@@ -2686,7 +2687,7 @@ export class UpdateService {
 	 */
 	private combinedServerRoute: CombinedServerRoute | null = null;
 	/** Injectable clock for deterministic backend-sync debounce tests. */
-	public nowMs: () => number = () => Date.now();
+	public nowMs: () => number = Date.now;
 	private allUpdatesChecksInFlight = 0;
 	private backendChecksInFlight = 0;
 	private backendSyncCheckInFlight = false;
@@ -7161,10 +7162,17 @@ export class UpdateService {
 		}
 		this.backendSyncCheckInFlight = true;
 		void this.checkForBackendUpdates(true)
+			.then((report) => {
+				// Also stamp here for tests that stub `checkForBackendUpdates`; only a
+				// real observation (`status !== "unavailable"`) arms the 60 s debounce
+				// window so transient failures/offline states still retry on download.
+				if (report && report.status !== "unavailable") {
+					this.lastBackendCheckCompletedAt = this.nowMs();
+				}
+			})
 			.catch(() => {})
 			.finally(() => {
 				this.backendSyncCheckInFlight = false;
-				this.lastBackendCheckCompletedAt = this.nowMs();
 			});
 	}
 
@@ -9277,14 +9285,20 @@ export class UpdateService {
 			 * version is not evidence that the install is behind, and the `Unknown`
 			 * sentinel an older backend answers must not become the subject here.
 			 */
-			if (exactPackage && (markers.editable || markers.sourceRef)) {
-				// A combined install needs independent on-disk package evidence. The
-				// general Settings reading may use health for a source checkout; this
-				// transaction must never count that fallback as a second proof.
-				version = null;
+			const nonPypiSourceMarker =
+				markers.sourceRef !== null &&
+				markers.sourceRef.trim().toLowerCase() !== "pypi";
+			if (exactPackage) {
+				// A combined install needs independent on-disk package evidence. Real
+				// PyPI `lop update` installs write `.lop-source` as `pypi <version>\n`,
+				// which identifies a published wheel rather than a source checkout;
+				// reject editable installs and any non-PyPI `.lop-source` marker (git
+				// SHA, snapshot, etc.) fail-closed.
+				version =
+					markers.editable || nonPypiSourceMarker ? null : markers.version;
 			} else {
 				version =
-					(markers.editable || markers.sourceRef) &&
+					(markers.editable || isSourceBuildRef(markers.sourceRef)) &&
 					isReadableVersion(reading.version)
 						? reading.version
 						: markers.version;
@@ -9765,8 +9779,30 @@ export class UpdateService {
 		// must not displace the attached install's last real reading.
 		if (currentUpdateOperation() === "combined")
 			return { status: "unavailable", info: null };
-		const observationId = ++this.backendObservationId;
 		this.backendChecksInFlight += 1;
+		try {
+			const report = await this.performBackendUpdateCheck(
+				silent,
+				reportFailure,
+			);
+			// Only arm the 60 s sync debounce window after a real observation. A
+			// transient network/PyPI failure, offline skip, or `NOT_STARTED` returns
+			// `unavailable` and must not suppress a follow-up `update-downloaded`
+			// sync check.
+			if (report.status !== "unavailable") {
+				this.lastBackendCheckCompletedAt = this.nowMs();
+			}
+			return report;
+		} finally {
+			this.backendChecksInFlight -= 1;
+		}
+	}
+
+	private async performBackendUpdateCheck(
+		silent: boolean,
+		reportFailure: boolean,
+	): Promise<BackendCheckReport> {
+		const observationId = ++this.backendObservationId;
 		logger.info(
 			`Checking for backend updates... (silent mode: ${silent})`,
 			LogFileType.UPDATE_SERVICE,
@@ -10382,9 +10418,6 @@ export class UpdateService {
 			// the pip fallback used to be offered either way, and the affirmation
 			// used to be earned either way.
 			return { status: "unavailable", info: null };
-		} finally {
-			this.backendChecksInFlight -= 1;
-			this.lastBackendCheckCompletedAt = this.nowMs();
 		}
 	}
 
@@ -12830,6 +12863,11 @@ export class UpdateService {
 		let serveHealthOk: boolean | null = null;
 		let serveMovedWithoutRestart = false;
 		if (generationInstall) {
+			// Await any in-flight successor re-anchor (or reconcile a chained
+			// rollover from a successor generation with no ChildProcess exit event)
+			// before inspecting `servingRecordReadings()` so a completed zero-downtime
+			// handoff is proven rather than mistimed into a bounce or ownership loss.
+			await backend.reconcileOwnedServeAfterRollover?.();
 			serveRecordAfter = this.servingRecordReadings();
 			serveHealthOk = await this.checkBackendHealth();
 			serveMovedWithoutRestart =

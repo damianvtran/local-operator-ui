@@ -2443,10 +2443,12 @@ const server = createServer((req, res) => {
 		const params = new URL(req.url || "/", "http://fixture").searchParams;
 		const successorDelay = Number(params.get("successor-delay") || 0);
 		const drainMs = Number(params.get("drain") || 0);
+		const successorInstance =
+			params.get("instance") || "instance-after-handoff";
 		const successorEnv = {
 			...process.env,
 			FIXTURE_ROLE: "successor",
-			FIXTURE_INSTANCE: "instance-after-handoff",
+			FIXTURE_INSTANCE: successorInstance,
 			FIXTURE_BOOT_DELAY_MS: String(successorDelay),
 		};
 		if (path === "/fixture/handoff") {
@@ -2785,6 +2787,7 @@ async function ownedDaemonScene({
 			if (options.successorDelay)
 				query.set("successor-delay", String(options.successorDelay));
 			if (options.drain) query.set("drain", String(options.drain));
+			if (options.instance) query.set("instance", String(options.instance));
 			const suffix = query.toString() ? `?${query}` : "";
 			const response = await fetch(
 				`${address}/fixture/handoff${signed ? "" : "-unsigned"}${suffix}`,
@@ -4744,6 +4747,123 @@ test("emergencyStopOwned() enforces birth-stamp contradiction guard and unlinked
 			try {
 				process.kill(successorPid, "SIGKILL");
 			} catch {}
+		}
+	}
+});
+
+test("reconcileOwnedServeAfterRollover awaits in-flight re-anchor, re-anchors chained successor->successor rollovers without a health tick, and stays fail-closed on unsigned replacements (Phase 18B R1 MAJOR-1)", async () => {
+	// Part A: Chained rollover (child -> successor1 -> successor2) + fail-closed
+	// unsigned third handoff, reconciled immediately without ticking health probes.
+	{
+		const scene = await ownedDaemonScene();
+		const { manager } = scene;
+		const spawnedPids = [];
+		try {
+			const first = await scene.handoff(true, {
+				instance: "instance-successor-1",
+			});
+			spawnedPids.push(first.successorPid);
+			await waitFor(
+				() => manager.getOwnedPid() === first.successorPid,
+				"first re-anchor onto successor 1",
+			);
+			assert.equal(manager.ownedServe?.kind, "successor");
+			assert.equal(manager.servingInstall().owned.owned, true);
+			assert.equal(
+				manager.servingInstall().readings.instanceId,
+				"instance-successor-1",
+			);
+
+			// Second rollover from ownedServe.kind === "successor" (no Node ChildProcess
+			// exit event arrives for successor 1). Do NOT tick the periodic health loop.
+			const second = await scene.handoff(true, {
+				instance: "instance-successor-2",
+			});
+			spawnedPids.push(second.successorPid);
+			await waitFor(
+				() => !processAlive(first.successorPid),
+				"successor 1 to retire after handing off to successor 2",
+			);
+			assert.equal(
+				manager.getOwnedPid(),
+				first.successorPid,
+				"without periodic health tick, ownedServe still points at retired successor 1 before reconcile",
+			);
+
+			await manager.reconcileOwnedServeAfterRollover();
+			assert.equal(
+				manager.getOwnedPid(),
+				second.successorPid,
+				"reconcileOwnedServeAfterRollover must re-anchor onto chained successor 2",
+			);
+			assert.equal(manager.ownedServe?.kind, "successor");
+			assert.equal(manager.isUsingExternalBackend(), false);
+			assert.equal(manager.servingInstall().owned.owned, true);
+			assert.equal(
+				manager.servingInstall().readings.instanceId,
+				"instance-successor-2",
+			);
+
+			// Unsigned handoff from successor 2 must fail closed (never adopt ownership).
+			const unsigned = await scene.handoff(false, {
+				instance: "instance-unsigned-3",
+			});
+			spawnedPids.push(unsigned.successorPid);
+			await waitFor(
+				() => !processAlive(second.successorPid),
+				"successor 2 to retire before unsigned handoff check",
+			);
+			await manager.reconcileOwnedServeAfterRollover();
+			assert.notEqual(
+				manager.getOwnedPid(),
+				unsigned.successorPid,
+				"unsigned replacement without handoff_from_pid must remain fail-closed",
+			);
+		} finally {
+			await scene.dispose();
+			for (const pid of spawnedPids) {
+				try {
+					process.kill(pid, "SIGKILL");
+				} catch {}
+			}
+		}
+	}
+
+	// Part B: Child generation with an async re-anchor already in flight —
+	// reconcileOwnedServeAfterRollover awaits the in-flight attempt so callers
+	// reading servingInstall() immediately afterward see the new successor.
+	{
+		const scene = await ownedDaemonScene();
+		const { manager } = scene;
+		let successorPid = null;
+		try {
+			const delayed = await scene.handoff(true, {
+				successorDelay: 200,
+				instance: "instance-delayed-successor",
+			});
+			successorPid = delayed.successorPid;
+			await waitFor(
+				() => manager.reanchorAttempt !== null,
+				"child exit to launch async reanchorAttempt",
+			);
+			await manager.reconcileOwnedServeAfterRollover();
+			assert.equal(
+				manager.getOwnedPid(),
+				successorPid,
+				"reconcileOwnedServeAfterRollover must wait for in-flight child reanchor",
+			);
+			assert.equal(manager.servingInstall().owned.owned, true);
+			assert.equal(
+				manager.servingInstall().readings.instanceId,
+				"instance-delayed-successor",
+			);
+		} finally {
+			await scene.dispose();
+			if (successorPid) {
+				try {
+					process.kill(successorPid, "SIGKILL");
+				} catch {}
+			}
 		}
 	}
 });

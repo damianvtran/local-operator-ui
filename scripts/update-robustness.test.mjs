@@ -22233,7 +22233,7 @@ const createGlobalGenerationTree = (
 	stableRoot,
 	id,
 	version,
-	{ sourceRef = null, pointCurrent = true } = {},
+	{ sourceRef = `pypi ${version}`, pointCurrent = true } = {},
 ) => {
 	const genDir = join(stableRoot, "generations", id);
 	const prefix = join(genDir, "tools", "local-operator");
@@ -22511,6 +22511,8 @@ test("Phase 18B: global entry-point combined update pins --target-version, prove
 	let autoUpdating = false;
 	let starts = 0;
 	let restarts = 0;
+	let reconciles = 0;
+	let pendingRollover = null;
 	const backend = {
 		getStartupMode: () => LocalOperatorStartupMode.GLOBAL_INSTALL,
 		isUsingExternalBackend: () => false,
@@ -22527,6 +22529,15 @@ test("Phase 18B: global entry-point combined update pins --target-version, prove
 		restart: async () => {
 			restarts += 1;
 			return true;
+		},
+		reconcileOwnedServeAfterRollover: async () => {
+			reconciles += 1;
+			if (pendingRollover) {
+				const next = pendingRollover;
+				pendingRollover = null;
+				activeBootVersion = next.bootVersion;
+				activeInstance = next.instanceId;
+			}
 		},
 		servingInstall: () => ({
 			readings: {
@@ -22590,11 +22601,16 @@ test("Phase 18B: global entry-point combined update pins --target-version, prove
 			`g-013637-${rolloutCount}`,
 			targets.server,
 		);
-		// Simulate zero-downtime SCM_RIGHTS handoff + BackendServiceManager re-anchor.
+		// Simulate zero-downtime SCM_RIGHTS handoff where /health has moved onto
+		// the new generation, while BackendServiceManager's ownedServe re-anchor
+		// settles inside `reconcileOwnedServeAfterRollover()` (covering both
+		// in-flight child re-anchor and chained successor->successor rollovers).
 		activePrefix = newGen.prefix;
 		activeVersion = targets.server;
-		activeBootVersion = targets.server;
-		activeInstance = `inst-new-${rolloutCount}`;
+		pendingRollover = {
+			bootVersion: targets.server,
+			instanceId: `inst-new-${rolloutCount}`,
+		};
 		return {
 			exitCode: 0,
 			stdout: "",
@@ -22638,6 +22654,11 @@ test("Phase 18B: global entry-point combined update pins --target-version, prove
 		targets.server,
 	]);
 	assert.equal(restarts, 0, "zero-downtime rollover did not bounce daemon");
+	assert.equal(
+		reconciles,
+		1,
+		"runGlobalUpdateAttempt must reconcile ownedServe before reading servingRecordReadings",
+	);
 	assert.equal(starts, 1, "failed handoff ensured backend stays live");
 	assert.equal(currentUpdateOperation(), null);
 	assert.equal(autoUpdating, false);
@@ -22663,6 +22684,7 @@ test("Phase 18B: global entry-point combined update pins --target-version, prove
 		targets.server,
 	]);
 	assert.equal(restarts, 0);
+	assert.equal(reconciles, 2);
 	assert.deepEqual(commits, [targets.app]);
 	assert.equal(currentUpdateOperation(), "combined");
 	globalThis.__loAppEvents.emit("quit");
@@ -22875,6 +22897,43 @@ test("Phase 18B: global entry-point combined update fails closed on updater erro
 	assert.equal(commits, 0);
 	assert.equal(currentUpdateOperation(), null);
 
+	// 2b. Rolled-over generation carrying a non-PyPI `.lop-source` marker
+	// (hex SHA or `snapshot`) must still fail closed in `proveCombinedBackend`.
+	for (const [label, marker] of [
+		["hex-sha", "0123456789abcdef main"],
+		["snapshot", "snapshot"],
+	]) {
+		await resetToOld();
+		runBehavior = async () => {
+			const badSourceGen = createGlobalGenerationTree(
+				stableRoot,
+				`g-${label}`,
+				targets.server,
+				{ sourceRef: marker },
+			);
+			activePrefix = badSourceGen.prefix;
+			activeVersion = targets.server;
+			activeBootVersion = targets.server;
+			activeInstance = `inst-${label}`;
+			return {
+				exitCode: 0,
+				stdout: "",
+				stderr: "",
+				ran: true,
+				groupPid: null,
+				timedOut: false,
+				groupStillRunning: false,
+			};
+		};
+		assert.deepEqual(
+			await installCombined(owner, targets),
+			{ status: "server_failed" },
+			`non-PyPI .lop-source (${label}) must fail closed in proveCombinedBackend`,
+		);
+		assert.equal(commits, 0);
+		assert.equal(currentUpdateOperation(), null);
+	}
+
 	// 3. update_target_version disappears between offer and click -> fails closed
 	// before spawning runGlobalUpdate.
 	await resetToOld();
@@ -22977,10 +23036,11 @@ test("Phase 18B: update-available and update-downloaded trigger debounced silent
 
 	const syncCalls = [];
 	let pendingSync = null;
+	let nextSyncStatus = "current";
 	service.checkForBackendUpdates = async (silent) => {
 		syncCalls.push({ silent, at: now });
 		if (pendingSync) await pendingSync.promise;
-		return { status: "current", info: null };
+		return { status: nextSyncStatus, info: null };
 	};
 
 	const flush = async () => {
@@ -23097,4 +23157,27 @@ test("Phase 18B: update-available and update-downloaded trigger debounced silent
 		"download-update completion triggers silent backend sync once lease releases",
 	);
 	assert.equal(syncCalls[4].silent, true);
+
+	// 9. An `unavailable` backend check (transient PyPI/network failure or
+	// NOT_STARTED) must NOT arm the 60 s debounce window, so a follow-up
+	// `update-downloaded` 5 s later still retries immediately.
+	now += 70_000;
+	nextSyncStatus = "unavailable";
+	updater.emit("update-available", { version: "0.86.5" });
+	await flush();
+	assert.equal(syncCalls.length, 6);
+	now += 5_000;
+	nextSyncStatus = "current";
+	updater.emit("update-downloaded", { version: "0.86.5" });
+	await flush();
+	assert.equal(
+		syncCalls.length,
+		7,
+		"transient unavailable sync must not suppress follow-up update-downloaded retry",
+	);
+	// Now that the retry returned `current`, another event 5 s later IS debounced.
+	now += 5_000;
+	updater.emit("update-downloaded", { version: "0.86.5" });
+	await flush();
+	assert.equal(syncCalls.length, 7);
 });

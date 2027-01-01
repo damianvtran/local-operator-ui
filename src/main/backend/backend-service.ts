@@ -4884,6 +4884,64 @@ export class BackendServiceManager {
 	}
 
 	/**
+	 * Synchronize owned-serve tracking right after an in-place updater rollover
+	 * (`lop update` / `lop update --target-version`), before `UpdateService`
+	 * reads `servingInstall()`.
+	 *
+	 * Closes two races without loosening the fail-closed successor proof:
+	 * 1. A `child` generation whose clean exit already started
+	 *    `reanchorOwnedSuccessor()` asynchronously — awaiting `reanchorAttempt`
+	 *    prevents `servingRecordReadings()` from seeing the stale predecessor.
+	 * 2. A chained rollover from a `successor` generation (no Node `ChildProcess`
+	 *    `exit` event) or a predecessor whose ready successor already published a
+	 *    matching `handoff_from_pid` serve record — actively running the same
+	 *    bounded `reanchorOwnedSuccessor()` proof keeps `ownedServe` anchored
+	 *    without waiting for the periodic health tick.
+	 */
+	async reconcileOwnedServeAfterRollover(): Promise<void> {
+		const waitedPredecessorPid = this.reanchorAttempt?.predecessorPid ?? null;
+		if (this.reanchorAttempt) {
+			await this.reanchorAttempt.result.catch(() => {});
+		}
+		if (this.isAppClosing) return;
+		const owned = this.ownedServe;
+		if (
+			!owned ||
+			owned.stop ||
+			owned.stopInFlight ||
+			owned.stopAttempted ||
+			!owned.handoffCapable
+		) {
+			return;
+		}
+		const predecessorPid = this.generationPid(owned);
+		if (predecessorPid === null || predecessorPid === waitedPredecessorPid) {
+			return;
+		}
+		const predecessorDead =
+			owned.exited ||
+			pidLiveness(predecessorPid, { checkZombie: true }) === "dead";
+		let hasHandedOffRecord = false;
+		if (!predecessorDead) {
+			try {
+				const { files } = readServeRecords(serveRunDir());
+				hasHandedOffRecord = files.some(
+					({ record }) =>
+						record !== null &&
+						record.handoff_from_pid === predecessorPid &&
+						record.port === this.port &&
+						record.desktop === true &&
+						pidLiveness(record.pid) === "alive",
+				);
+			} catch {
+				hasHandedOffRecord = false;
+			}
+		}
+		if (!predecessorDead && !hasHandedOffRecord) return;
+		await this.reanchorOwnedSuccessor(predecessorPid);
+	}
+
+	/**
 	 * Bounded re-anchor onto the ready successor that received an owned process's
 	 * listener. Keyed by the predecessor pid so an exit listener and a health
 	 * tick observing the same death share one probe instead of racing two.
