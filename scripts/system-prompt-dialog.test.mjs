@@ -58,6 +58,10 @@ globalThis.promptTest = {
 		notify?.();
 	},
 };
+// Observe imports without requesting metafile mode (which would disable
+// the shared locale preload and bundle every catalogue into this DOM test).
+const LINK_IMPORTS = /canvas-supported-extensions|codemirror-extensions-langs/;
+const linkDependencies = new Set();
 const bundle = await build({
 	stdin: {
 		contents:
@@ -78,6 +82,9 @@ const bundle = await build({
 		{
 			name: "test-boundaries",
 			setup(build) {
+				build.onResolve({ filter: LINK_IMPORTS }, ({ path }) => {
+					linkDependencies.add(path);
+				});
 				build.onResolve(
 					{
 						filter: BOUNDARIES,
@@ -181,6 +188,15 @@ const resolvedCode = code
 const { SystemPrompt } = await import(
 	`data:text/javascript;base64,${Buffer.from(resolvedCode).toString("base64")}`
 );
+test("prompt links resolve without pulling in the code-language registry", () => {
+	assert.ok(
+		[...linkDependencies].some((path) =>
+			path.endsWith("/canvas-supported-extensions"),
+		),
+	);
+	assert.ok(!linkDependencies.has("@uiw/codemirror-extensions-langs"));
+});
+
 const root = createRoot(document.getElementById("root"));
 const buttons = () => [...document.querySelectorAll("button")];
 const find = (text) => buttons().find((button) => button.textContent === text);
