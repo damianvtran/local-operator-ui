@@ -150,13 +150,14 @@ const UNSUPPORTED_OP_HINT =
  * Classify a failed lifecycle call into a copy key, or null when it is an
  * ordinary failure the shared backend diagnosis should describe.
  *
- * An older local-operator answers an unknown relay operation with a 4xx
- * (unknown-operation code, or a missing/method-rejected route whose message
- * names the operation). Those render as "this backend is too old for
- * history/archive"; a generic 422 validation failure is NOT assumed to be
- * that case because newer backends can reject a malformed request the same
- * way. A real item-not-found carries its own family code and is not caught
- * here.
+ * An older local-operator answers an unknown relay operation with a 4xx:
+ * either an unknown-operation code, a missing/method-rejected route whose
+ * message names the operation, or the desktop bridge's 422 flattened
+ * validation detail ("The request has invalid fields."). Those render as
+ * "this backend is too old for history/archive". A 422 whose message carries
+ * no validation/invalid hint is not assumed to be that case, because newer
+ * backends can reject a malformed request the same way. A real item-not-found
+ * carries its own family code and is not caught here.
  */
 export const hubLifecycleRefusal = (
 	error: unknown,
@@ -173,7 +174,7 @@ export const hubLifecycleRefusal = (
 	const message =
 		typeof candidate.message === "string" ? candidate.message : "";
 	if (
-		(status === 400 || status === 404 || status === 405) &&
+		(status === 400 || status === 404 || status === 405 || status === 422) &&
 		UNSUPPORTED_OP_HINT.test(message)
 	)
 		return "unsupported";

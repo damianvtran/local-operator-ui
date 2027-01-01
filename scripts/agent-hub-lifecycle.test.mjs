@@ -409,10 +409,15 @@ test("refusals classify and unknown-op 422 becomes the quiet unsupported arm", (
 	assert.equal(
 		lifecycle.hubLifecycleRefusal({
 			status: 422,
-			message: "Validation failed",
+			message: "The request has invalid fields.",
 		}),
+		"unsupported",
+		"an older local-operator answers an unknown op with this 422 validation detail",
+	);
+	assert.equal(
+		lifecycle.hubLifecycleRefusal({ status: 422, message: "format error" }),
 		null,
-		"a generic 422 is not assumed to mean the backend is too old",
+		"a 422 without a validation/unknown-op hint is not assumed to be an old backend",
 	);
 	assert.equal(
 		lifecycle.hubLifecycleRefusal({
