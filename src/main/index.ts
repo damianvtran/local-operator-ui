@@ -136,6 +136,7 @@ import {
 	CONSENT_ATTENTION_CHANNEL,
 	type ConsentAttentionPayload,
 } from "./browser/consent-click";
+import { redactNavigationWarning } from "./browser/errors";
 import { browserUserAgent } from "./browser/profile";
 import { createSessionCookieQuitHold } from "./browser/session-cookie-quit-hold";
 import { applyRendererPrioritySwitches } from "./chromium-switches";
@@ -566,6 +567,8 @@ function endHeadlessRun(why: string, detail?: string): void {
 
 /** The launcher watch, held so `before-quit` can stop it. */
 let launcherWatch: LauncherWatch | null = null;
+
+process.prependListener("warning", redactNavigationWarning);
 
 // Set application name
 app.setName("Local Operator");

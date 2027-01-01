@@ -243,6 +243,7 @@ const {
 	isNavigationAbortError,
 	sanitizeUrlForError,
 	sanitizeErrorTextForUrls,
+	redactNavigationWarning,
 	BrowserHostError,
 	// The popup policy's pure decision function and its cap constant: the matrix
 	// below drives this directly, and reads the cap rather than hard-coding 4 — a
@@ -6906,6 +6907,32 @@ function assertNoCanary(value) {
 	const text = typeof value === "string" ? value : JSON.stringify(value);
 	assert.ok(!text.includes("CANARY_"), `no canary secret may leak in: ${text}`);
 }
+
+test("Electron navigation warnings retain diagnostics but not secrets, even with cached stacks", () => {
+	const path = "https://127.0.0.1:4567/O'Brien";
+	const message = `Failed to load URL: ${path}?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT} with error: ERR_CONNECTION_TIMED_OUT`;
+	for (const cached of [true, false]) {
+		const warning = Object.assign(new Error(message), { name: "electron" });
+		const frames = cached ? warning.stack.split("\n").slice(1) : null;
+		redactNavigationWarning(warning);
+		assert.equal(
+			warning.message,
+			`Failed to load URL: ${path} with error: ERR_CONNECTION_TIMED_OUT`,
+		);
+		assertNoCanary(warning.stack);
+		if (cached) assert.deepEqual(warning.stack.split("\n").slice(1), frames);
+	}
+	for (const [name, text] of [
+		["Warning", message],
+		["electron", `Unrelated: ${message}`],
+	]) {
+		const warning = Object.assign(new Error(text), { name });
+		const stack = warning.stack;
+		redactNavigationWarning(warning);
+		assert.equal(warning.message, text);
+		assert.equal(warning.stack, stack);
+	}
+});
 
 test("sanitizeUrlForError and sanitizeErrorTextForUrls drop query, fragment and userinfo and keep origin+pathname", () => {
 	assert.equal(
