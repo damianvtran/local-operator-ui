@@ -271,6 +271,7 @@ import { CheckpointRail, type CheckpointRailProps } from "./checkpoint-rail";
 import { clippedRowBody } from "./clipped-row";
 import { ConversationLoadingIndicator } from "./conversation-loading-indicator";
 import { visibleRecords } from "./cross-session-visibility";
+import { useDeferredTranscriptMount } from "./deferred-transcript-mount";
 import { isRecordReachable } from "./failed-row-jump";
 import { FoldMedia } from "./fold-media";
 import { type FoldIdentity, foldIdentityFor } from "./fold-open";
@@ -5788,8 +5789,102 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 	);
 });
 
+/*
+ * THE LIGHTWEIGHT FRAME PAINTED IN THE CLICK'S OWN COMMIT (architect job
+ * 2c7355d0a83d).
+ *
+ * WHY. Mounting the real transcript inside the click task cost 87-141 ms of
+ * main-thread busy time after a conversation click (open-trace live receipts on
+ * 0.85.6): tearing down the departing transcript, mounting up to 200 cached
+ * rows in one commit, and the browser's style/layout/paint of that frame. The
+ * snapshot IPC arriving 33-79 ms after the click waited ~104 ms behind it. This
+ * placeholder keeps the pane's exact outer geometry - the same column, the same
+ * scroller with the same inset - with no rows, so the first frame paints the
+ * conversation's frame at once and the real transcript mounts after the first
+ * snapshot folds (or at the deadline) in one commit (see
+ * `deferred-transcript-mount.ts`).
+ *
+ * NO ROWS, NO HOOKS, NO TRANSCRIPT STATE: the pane itself does not mount until
+ * the gate opens, so none of its render work, subscriptions or layout effects
+ * run in the click task either.
+ */
+const TranscriptMountPlaceholder = memo(function TranscriptMountPlaceholder({
+	containerRef,
+}: {
+	containerRef: RefObject<HTMLDivElement>;
+}) {
+	return (
+		<div
+			data-lo-transcript-placeholder=""
+			className={cn(
+				CHAT_COLUMN_CONTAINER,
+				"transition-none",
+				/*
+				 * The same column the pane paints: `min-h-16`, `flex-1 basis-0` so the
+				 * placeholder and the real transcript occupy the same box and the swap
+				 * moves nothing.
+				 */
+				"relative flex min-h-16 flex-1 basis-0 flex-col",
+			)}
+		>
+			<div className="relative flex min-h-0 grow flex-col">
+				<div
+					ref={containerRef}
+					data-lo-canonical-transcript={true}
+					data-lo-transcript-placeholder-scroller=""
+					className={cn(
+						"relative flex min-h-0 w-full grow flex-col",
+						"[scrollbar-gutter:stable_both-edges] will-change-[scroll-position] [overflow-anchor:auto] [transform:translateZ(0)]",
+						"overflow-auto px-4 pt-6 pb-4",
+					)}
+				/>
+			</div>
+		</div>
+	);
+});
+
 export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 	function CanonicalTranscript(props: CanonicalTranscriptProps) {
+		const target = props.pagingSessionId ?? props.frontend?.session_id ?? null;
+		const gate = useDeferredTranscriptMount({
+			target,
+			snapshotInHand: props.frontend != null,
+		});
+		/*
+		 * THE SAVED READING PLACE TRAVELS ACROSS THE DEFERRAL.
+		 *
+		 * The session hook spends `paintScroll` on the click commit's first frame
+		 * (`use-canonical-session`), and the snapshot arm retires it too; the old
+		 * pane was already mounted when either happened and kept the value in its
+		 * `restorePending` ref. A deferred pane mounts after that, so the wrapper -
+		 * the only component alive during the placeholder commit - takes the place
+		 * the click's frame carried and hands it to the pane's own first render.
+		 * Later renders pass the live prop, exactly as the always-mounted pane saw
+		 * it, so the place is restored once and never re-applied.
+		 */
+		const retainedScroll = useRef<PaintedScroll | null | undefined>(undefined);
+		if (retainedScroll.current === undefined) {
+			retainedScroll.current = props.restoredScroll ?? null;
+		}
+		const paneRendered = useRef(false);
+		const restoredScroll =
+			gate.deferred && !paneRendered.current
+				? (retainedScroll.current ?? null)
+				: props.restoredScroll;
+		useLayoutEffect(() => {
+			if (gate.mount) paneRendered.current = true;
+		}, [gate.mount]);
+		if (!gate.mount) {
+			return <TranscriptMountPlaceholder containerRef={props.containerRef} />;
+		}
+		return (
+			<CanonicalTranscriptMounted {...props} restoredScroll={restoredScroll} />
+		);
+	},
+);
+
+const CanonicalTranscriptMounted: FC<CanonicalTranscriptProps> = memo(
+	function CanonicalTranscriptMounted(props: CanonicalTranscriptProps) {
 		/*
 		 * Settled detached jobs by id, for the media generating cards: a fact about
 		 * the LIST (the settlement is a later row), so it is derived once here and

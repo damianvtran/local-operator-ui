@@ -656,13 +656,15 @@ export const RunChildReader = ({
 		() => activityFingerprint(transcript.records),
 		[transcript.records],
 	);
-	const { isFarFromBottom, hasNewActivity, scrollToBottom } = useScrollToBottom(
-		containerRef,
-		{
-			contentKey: row.childSessionId ?? row.id,
-			activity: childActivityFingerprint,
-		},
-	);
+	const {
+		containerRef: scrollContainerRef,
+		isFarFromBottom,
+		hasNewActivity,
+		scrollToBottom,
+	} = useScrollToBottom(containerRef, {
+		contentKey: row.childSessionId ?? row.id,
+		activity: childActivityFingerprint,
+	});
 
 	/*
 	 * The header's clock (`§ 5.1`, `§ 5.3`; round 1, Q3).
@@ -1175,7 +1177,7 @@ export const RunChildReader = ({
 							onLoadOlder={loadOlder}
 							onLoadOlderOutcome={loadOlderDetailed}
 							olderFailed={olderFailed}
-							containerRef={containerRef}
+							containerRef={scrollContainerRef}
 							onJumpToLatest={scrollToBottom}
 							/*
 							 * The pane is 420px by default and the reader is its own column, so the

@@ -40,10 +40,27 @@
  *                passive-effect flush, a departing pane's cleanup).
  *   - `routed`   the transcript pane committed with the target session id.
  *                `store`..`routed` is React's render and commit for the switch:
- *                unmounting the transcript being left and mounting the one being
- *                opened. This is the stretch that grows with the conversation you
- *                are leaving, and on the operator's data it is where the seconds
- *                went.
+ *                unmounting the transcript being left and mounting the one
+ *                opened. This is the stretch that grows with the conversation
+ *                you are leaving, and on the operator's data it is where the
+ *                seconds went.
+ *                SINCE THE DEFERRED TRANSCRIPT MOUNT (architect job
+ *                2c7355d0a83d): a traced switch's click commit paints only the
+ *                lightweight placeholder frame (``deferred-transcript-mount.ts``),
+ *                so the real transcript pane mounts in ONE commit when the first
+ *                snapshot folds, or at the ~80 ms deadline for a cold switch.
+ *                `routed` and `content` are keyed on the view's
+ *                `frontend.session_id`, so they stamp on the commit that carries
+ *                the target id: the snapshot fold (which is also when the pane
+ *                mounts, on the warm path) or the snapshot that follows a
+ *                deadline mount. On the deadline path they do NOT stamp at the
+ *                deadline - until the snapshot supplies the id neither has a
+ *                session to note. The `paint*` fields are keyed on the trace's
+ *                own target, so on the deadline path they stamp at the pane's
+ *                first commit (the deadline) and otherwise at the snapshot's
+ *                mount commit. When the snapshot is already in hand at mount (a
+ *                prewarmed snapshot seed) there is no placeholder and the
+ *                transcript - and these stages - commit in the first frame.
  *   - `request`  the target's stream subscription asked the transport for it - the
  *                `events` request the daemon's access log shows. `start`..`request`
  *                is therefore the whole stretch the renderer owns before any

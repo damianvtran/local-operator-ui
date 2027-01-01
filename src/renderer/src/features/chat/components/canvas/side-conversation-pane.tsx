@@ -478,10 +478,12 @@ function SideSession({
 		() => activityFingerprint(transcript.records),
 		[transcript.records],
 	);
-	const { isFarFromBottom, hasNewActivity, scrollToBottom } = useScrollToBottom(
-		container,
-		{ contentKey: sessionId, activity },
-	);
+	const {
+		containerRef: scrollContainerRef,
+		isFarFromBottom,
+		hasNewActivity,
+		scrollToBottom,
+	} = useScrollToBottom(container, { contentKey: sessionId, activity });
 	const [lock] = useState(createSendLock);
 	const [askDrafts, setAskDrafts] = useState<Record<string, AskDraft>>({});
 	const [expanded, setExpanded] = useState(true);
@@ -747,7 +749,7 @@ function SideSession({
 						onLoadOlderOutcome={atCut ? undefined : view.loadOlderDetailed}
 						onExpandSpan={view.expandSpan}
 						onLoadAround={view.loadAround}
-						containerRef={container}
+						containerRef={scrollContainerRef}
 						onJumpToLatest={scrollToBottom}
 						isSmallView={isSmallView}
 						status={view.status}
