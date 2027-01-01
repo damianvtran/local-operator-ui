@@ -1,0 +1,24 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "1b2b1c92239e-hub-lifecycle-pt",
+  "namespace": "ui.hub.lifecycle",
+  "locale": "pt",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+    "pt": "4fab291c8137c5d0e318dd9cdb0545760ebbea7f9475599060158c994b2947da"
+  },
+  "findings": [
+    {
+      "severity": "minor",
+      "id": "PT-LC-1",
+      "key": "ui.hub.lifecycle.archive.body",
+      "current": "“{name}” ficará oculto no catálogo ativo. Você pode restaurá-lo em Arquivados a qualquer momento.",
+      "proposed": "“{name}” sairá do catálogo ativo. Você pode restaurá-lo de Arquivados a qualquer momento.",
+      "reason": "pt.md asks for gender-neutral phrasing around {name}: oculto agrees with an unknown-gender name (uma habilidade/uma equipe would break). sairá avoids the agreement. Also em Arquivados points at a destination; the source is de Arquivados (cf. es desde Archivados)."
+    }
+  ]
+}

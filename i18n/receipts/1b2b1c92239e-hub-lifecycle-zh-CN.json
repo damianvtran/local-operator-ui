@@ -1,0 +1,24 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "1b2b1c92239e-hub-lifecycle-zh-CN",
+  "namespace": "ui.hub.lifecycle",
+  "locale": "zh-CN",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+    "zh-CN": "c11420b33e6a754632e01c0278e773dea07d06d73085f76139342a4c9985aaac"
+  },
+  "findings": [
+    {
+      "severity": "minor",
+      "id": "ZH-LC-1",
+      "key": "ui.hub.lifecycle.archive.body",
+      "current": "“{name}”将从活动目录中隐藏。你可以随时从“已归档”中恢复它。",
+      "proposed": "“{name}”将从当前目录中隐藏。你可以随时从“已归档”中恢复它。",
+      "reason": "活动目录 is Microsoft's settled Simplified-Chinese name for Active Directory, and 活动 is not this catalogue's word for the Active status (filter.active/log lists read 活跃/当前). Using 当前目录 (or another non-AD term) keeps the active catalogue unambiguous."
+    }
+  ]
+}
