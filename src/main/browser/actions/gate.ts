@@ -1,7 +1,7 @@
 import type { DriveableView } from "../electron-types";
 import { BrowserHostError } from "../errors";
 import { displayTitleFor, displayUrlFor } from "../internal-pages";
-import { permittedScheme, settle } from "../settle";
+import { permittedScheme, settleNavigation } from "../settle";
 import type { BrowserActionContext } from "./context";
 
 /**
@@ -533,12 +533,16 @@ export async function withOriginGate<T>(
 	approved: (url: URL) => boolean,
 	operation: () => Promise<T>,
 	tail?: GateTail,
+	// Optional out-array observing this holder's refused origins. `navigateView`
+	// passes one so an `open`/`goto` never reports success over a hop its gate
+	// refused, while `click`/`press` keep `withOriginGate`'s error-only relabelling.
+	blockedHops?: string[],
 ): Promise<T> {
 	const contents = view.webContents;
 	const holder: GateHolder = {
 		requester,
 		approved,
-		blocked: [],
+		blocked: blockedHops ?? [],
 		seen: new Set(),
 	};
 	const gate = await acquire(ctx, contents, holder);
@@ -598,46 +602,47 @@ export async function navigateView(
 	// the request. Read-and-input actions never reach this check.
 	ctx.registry.assertNoConflictingAuthRequest(view.webContents.id, "navigate");
 	const contents = view.webContents;
-	return withOriginGate(ctx, view, requester, approved, async () => {
-		// AGAIN, immediately before the load (review B7): `withOriginGate` awaits
-		// its gate setup, and a ceremony admitted in that window would otherwise
-		// be replaced by the `loadURL` below. Nothing is awaited between this
-		// check and the load, so the check and the act are one turn.
-		ctx.registry.assertNoConflictingAuthRequest(contents.id, "navigate");
-		// The agent, not the person, chose what this tab shows next: a click
-		// into the old page is no engagement of the new one (review R11), so a
-		// provider prompt on the agent's next login page needs a fresh press.
-		ctx.registry.agentNavigating(contents.id);
-		const settled = settle(contents, timeoutMs);
-		// Both arms are started before either is awaited, so a load that finishes
-		// before the settle's listeners are armed cannot be missed.
-		onDispatch?.();
-		await Promise.race([settled, loadFailure(contents.loadURL(url.href))]);
-		return { url: contents.getURL(), title: contents.getTitle() };
-	});
-}
-
-/**
- * A promise that settles only when `loadURL` fails OUTRIGHT.
- *
- * The resolve arm is a promise that never settles, because a resolved
- * `loadURL` is not a navigation result here: the settle reports what actually
- * arrived, and it is the only thing that knows about `did-fail-load`'s typed
- * `nav_failed` and its own `nav_timeout`. The reject arm is real and keeps the
- * failures no event describes — a view torn down under the call, an
- * `ERR_ABORTED` — visible instead of hanging to the settle's ceiling.
- *
- * `Promise.race` attaches a reaction to BOTH promises, so whichever arm loses
- * is still handled: an abandoned settle clears its own listeners and timer in
- * `finish()`, and a late `loadURL` rejection cannot surface as an unhandled
- * rejection in the main process.
- */
-function loadFailure(load: Promise<void>): Promise<never> {
-	return load.then(
-		() => new Promise<never>(() => {}),
-		(error: unknown) => {
-			throw error;
+	const refusedHops: string[] = [];
+	return withOriginGate(
+		ctx,
+		view,
+		requester,
+		approved,
+		async () => {
+			// AGAIN, immediately before the load (review B7): `withOriginGate` awaits
+			// its gate setup, and a ceremony admitted in that window would otherwise
+			// be replaced by the `loadURL` below. Nothing is awaited between this
+			// check and the load, so the check and the act are one turn.
+			ctx.registry.assertNoConflictingAuthRequest(contents.id, "navigate");
+			// The agent, not the person, chose what this tab shows next: a click
+			// into the old page is no engagement of the new one (review R11), so a
+			// provider prompt on the agent's next login page needs a fresh press.
+			ctx.registry.agentNavigating(contents.id);
+			// Armed BEFORE dispatch, with `loadURL` started inside `settleNavigation`
+			// after its listeners attach: a page's own redirect supersedes `loadURL`
+			// with `ERR_ABORTED (-3)` while the successor page is still loading, and
+			// treating that rejection as fatal is what used to close a tab that had
+			// already reached its sign-in challenge. True net failures, stops with
+			// no successor, `preventDefault` denials and timeouts still reject.
+			onDispatch?.();
+			await settleNavigation(
+				contents,
+				() => contents.loadURL(url.href),
+				timeoutMs,
+			);
+			// A hop THIS navigation's gate refused must not be reported as a landed
+			// page even when Chromium's error page or a later hop resolved the wait.
+			if (refusedHops.length) {
+				throw new BrowserHostError(
+					"origin_not_allowed",
+					`the user has not approved ${refusedHops[0]} for agent access`,
+					{ origin: refusedHops[0], blocked: refusedHops.slice() },
+				);
+			}
+			return { url: contents.getURL(), title: contents.getTitle() };
 		},
+		undefined,
+		refusedHops,
 	);
 }
 

@@ -46,7 +46,11 @@ import * as uploadActions from "./actions/upload";
 import { collectAddressHistory, mergeAddressHistory } from "./address-history";
 import type { ConsentDecision } from "./approvals";
 import { ChromeTabOrder } from "./chrome-tab-order";
-import { BrowserHostError } from "./errors";
+import {
+	BrowserHostError,
+	sanitizeErrorTextForUrls,
+	sanitizeUrlForError,
+} from "./errors";
 import {
 	type BrowserHistoryStore,
 	createBrowserHistoryStore,
@@ -1577,7 +1581,7 @@ export class BrowserHost implements BrowserActionContext {
 		const restore = record.view.webContents.loadURL(url);
 		void Promise.resolve(restore).catch((error: unknown) => {
 			this.log(
-				`[browser] could not restore tab ${record.tabId} to ${url} after refusing a navigation: ${String(error)}`,
+				`[browser] could not restore tab ${record.tabId} to ${sanitizeUrlForError(url)} after refusing a navigation: ${sanitizeErrorTextForUrls(String(error))}`,
 			);
 		});
 	}

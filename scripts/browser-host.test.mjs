@@ -95,6 +95,7 @@ const bundle = await build({
 			'export * from "./src/main/browser/vendor/driver/file-transfer-policy";',
 			'export * from "./src/main/browser/vendor/driver/file-transfer.tables.gen";',
 			'export * from "./src/main/browser/settle";',
+			'export * from "./src/main/browser/errors";',
 			// The popup policy for driven pages (docs/design/browser-oauth-popups.md 1-2).
 			// Bundled so the whole allow/deny table is driven here as RULES — the real
 			// popup it describes (a real child window over real CDP) is the proof's job.
@@ -238,6 +239,11 @@ const {
 	SETVALUE_PAGE_SOURCE,
 	navigateView,
 	settle,
+	settleNavigation,
+	isNavigationAbortError,
+	sanitizeUrlForError,
+	sanitizeErrorTextForUrls,
+	BrowserHostError,
 	// The popup policy's pure decision function and its cap constant: the matrix
 	// below drives this directly, and reads the cap rather than hard-coding 4 — a
 	// test that hard-codes the cap stops testing it the day the cap moves.
@@ -6887,6 +6893,787 @@ test("a hung page ends as the typed nav_timeout inside the published budget", as
 		elapsed < 1_000,
 		`the wait is the settle's own ceiling, not a second one stacked on top (took ${elapsed}ms)`,
 	);
+});
+
+// ---- supersede-aware navigation settling (ERR_ABORTED on auth redirects) ----
+
+const AUTH_CANARY_QUERY =
+	"dsh=CANARY_DSH_7a1f2b&state=CANARY_STATE_9c3d4e&id_token=CANARY_IDTOKEN_5e6f";
+const AUTH_CANARY_FRAGMENT = "access_token=" + "CANARY_" + "AT_8b9c";
+const AUTH_CANARY_URL = `https://accounts.google.com/v3/signin/challenge/pwd?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+
+function assertNoCanary(value) {
+	const text = typeof value === "string" ? value : JSON.stringify(value);
+	assert.ok(!text.includes("CANARY_"), `no canary secret may leak in: ${text}`);
+}
+
+test("sanitizeUrlForError and sanitizeErrorTextForUrls drop query, fragment and userinfo and keep origin+pathname", () => {
+	assert.equal(
+		sanitizeUrlForError(AUTH_CANARY_URL),
+		"https://accounts.google.com/v3/signin/challenge/pwd",
+	);
+	assert.equal(
+		sanitizeUrlForError(
+			`http://user:pw12345@127.0.0.1:43210/billing?${AUTH_CANARY_QUERY}`,
+		),
+		"http://127.0.0.1:43210/billing",
+		"non-default loopback port survives while userinfo and query drop",
+	);
+	const rawError = `ERR_ABORTED (-3) loading '${AUTH_CANARY_URL}'`;
+	const clean = sanitizeErrorTextForUrls(rawError);
+	assert.equal(
+		clean,
+		"ERR_ABORTED (-3) loading 'https://accounts.google.com/v3/signin/challenge/pwd'",
+	);
+	assertNoCanary(clean);
+	assertNoCanary(sanitizeErrorTextForUrls(AUTH_CANARY_URL));
+	assert.equal(
+		sanitizeErrorTextForUrls("open https://accounts.google.com failed"),
+		"open https://accounts.google.com failed",
+		"clean origin without query/fragment is byte-identical",
+	);
+	assert.equal(
+		sanitizeErrorTextForUrls("failed at https://example.test/plain"),
+		"failed at https://example.test/plain",
+	);
+});
+
+test("isNavigationAbortError recognises both Chromium supersession and webContents.stop spellings only", () => {
+	assert.equal(isNavigationAbortError(new Error(AUTH_CANARY_URL)), false);
+	assert.equal(
+		isNavigationAbortError(
+			new Error(`ERR_ABORTED (-3) loading '${AUTH_CANARY_URL}'`),
+		),
+		true,
+	);
+	assert.equal(
+		isNavigationAbortError(
+			new Error(" (-3) loading 'http://127.0.0.1:43210/hang'"),
+		),
+		true,
+		"Electron's webContents.stop() rejection omits the ERR_ABORTED name",
+	);
+	assert.equal(
+		isNavigationAbortError(
+			new Error("ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:1/'"),
+		),
+		false,
+	);
+});
+
+test("settleNavigation survives a loadURL ERR_ABORTED superseded by a cross-origin successor load", async () => {
+	const contents = new FakeWebContents(1901);
+	let loading = true;
+	contents.isLoading = () => loading;
+	const target = "http://127.0.0.1:43210/billing";
+	const successor = `http://localhost:43211/signin/challenge/pwd?${AUTH_CANARY_QUERY}`;
+	const done = settleNavigation(
+		contents,
+		() =>
+			new Promise((_resolve, reject) => {
+				setTimeout(() => {
+					contents.emit("did-start-navigation", {}, target, false, true);
+				}, 5);
+				setTimeout(() => {
+					contents.url = target;
+					contents.emit("did-navigate", {}, target);
+				}, 10);
+				setTimeout(() => {
+					contents.emit("did-start-navigation", {}, successor, false, true);
+					loading = true;
+					reject(new Error(`ERR_ABORTED (-3) loading '${successor}'`));
+				}, 25);
+				setTimeout(() => {
+					contents.url = successor;
+					contents.emit("did-navigate", {}, successor);
+				}, 45);
+				setTimeout(() => {
+					loading = false;
+					contents.emit(
+						"did-fail-load",
+						{},
+						-3,
+						"ERR_ABORTED",
+						successor,
+						true,
+					);
+					contents.emit("did-finish-load");
+					contents.emit("did-stop-loading");
+				}, 60);
+			}),
+	);
+	await done;
+	assert.equal(contents.getURL(), successor);
+});
+
+test("same-document completion survives either loadURL event order but not abort or replacement", async () => {
+	const url = "https://example.test/O'Brien!($),;=+/pwd";
+	const target = `${url}?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+	for (const kind of [
+		"before",
+		"after",
+		"abort",
+		"replacement",
+		"subframe",
+		"net",
+	]) {
+		const contents = new FakeWebContents(1910);
+		contents.isLoading = () => true;
+		const load = Promise.withResolvers();
+		const done = settleNavigation(contents, () => load.promise, 1000);
+		if (kind === "after") {
+			load.resolve();
+			await Promise.resolve();
+		}
+		contents.emit("did-navigate-in-page", {}, target, kind !== "subframe");
+		if (kind === "replacement") {
+			contents.emit("did-start-navigation", {}, target, false, true);
+			contents.emit("did-navigate", {}, target);
+		}
+		if (kind === "net")
+			contents.emit(
+				"did-fail-load",
+				{},
+				-102,
+				"ERR_CONNECTION_REFUSED",
+				target,
+				true,
+			);
+		if (kind === "abort")
+			load.reject(new Error(`ERR_ABORTED (-3) loading '${target}'`));
+		else load.resolve();
+		contents.emit("did-stop-loading");
+		if (kind === "before" || kind === "after") await done;
+		else
+			await assert.rejects(done, (error) => {
+				assert.equal(error.code, "nav_failed");
+				assertNoCanary(error.message);
+				if (kind === "net" || kind === "abort")
+					assert.ok(error.message.includes(url));
+				return true;
+			});
+	}
+});
+
+test("settleNavigation does not let an early pushState hide a cross-document location.replace supersede", async () => {
+	const contents = new FakeWebContents(1902);
+	let loading = true;
+	contents.isLoading = () => loading;
+	const target = "http://127.0.0.1:43210/start";
+	const successor = "http://localhost:43211/signin/challenge/pwd";
+	let settled = false;
+	const done = settleNavigation(
+		contents,
+		() =>
+			new Promise((_resolve, reject) => {
+				setTimeout(() => {
+					contents.url = `${target}#step1`;
+					contents.emit("did-navigate-in-page", {}, contents.url, true, 1, 1);
+				}, 10);
+				setTimeout(() => {
+					contents.emit("did-start-navigation", {}, successor, false, true);
+					contents.url = successor;
+					contents.emit("did-navigate", {}, successor);
+					loading = true;
+					reject(new Error(`ERR_ABORTED (-3) loading '${successor}'`));
+				}, 40);
+				setTimeout(() => {
+					loading = false;
+					contents.emit("did-finish-load");
+					contents.emit("did-stop-loading");
+				}, 70);
+			}),
+	).then(() => {
+		settled = true;
+	});
+	await new Promise((resolve) => setTimeout(resolve, 25));
+	assert.equal(
+		settled,
+		false,
+		"pushState alone must not settle while loadURL is still pending",
+	);
+	await done;
+	assert.equal(settled, true);
+});
+
+test("settleNavigation fails non-abort net errors and preventDefault cancellations fast as typed nav_failed without query secrets", async () => {
+	// Connection refused on loadURL + did-fail-load: typed nav_failed with code -102.
+	const refused = new FakeWebContents(1903);
+	refused.isLoading = () => false;
+	const refusedUrl = `http://127.0.0.1:43219/billing?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+	const t0 = Date.now();
+	await assert.rejects(
+		settleNavigation(
+			refused,
+			() =>
+				new Promise((_resolve, reject) => {
+					setTimeout(() => {
+						refused.emit(
+							"did-fail-load",
+							{},
+							-102,
+							"net::ERR_CONNECTION_REFUSED",
+							refusedUrl,
+							true,
+						);
+						reject(
+							new Error(
+								`ERR_CONNECTION_REFUSED (-102) loading '${refusedUrl}'`,
+							),
+						);
+					}, 10);
+				}),
+			5_000,
+		),
+		(error) => {
+			assert.equal(error.code, "nav_failed");
+			assert.equal(error.data.error_code, -102);
+			assertNoCanary({ message: error.message, data: error.data });
+			return true;
+		},
+	);
+	assert.ok(Date.now() - t0 < 1_000);
+
+	// will-redirect preventDefault: loadURL rejects ERR_FAILED (-2) and NO did-fail-load fires.
+	const deniedRedirect = new FakeWebContents(1904);
+	deniedRedirect.isLoading = () => false;
+	const start302 = `http://127.0.0.1:43210/302a?${AUTH_CANARY_QUERY}`;
+	const t1 = Date.now();
+	await assert.rejects(
+		settleNavigation(
+			deniedRedirect,
+			() =>
+				new Promise((_resolve, reject) => {
+					setTimeout(() => {
+						deniedRedirect.emit(
+							"will-redirect",
+							{ defaultPrevented: true },
+							`http://localhost:43211/step2?${AUTH_CANARY_QUERY}`,
+							true,
+						);
+						deniedRedirect.emit("did-stop-loading");
+						reject(new Error(`ERR_FAILED (-2) loading '${start302}'`));
+					}, 10);
+				}),
+			5_000,
+		),
+		(error) => {
+			assert.equal(error.code, "nav_failed");
+			assert.equal(error.data.error_code, -2);
+			assertNoCanary({ message: error.message, data: error.data });
+			return true;
+		},
+	);
+	assert.ok(
+		Date.now() - t1 < 1_000,
+		"preventDefault denial must not sit out nav_timeout",
+	);
+
+	// will-navigate preventDefault on a successor hop with NO successor document.
+	const deniedNav = new FakeWebContents(1905);
+	deniedNav.isLoading = () => false;
+	const hopUrl = `http://localhost:43211/step2?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+	await assert.rejects(
+		settleNavigation(
+			deniedNav,
+			() =>
+				new Promise((_resolve, reject) => {
+					setTimeout(() => {
+						deniedNav.emit(
+							"will-navigate",
+							{ defaultPrevented: true },
+							hopUrl,
+							true,
+						);
+						deniedNav.emit("did-stop-loading");
+						reject(new Error(`ERR_ABORTED (-3) loading '${hopUrl}'`));
+					}, 10);
+				}),
+			5_000,
+		),
+		(error) => {
+			assert.equal(error.code, "nav_failed");
+			assertNoCanary({ message: error.message, data: error.data });
+			return true;
+		},
+	);
+});
+
+test("settleNavigation fails an explicit stop with no successor promptly, and still times out a hung load", async () => {
+	const stopped = new FakeWebContents(1906);
+	stopped.isLoading = () => false;
+	const hangUrl = `http://127.0.0.1:43210/hang?${AUTH_CANARY_QUERY}`;
+	const t0 = Date.now();
+	await assert.rejects(
+		settleNavigation(
+			stopped,
+			() =>
+				new Promise((_resolve, reject) => {
+					setTimeout(() => {
+						stopped.emit("did-fail-load", {}, -3, "ERR_ABORTED", hangUrl, true);
+						stopped.emit("did-stop-loading");
+						reject(new Error(` (-3) loading '${hangUrl}'`));
+					}, 10);
+				}),
+			5_000,
+		),
+		(error) => {
+			assert.equal(error.code, "nav_failed");
+			assert.equal(error.data.error_code, -3);
+			assertNoCanary({ message: error.message, data: error.data });
+			return true;
+		},
+	);
+	assert.ok(
+		Date.now() - t0 < 1_000,
+		"stop with no successor fails fast, not after 5s timeout",
+	);
+
+	const hung = new FakeWebContents(1907);
+	hung.isLoading = () => true;
+	await assert.rejects(
+		settleNavigation(hung, () => new Promise(() => {}), 100),
+		(error) => {
+			assert.equal(error.code, "nav_timeout");
+			assert.equal(error.data.timeout_ms, 100);
+			return true;
+		},
+	);
+
+	const closed = new FakeWebContents(1908);
+	closed.isLoading = () => true;
+	const closing = settleNavigation(closed, () => new Promise(() => {}), 5_000);
+	setTimeout(() => closed.emit("destroyed"), 10);
+	await assert.rejects(closing, (error) => error.code === "tab_closed");
+});
+
+test("navigateView never swallows a refused hop even when the page's load aborts or finishes", async () => {
+	for (const emitFinish of [false, true]) {
+		const contents = new FakeWebContents(1909);
+		let pausedListener = null;
+		contents.isLoading = () => !emitFinish;
+		// Hold `loadURL` pending like a real page with subresources in flight so
+		// the test's own events — not a fixture default `did-finish-load` — decide.
+		contents.loadURL = () => new Promise(() => {});
+		const ctx = {
+			cdp: {
+				send: async (_c, method) => {
+					if (method === "Page.getFrameTree")
+						return { frameTree: { frame: { id: "main" } } };
+					return {};
+				},
+				attachmentToken: () => "tok-1",
+				subscribe: (_id, fn) => {
+					pausedListener = fn;
+					return () => {
+						pausedListener = null;
+					};
+				},
+			},
+			registry: {
+				byWebContents: () => ({ tabId: 1909 }),
+				assertNoConflictingAuthRequest: () => {},
+				agentNavigating: () => {},
+			},
+			log: () => {},
+		};
+		const approvedOrigin = "http://127.0.0.1:43210";
+		const approved = (url) => url.origin === approvedOrigin;
+		const blockedOrigin = "http://localhost:43211";
+		const run = navigateView(
+			ctx,
+			{ webContents: contents },
+			new URL(`${approvedOrigin}/billing?${AUTH_CANARY_QUERY}`),
+			"session:gate",
+			approved,
+			2_000,
+		);
+		setTimeout(() => {
+			assert.equal(
+				typeof pausedListener,
+				"function",
+				"origin gate must be armed",
+			);
+			pausedListener("Fetch.requestPaused", {
+				requestId: "paused-1",
+				frameId: "main",
+				request: { url: `${blockedOrigin}/step2?${AUTH_CANARY_QUERY}` },
+			});
+			contents.isLoading = () => false;
+			if (emitFinish) {
+				contents.url = `${blockedOrigin}/error-page`;
+				contents.emit("did-start-navigation", {}, contents.url, false, true);
+				contents.emit("did-navigate", {}, contents.url);
+				contents.emit("did-finish-load");
+			} else {
+				contents.emit(
+					"did-start-navigation",
+					{},
+					`${blockedOrigin}/step2`,
+					false,
+					true,
+				);
+				contents.emit("did-stop-loading");
+			}
+		}, 20);
+		await assert.rejects(run, (error) => {
+			assert.equal(error.code, "origin_not_allowed");
+			assert.equal(error.data.origin, blockedOrigin);
+			assertNoCanary({ message: error.message, data: error.data });
+			return true;
+		});
+	}
+});
+
+test("settleNavigation never passes true cancellation after an intermediate commit on a stale page", async () => {
+	const staleA = `http://127.0.0.1:43210/intermediate?${AUTH_CANARY_QUERY}`;
+	const succB = `http://localhost:43211/signin/challenge/pwd?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+
+	// Case 1: A committed and even finished its own load while B was already starting;
+	// B is then stopped/cancelled before B ever commits. Must NOT pass on A.
+	const c1 = new FakeWebContents(1911);
+	let loading1 = true;
+	c1.isLoading = () => loading1;
+	await assert.rejects(
+		settleNavigation(
+			c1,
+			() =>
+				new Promise((_r, reject) => {
+					setTimeout(() => {
+						c1.emit("did-start-navigation", {}, staleA, false, true);
+					}, 2);
+					setTimeout(() => {
+						c1.url = staleA;
+						c1.emit("did-navigate", {}, staleA);
+					}, 5);
+					setTimeout(() => {
+						c1.emit("did-start-navigation", {}, succB, false, true);
+						// The old page's finish arrives after B already started.
+						c1.emit("did-finish-load");
+						loading1 = true;
+						reject(new Error(`ERR_ABORTED (-3) loading '${succB}'`));
+					}, 10);
+					setTimeout(() => {
+						// B cancelled/stopped with no commit of its own and no finish.
+						loading1 = false;
+						c1.emit("did-fail-load", {}, -3, "ERR_ABORTED", succB, true);
+						c1.emit("did-stop-loading");
+					}, 25);
+				}),
+			5_000,
+		),
+		(error) => {
+			assert.equal(error.code, "nav_failed");
+			assert.equal(error.data.error_code, -3);
+			assertNoCanary({ message: error.message, data: error.data });
+			return true;
+		},
+	);
+
+	// Case 2: B committed but was stopped before B's did-finish-load — a partial
+	// successor commit that never finished loading must not pass either.
+	const c2 = new FakeWebContents(1912);
+	let loading2 = true;
+	c2.isLoading = () => loading2;
+	await assert.rejects(
+		settleNavigation(
+			c2,
+			() =>
+				new Promise((_r, reject) => {
+					setTimeout(() => {
+						c2.url = succB;
+						c2.emit("did-start-navigation", {}, succB, false, true);
+						c2.emit("did-navigate", {}, succB);
+						loading2 = true;
+						reject(new Error(`ERR_ABORTED (-3) loading '${succB}'`));
+					}, 10);
+					setTimeout(() => {
+						loading2 = false;
+						c2.emit("did-stop-loading");
+					}, 25);
+				}),
+			5_000,
+		),
+		(error) => {
+			assert.equal(error.code, "nav_failed");
+			assertNoCanary({ message: error.message, data: error.data });
+			return true;
+		},
+	);
+
+	// Case 3: end-to-end goto through host.dispatch on an already-owned tab where a
+	// page commit happens and then policy preventDefault cancels the successor.
+	const { host, registry, approvals } = makeHost();
+	const requester = "session:cancel-check";
+	approvals.sessionGrants.add("http://127.0.0.1:43210");
+	const seed = registry.create({ owner: "agent", sessionId: "cancel-check" });
+	await seed.view.webContents.loadURL(`${originStartUrl()}`);
+	const tabHandle = surfaceToken(seed);
+	const originalLoad = seed.view.webContents.loadURL;
+	seed.view.webContents.loadURL = (url) =>
+		new Promise((_resolve, reject) => {
+			setTimeout(() => {
+				seed.view.webContents.url = url;
+				seed.view.webContents.emit(
+					"did-start-navigation",
+					{},
+					url,
+					false,
+					true,
+				);
+				seed.view.webContents.emit("did-navigate", {}, url);
+			}, 5);
+			setTimeout(() => {
+				seed.view.webContents.emit(
+					"will-navigate",
+					{ defaultPrevented: true },
+					succB,
+					true,
+				);
+				seed.view.webContents.emit("did-stop-loading");
+				reject(new Error(`ERR_ABORTED (-3) loading '${succB}'`));
+			}, 15);
+		});
+	try {
+		await assert.rejects(
+			host.dispatch(
+				"goto",
+				{ requester, tab: tabHandle, url: staleA },
+				"goto-cancelled",
+			),
+			(error) => {
+				assert.equal(error.code, "nav_failed");
+				assertNoCanary({ message: error.message, data: error.data });
+				return true;
+			},
+		);
+		assert.equal(
+			registry.requireSurface(tabHandle),
+			seed,
+			"session still holds its real tab",
+		);
+	} finally {
+		seed.view.webContents.loadURL = originalLoad;
+	}
+
+	function originStartUrl() {
+		return "http://127.0.0.1:43210/origin";
+	}
+});
+
+test("host open and goto keep a tab that reaches an auth challenge through client-side supersession, and clean up true failures", async () => {
+	const { host, registry, approvals } = makeHost();
+	const requester = "session:alice";
+	const originA = "http://127.0.0.1:43210";
+	const originB = "http://localhost:43211";
+	for (const url of [originA, originB, "http://127.0.0.1:43219"]) {
+		// Session grant without `request_access`'s openOnApproval side effect (which
+		// opens a user tab that a later `open` would pick up instead of navigating fresh).
+		approvals.sessionGrants.add(url);
+	}
+	const appUrl = `${originA}/billing?${AUTH_CANARY_QUERY}`;
+	const challengeUrl = `${originB}/signin/challenge/pwd?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+
+	const originalLoad = FakeWebContents.prototype.loadURL;
+	FakeWebContents.prototype.loadURL = function (url) {
+		if (url.startsWith("http://127.0.0.1:43219/dead")) {
+			return new Promise((_resolve, reject) => {
+				setTimeout(() => {
+					this.url = url;
+					this.isLoading = () => false;
+					this.emit(
+						"did-fail-load",
+						{},
+						-102,
+						"net::ERR_CONNECTION_REFUSED",
+						url,
+						true,
+					);
+					reject(new Error(`ERR_CONNECTION_REFUSED (-102) loading '${url}'`));
+				}, 10);
+			});
+		}
+		return new Promise((_resolve, reject) => {
+			setTimeout(() => {
+				this.url = `${originB}/accounts/chooser`;
+				this.title = "Sign in";
+				this.emit("did-navigate", {}, this.url);
+			}, 5);
+			setTimeout(() => {
+				this.isLoading = () => true;
+				this.emit("did-start-navigation", {}, challengeUrl, false, true);
+				reject(new Error(`ERR_ABORTED (-3) loading '${challengeUrl}'`));
+			}, 20);
+			setTimeout(() => {
+				this.url = challengeUrl;
+				this.title = "Password Challenge";
+				this.emit("did-navigate", {}, challengeUrl);
+			}, 40);
+			setTimeout(() => {
+				this.isLoading = () => false;
+				this.emit("did-fail-load", {}, -3, "ERR_ABORTED", challengeUrl, true);
+				this.emit("did-finish-load");
+				this.emit("did-stop-loading");
+			}, 60);
+		});
+	};
+	try {
+		const opened = await host.dispatch(
+			"open",
+			{ requester, url: appUrl },
+			"open-reauth-unit",
+		);
+		assert.ok(opened.tab, "open returns a real surface handle");
+		assert.equal(new URL(opened.url).origin, originB);
+		assert.equal(new URL(opened.url).pathname, "/signin/challenge/pwd");
+		const record = registry.requireSurface(opened.tab);
+		assert.ok(
+			record && !record.view.webContents.isDestroyed(),
+			"tab was not destroyed on supersede",
+		);
+
+		const listed = await host.dispatch(
+			"tabs",
+			{ requester },
+			"tabs-after-open",
+		);
+		assert.ok(listed.tabs.some((entry) => entry.tab === opened.tab));
+
+		const moved = await host.dispatch(
+			"goto",
+			{ requester, tab: opened.tab, url: appUrl },
+			"goto-reauth-unit",
+		);
+		assert.equal(new URL(moved.url).pathname, "/signin/challenge/pwd");
+		assert.equal(moved.tab, opened.tab);
+
+		const agentCountBefore = registry.agentTabCount();
+		await assert.rejects(
+			host.dispatch(
+				"open",
+				{ requester, url: `http://127.0.0.1:43219/dead?${AUTH_CANARY_QUERY}` },
+				"open-refused-unit",
+			),
+			(error) => {
+				assert.equal(error.code, "nav_failed");
+				assertNoCanary({ message: error.message, data: error.data });
+				return true;
+			},
+		);
+		assert.equal(
+			registry.agentTabCount(),
+			agentCountBefore,
+			"failed fresh open cleaned up its own tab and leaked no phantom tab",
+		);
+	} finally {
+		FakeWebContents.prototype.loadURL = originalLoad;
+	}
+});
+
+test("the /rpc error boundary strips auth query and fragment values while preserving approval hint URLs", async () => {
+	const canaryUrl = `https://accounts.google.com/v3/O'Brien!($),;=+/pwd?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+	let mode = "raw";
+	const isolated = await startRpcServer({
+		key: "redaction-test-key",
+		dispatch: async () => {
+			if (mode === "typed") {
+				throw new BrowserHostError(
+					"nav_failed",
+					`ERR_ABORTED (-3) loading '${canaryUrl}'`,
+					{ error_code: -3, detail: canaryUrl },
+				);
+			}
+			if (mode === "origin") {
+				throw new BrowserHostError(
+					"origin_not_allowed",
+					"the user has not approved https://example.com for agent access",
+					{
+						origin: "https://example.com",
+						blocked: ["https://example.com"],
+						url: "https://example.com/login?next=%2Fhome&dsh=CANARY_DSH_ORIGIN#access_token=CANARY_AT_ORIGIN",
+					},
+				);
+			}
+			if (mode === "nodata") {
+				throw new BrowserHostError(
+					"nav_failed",
+					`cancelled without payload loading '${canaryUrl}'`,
+				);
+			}
+			throw new Error(`ERR_ABORTED (-3) loading '${canaryUrl}'`);
+		},
+		log: () => {},
+	});
+	try {
+		const call = async () => {
+			const res = await fetch(`http://127.0.0.1:${isolated.port}${RPC_PATH}`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					[KEY_HEADER]: "redaction-test-key",
+				},
+				body: JSON.stringify({
+					id: "r1",
+					method: "open",
+					params: { url: canaryUrl },
+				}),
+			});
+			return res.json();
+		};
+		const rawBody = await call();
+		assert.equal(rawBody.ok, false);
+		assertNoCanary(rawBody);
+		assert.ok(
+			rawBody.error.message.includes(
+				"https://accounts.google.com/v3/O'Brien!($),;=+/pwd",
+			),
+		);
+
+		mode = "typed";
+		const typedBody = await call();
+		assert.equal(typedBody.error.code, "nav_failed");
+		assertNoCanary(typedBody);
+		assert.ok(
+			typedBody.error.message.includes(
+				"https://accounts.google.com/v3/O'Brien!($),;=+/pwd",
+			),
+		);
+		assert.equal(typedBody.error.data.error_code, -3);
+
+		mode = "origin";
+		const originBody = await call();
+		assert.equal(originBody.error.code, "origin_not_allowed");
+		assert.deepEqual(
+			originBody.error.data.origin,
+			"https://example.com",
+			"origin_not_allowed keeps origin verbatim (no trailing-slash rewrite)",
+		);
+		assert.deepEqual(
+			originBody.error.data.blocked,
+			["https://example.com"],
+			"origin_not_allowed keeps blocked list intact",
+		);
+		assert.equal(
+			originBody.error.data.url,
+			"https://example.com/login",
+			"origin_not_allowed hint url keeps scheme+host+pathname without query/fragment",
+		);
+		assertNoCanary(originBody);
+
+		mode = "nodata";
+		const noDataBody = await call();
+		assert.equal(noDataBody.ok, false);
+		assert.equal(noDataBody.error.code, "nav_failed");
+		assert.deepEqual(
+			noDataBody.error.data,
+			{},
+			"a BrowserHostError with default data serializes an empty data object",
+		);
+		assert.ok(typeof noDataBody.error.message === "string");
+		assertNoCanary(noDataBody);
+	} finally {
+		await isolated.close();
+	}
 });
 
 // ---- the debugger attachment (R2) ------------------------------------------
