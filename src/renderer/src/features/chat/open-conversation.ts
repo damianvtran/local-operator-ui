@@ -214,12 +214,10 @@ export function openConversation(
 		 * for a local target's stream under a peer's declaration (agent review
 		 * round 1, MINOR 1).
 		 */
-		const pendingHover = hoverTimers.get(sessionId);
-		if (pendingHover !== undefined) {
-			clearTimeout(pendingHover);
-			hoverTimers.delete(sessionId);
-		}
 		if (!isCloudTarget) {
+			// The click's own prewarm supersedes any hover arm still waiting for
+			// its frame (it promotes an already-held hover record instead).
+			cancelPendingHoverPrewarm(sessionId);
 			try {
 				prewarmSessionStream(sessionId, {
 					...buildPrewarmOptions(sessionId, "click"),
@@ -282,9 +280,6 @@ export function openConversation(
 	return pending;
 }
 
-const HOVER_PREWARM_DELAY_MS = 80;
-const hoverTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
 function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
 	const before = useCanonicalSessionsStore.getState();
 	const remoteOwned = remoteOwnedId(
@@ -310,14 +305,27 @@ function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
 	};
 }
 
+/**
+ * The pending next-frame hover prewarm, at most one (a pointer hovers one row):
+ * `scheduleHoverPrewarm` arms it, `cancelHoverPrewarm` (or a new target, or the
+ * click's own prewarm) cancels it before it can open anything.
+ */
+let pendingHoverPrewarm: { sessionId: string; cancel: () => void } | null =
+	null;
+
+function cancelPendingHoverPrewarm(sessionId?: string): void {
+	if (pendingHoverPrewarm === null) return;
+	if (sessionId !== undefined && pendingHoverPrewarm.sessionId !== sessionId)
+		return;
+	pendingHoverPrewarm.cancel();
+	pendingHoverPrewarm = null;
+}
+
 /** Immediately start a speculative hover-slot prewarm on primary `pointerdown`. */
 export function prewarmConversationNow(sessionId: string): void {
 	if (!sessionId) return;
-	const pending = hoverTimers.get(sessionId);
-	if (pending !== undefined) {
-		clearTimeout(pending);
-		hoverTimers.delete(sessionId);
-	}
+	// This ask supersedes any hover arm still waiting for its frame.
+	cancelPendingHoverPrewarm(sessionId);
 	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
 		return;
 	try {
@@ -328,39 +336,50 @@ export function prewarmConversationNow(sessionId: string): void {
 	}
 }
 
-/** Debounce a speculative hover-slot prewarm (80 ms) for a sidebar session item. */
+/**
+ * Start a speculative hover-slot prewarm for a sidebar session item.
+ *
+ * ARMED FOR THE NEXT FRAME on `pointerenter` (agent review round 1, MAJOR 3). The
+ * click that follows a pointer resting on a row usually lands 80-100 ms after
+ * the entry, so the old 80 ms dwell timer spent exactly the headroom the prewarm
+ * exists to buy. Firing the prewarm synchronously on `pointerenter`, though,
+ * opened one stream per row a pointer swept across - the hover slot's cap (two
+ * records) bounds held records, not opened connections, and the dwell used to
+ * cancel on the way out. Armed for the next animation frame (a macrotask where
+ * no frame clock exists) and cancelled by `cancelHoverPrewarm` on `pointerleave`
+ * (or by a new hover target), a sweep opens nothing and a hover that rests long
+ * enough to be clicked starts within one frame - still tens of ms before the
+ * click, without the storm.
+ *
+ * A record already held for this session is reused by `prewarmSessionStream`
+ * (cursor-identical re-entry just refreshes its LRU position), so repeated
+ * `pointerenter` events cost nothing.
+ */
 export function scheduleHoverPrewarm(sessionId: string): void {
 	if (!sessionId) return;
 	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
 		return;
-	if (hoverTimers.has(sessionId)) return;
-	const timer = setTimeout(() => {
-		hoverTimers.delete(sessionId);
-		if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
-			return;
-		try {
-			if (!sessionId.startsWith("cloud:"))
-				prewarmSessionStream(
-					sessionId,
-					buildPrewarmOptions(sessionId, "hover"),
-				);
-		} catch {
-			// Ignore speculative failures.
-		}
-	}, HOVER_PREWARM_DELAY_MS);
-	if (typeof (timer as { unref?: () => void }).unref === "function") {
-		(timer as unknown as { unref: () => void }).unref();
+	if (pendingHoverPrewarm?.sessionId === sessionId) return;
+	cancelPendingHoverPrewarm();
+	const run = () => {
+		pendingHoverPrewarm = null;
+		prewarmConversationNow(sessionId);
+	};
+	if (typeof requestAnimationFrame === "function") {
+		const id = requestAnimationFrame(run);
+		pendingHoverPrewarm = {
+			sessionId,
+			cancel: () => cancelAnimationFrame(id),
+		};
+	} else {
+		const id = setTimeout(run, 0);
+		pendingHoverPrewarm = { sessionId, cancel: () => clearTimeout(id) };
 	}
-	hoverTimers.set(sessionId, timer);
 }
 
-/** Cancel a pending hover debounce timer and release any unclaimed hover stream. */
+/** Cancel any pending hover prewarm and release any unclaimed hover stream. */
 export function cancelHoverPrewarm(sessionId: string): void {
 	if (!sessionId) return;
-	const pending = hoverTimers.get(sessionId);
-	if (pending !== undefined) {
-		clearTimeout(pending);
-		hoverTimers.delete(sessionId);
-	}
+	cancelPendingHoverPrewarm(sessionId);
 	discardHoverPrewarmedStream(sessionId);
 }
