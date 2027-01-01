@@ -30,11 +30,10 @@ export function errorData(error: unknown): Record<string, unknown> {
 }
 
 /**
- * URL substring matcher for error text. Quoted `loadURL` failures
- * (`ERR_ABORTED (-3) loading '<url>'`) stop at the quote; bare URLs in prose
- * stop at whitespace or angle brackets.
+ * Electron quotes loadURL targets with single quotes, but an apostrophe is
+ * legal inside a path. Consume the whole URL before restoring prose punctuation.
  */
-const URL_IN_ERROR_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi;
+const URL_IN_ERROR_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"<>`]+/gi;
 const QUERY_OR_FRAGMENT_RE = /[?#]/;
 
 /**
@@ -70,7 +69,7 @@ export function sanitizeUrlForError(raw: string): string {
 export function sanitizeErrorTextForUrls(text: string): string {
 	if (typeof text !== "string" || !text.includes("://")) return text ?? "";
 	return text.replace(URL_IN_ERROR_TEXT, (match) => {
-		const trimmed = match.replace(/[\])}>]+$/g, "");
+		const trimmed = match.replace(/['\])}>]+$/g, "");
 		const suffix = match.slice(trimmed.length);
 		const schemeEnd = trimmed.indexOf("://") + 3;
 		const rest = trimmed.slice(schemeEnd);

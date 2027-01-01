@@ -1,4 +1,8 @@
-import { BrowserHostError, sanitizeErrorTextForUrls } from "./errors";
+import {
+	BrowserHostError,
+	sanitizeErrorTextForUrls,
+	sanitizeUrlForError,
+} from "./errors";
 
 /**
  * Navigation settling against real Electron events.
@@ -279,6 +283,7 @@ export function settleNavigation(
 	return new Promise<void>((resolve, reject) => {
 		let done = false;
 		let loadSettled = false;
+		let inPageSeen = false;
 		let loadError: unknown = null;
 		let startedNavId = 0;
 		let committedNavId = 0;
@@ -383,7 +388,9 @@ export function settleNavigation(
 				typeof description === "string" && description
 					? description
 					: "navigation failed";
-			const text = failUrl ? `${desc} loading '${String(failUrl)}'` : desc;
+			const text = failUrl
+				? `${desc} loading '${sanitizeUrlForError(String(failUrl))}'`
+				: desc;
 			finish(
 				new BrowserHostError("nav_failed", sanitizeErrorTextForUrls(text), {
 					error_code: numericCode,
@@ -392,18 +399,12 @@ export function settleNavigation(
 		};
 		const onInPage = (...args: never[]): void => {
 			const [, , isMainFrame] = args as unknown[];
-			if (isMainFrame !== true) return;
-			// Only settle an in-page navigation once `loadURL` itself resolved:
-			// an early `history.pushState` on an auth page commonly precedes a
-			// cross-origin `location.replace` that supersedes `loadURL`.
-			if (
-				loadError === null &&
-				loadSettled &&
-				!done &&
-				startedNavId === committedNavId
-			) {
-				finish();
-			}
+			// A hash navigation can report its only completion event before
+			// loadURL resolves. Once a document has started, pushState is not
+			// evidence of its completion; wait for that document's own finish.
+			if (isMainFrame !== true || startedNavId !== 0) return;
+			inPageSeen = true;
+			if (loadSettled && loadError === null) finish();
 		};
 		const onStopLoading = (): void => {
 			if (done) return;
@@ -425,7 +426,7 @@ export function settleNavigation(
 						finish(loadErrorToNavFailed(loadError));
 						return;
 					}
-					const cleanUrl = targetUrl ? sanitizeErrorTextForUrls(targetUrl) : "";
+					const cleanUrl = sanitizeUrlForError(targetUrl);
 					finish(
 						new BrowserHostError(
 							"nav_failed",
@@ -475,6 +476,7 @@ export function settleNavigation(
 				loadSettled = true;
 				// Like `settle`, `loadURL` resolving alone is not the signal:
 				// `did-finish-load` / `did-navigate-in-page` reports the page.
+				if (inPageSeen && startedNavId === 0) finish();
 			},
 			(error: unknown) => {
 				loadSettled = true;

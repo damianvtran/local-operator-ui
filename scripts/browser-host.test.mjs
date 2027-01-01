@@ -7006,6 +7006,55 @@ test("settleNavigation survives a loadURL ERR_ABORTED superseded by a cross-orig
 	assert.equal(contents.getURL(), successor);
 });
 
+test("same-document completion survives either loadURL event order but not abort or replacement", async () => {
+	const url = "https://example.test/O'Brien!($),;=+/pwd";
+	const target = `${url}?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+	for (const kind of [
+		"before",
+		"after",
+		"abort",
+		"replacement",
+		"subframe",
+		"net",
+	]) {
+		const contents = new FakeWebContents(1910);
+		contents.isLoading = () => true;
+		const load = Promise.withResolvers();
+		const done = settleNavigation(contents, () => load.promise, 1000);
+		if (kind === "after") {
+			load.resolve();
+			await Promise.resolve();
+		}
+		contents.emit("did-navigate-in-page", {}, target, kind !== "subframe");
+		if (kind === "replacement") {
+			contents.emit("did-start-navigation", {}, target, false, true);
+			contents.emit("did-navigate", {}, target);
+		}
+		if (kind === "net")
+			contents.emit(
+				"did-fail-load",
+				{},
+				-102,
+				"ERR_CONNECTION_REFUSED",
+				target,
+				true,
+			);
+		if (kind === "abort")
+			load.reject(new Error(`ERR_ABORTED (-3) loading '${target}'`));
+		else load.resolve();
+		contents.emit("did-stop-loading");
+		if (kind === "before" || kind === "after") await done;
+		else
+			await assert.rejects(done, (error) => {
+				assert.equal(error.code, "nav_failed");
+				assertNoCanary(error.message);
+				if (kind === "net" || kind === "abort")
+					assert.ok(error.message.includes(url));
+				return true;
+			});
+	}
+});
+
 test("settleNavigation does not let an early pushState hide a cross-document location.replace supersede", async () => {
 	const contents = new FakeWebContents(1902);
 	let loading = true;
@@ -7522,7 +7571,7 @@ test("host open and goto keep a tab that reaches an auth challenge through clien
 });
 
 test("the /rpc error boundary strips auth query and fragment values while preserving approval hint URLs", async () => {
-	const canaryUrl = `https://accounts.google.com/v3/signin/challenge/pwd?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
+	const canaryUrl = `https://accounts.google.com/v3/O'Brien!($),;=+/pwd?${AUTH_CANARY_QUERY}#${AUTH_CANARY_FRAGMENT}`;
 	let mode = "raw";
 	const isolated = await startRpcServer({
 		key: "redaction-test-key",
@@ -7576,7 +7625,7 @@ test("the /rpc error boundary strips auth query and fragment values while preser
 		assertNoCanary(rawBody);
 		assert.ok(
 			rawBody.error.message.includes(
-				"https://accounts.google.com/v3/signin/challenge/pwd",
+				"https://accounts.google.com/v3/O'Brien!($),;=+/pwd",
 			),
 		);
 
@@ -7586,7 +7635,7 @@ test("the /rpc error boundary strips auth query and fragment values while preser
 		assertNoCanary(typedBody);
 		assert.ok(
 			typedBody.error.message.includes(
-				"https://accounts.google.com/v3/signin/challenge/pwd",
+				"https://accounts.google.com/v3/O'Brien!($),;=+/pwd",
 			),
 		);
 		assert.equal(typedBody.error.data.error_code, -3);
