@@ -4500,10 +4500,10 @@ async function main() {
 		 * one more unattributed chip per restart, forever. This section stages that
 		 * chain and pins the fix at the restore boundary — the row is SKIPPED and the
 		 * skip is counted in the log, then the row is pruned from the file — and
-		 * beside it exercises the two robustness halves on a SEEDED fixture: a restore
-		 * that never commits a page is marked Failed (visible, closetable, terminal
-		 * through `lastLoadFailed`), and rows still queued when the budget expires get
-		 * their loads STARTED rather than being left about:blank.
+		 * beside it exercises lazy hydration on a SEEDED fixture: dormant unpresented
+		 * restored tabs project their saved URLs without starting background loads,
+		 * and only a stalled row that is actually presented hydrates and earns its
+		 * terminal Failed mark under `RESTORE_TAB_TIMEOUT_MS` (`lastLoadFailed`).
 		 *
 		 * WHY THE STALLED ROWS ARE SEEDED rather than driven: they only have to exist
 		 * in the record at the next launch — that is exactly what the operator's file
@@ -4674,7 +4674,7 @@ async function main() {
 			JSON.stringify(boundaryState.tabs.map((tab) => tab.url)),
 		);
 		check(
-			"no restored tab is left about:blank: every queued row's load was started",
+			"no restored tab is left about:blank in chrome: every restored row projects its saved URL immediately",
 			boundaryRestored !== null &&
 				boundaryState.tabs.every((tab) => /^http/.test(String(tab.url ?? ""))),
 			`tabs: ${JSON.stringify(
@@ -4686,39 +4686,58 @@ async function main() {
 				})),
 			)}`,
 		);
-		const queuedAtBudget =
-			/the \d+ms restore budget expired with (\d+) tab\(s\) still queued; they start loading in the background/.exec(
-				boundaryLog,
-			);
-		check(
-			"the budget names the queued set the drain starts",
-			queuedAtBudget !== null &&
-				queuedAtBudget[1] === String(stalledRows.length - 4),
-			`budget line: ${queuedAtBudget?.[0] ?? "(absent)"}; expected ${stalledRows.length - 4} of ${stalledRows.length} stalled rows queued (RESTORE_CONCURRENCY 4)`,
+		const stalledTabsAtOpen = boundaryState.tabs.filter((tab) =>
+			String(tab.url).startsWith(`http://127.0.0.1:${stalledPort}/`),
 		);
-		const failedNow = boundaryState.tabs.filter((tab) => tab.failed === true);
 		check(
-			"a restore that never commits a page is marked Failed, so it can be seen and closed",
-			failedNow.length >= 1 &&
-				failedNow.every((tab) =>
-					String(tab.url).startsWith(`http://127.0.0.1:${stalledPort}/`),
+			"dormant restored background tabs stay idle before presentation (zero eager loads or failures)",
+			stalledTabsAtOpen.length === stalledRows.length &&
+				stalledTabsAtOpen.every(
+					(tab) => tab.loading === false && tab.failed === false,
 				),
-			`failed ${failedNow.length}: ${JSON.stringify(failedNow.map((tab) => tab.url))}`,
+			`stalled tabs at open: ${JSON.stringify(
+				stalledTabsAtOpen.map((tab) => ({
+					id: tab.tabId,
+					loading: tab.loading,
+					failed: tab.failed,
+				})),
+			)}`,
+		);
+		// Present the last two stalled rows so lazy hydration triggers for ONLY
+		// those two tabs; the remaining dormant rows must stay idle.
+		const targetStalledTabs = stalledTabsAtOpen.slice(-2);
+		for (const target of targetStalledTabs) {
+			await evaluate(
+				`window.api.browser.activateTab(${target.tabId}).then(() => "ok").catch(() => "no")`,
+			);
+		}
+		const settled = await waitFor(
+			async () => {
+				const current = await chromeState();
+				const targetIds = new Set(targetStalledTabs.map((tab) => tab.tabId));
+				const activated = current.tabs.filter((tab) =>
+					targetIds.has(tab.tabId),
+				);
+				return activated.length === targetStalledTabs.length &&
+					activated.every((tab) => tab.failed === true)
+					? current
+					: null;
+			},
+			"the presented stalled tabs to reach a terminal Failed state under RESTORE_TAB_TIMEOUT_MS",
+			30_000,
+		).catch(() => null);
+		const failedNow = (settled ?? (await chromeState())).tabs.filter(
+			(tab) => tab.failed === true,
 		);
 		check(
-			"and the failed set is the hydrated wave, not the fleet: the drained rows are still loading at this instant (their own bounded wait marks them next — see the settled check)",
-			failedNow.length <= 4,
-			`failed ${failedNow.length} of ${stalledRows.length} stalled rows (the in-flight wave is RESTORE_CONCURRENCY 4)`,
+			"presented restores that never commit a page are marked Failed, while unpresented rows stay dormant",
+			settled !== null &&
+				failedNow.length === targetStalledTabs.length &&
+				failedNow.every((tab) =>
+					targetStalledTabs.some((target) => target.tabId === tab.tabId),
+				),
+			`failed ${failedNow.length} of ${stalledRows.length} stalled rows (expected ${targetStalledTabs.length} presented)`,
 		);
-		// The frame comes BEFORE the prune wait, deliberately: the prune can take
-		// tens of seconds (it waits on the next capture), and the drained rows' own
-		// bounded waits would land inside that window — the frame must photograph
-		// the immediate post-relaunch state, not whatever the wall clock left.
-		// Chrome-only, because the active tab is a restored user tab and a user tab
-		// holds no handle to composite (design 7.3). It carries the three states at
-		// once — the restored user tab, the Failed chips on the quiet-dead wave (their
-		// tab mark now STATIC, round-1 D1), and the still-loading stragglers — and NOT
-		// the tab the session left behind.
 		const boundaryExposure = await exposeStrip();
 		lastStripReading = JSON.stringify(boundaryExposure);
 		record(
@@ -4748,44 +4767,6 @@ async function main() {
 			`rows on disk now: ${pruned === null ? "(the row is still there)" : pruned.tabs.length}`,
 		);
 
-		/*
-		 * THE DRAIN'S OWN TERMINAL STATE (round-1: m-1 = Q-1 = U1 = D3). A drained
-		 * straggler now carries the same bounded wait as the in-flight wave, so
-		 * against servers that accept and never answer ONE launch converges to one
-		 * honest Failed set — the spinner tail that used to survive launch after
-		 * launch is gone. Waited for rather than slept on: each drained row's mark
-		 * lands when its own wait expires, and what is asserted is that EVERY stalled
-		 * row reached one.
-		 */
-		const settled = await waitFor(
-			async () => {
-				const current = await chromeState();
-				const stalled = current.tabs.filter((tab) =>
-					String(tab.url).startsWith(`http://127.0.0.1:${stalledPort}/`),
-				);
-				return stalled.length === stalledRows.length &&
-					stalled.every((tab) => tab.failed === true)
-					? current
-					: null;
-			},
-			"every drained straggler to reach a terminal state (the drain's bounded wait)",
-			60_000,
-		).catch(() => null);
-		const settledFailed = settled
-			? settled.tabs.filter((tab) => tab.failed === true)
-			: [];
-		check(
-			"every drained straggler reaches a terminal state within one launch: the whole stalled set is Failed and closable",
-			settled !== null && settledFailed.length === stalledRows.length,
-			settled === null
-				? `not every stalled row was marked Failed within the wait; failed ${failedNow.length} at the frame`
-				: `failed ${settledFailed.length} of ${stalledRows.length} stalled rows`,
-		);
-		// THE F7 FRAME (round-1 design D4/U1): the stills used to stop at "14 still
-		// loading". The counted close is opened on the last row of the settled set —
-		// the number the user presses is the number of stragglers the launch
-		// recovered, and the strip is scrolled to the drained rows that number is
-		// about.
 		const settledMenu = await openMenuTrigger(-1);
 		const settledItem = await waitFor(
 			async () =>
@@ -4795,12 +4776,12 @@ async function main() {
 						return item ? item.innerText.replace(/\\s+/g, ' ').trim() : null;
 					})()`,
 				)) ?? null,
-			"the counted failed-tabs close to be offered for the settled set",
+			"the counted failed-tabs close to be offered for the failed set",
 			10_000,
 		).catch(() => null);
 		check(
-			"the settled set is closed by ONE counted press: the menu counts every stalled row",
-			settledItem === `Close ${stalledRows.length} failed tabs`,
+			"the failed set is closed by ONE counted press: the menu counts the presented stalled rows",
+			settledItem === `Close ${targetStalledTabs.length} failed tabs`,
 			`menu: ${settledMenu}; item: ${JSON.stringify(settledItem)}`,
 		);
 		const settledFrame = await captureRenderer("restore-boundary-settled");

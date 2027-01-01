@@ -351,7 +351,11 @@ test("configured Touch ID still injects rejection recovery and projects the requ
 	const f = fixture(false);
 	f.touchIdConfigured = true;
 	try {
-		await startBrowserHost(options(f));
+		const handle = await startBrowserHost(options(f));
+		// Restored tabs stay dormant until presented; present the active tab so
+		// lazy hydration loads https://example.test/0.
+		handle.host.setContentRect({ x: 0, y: 0, width: 1000, height: 700 });
+		await handle.host.whenRestored();
 		const contents = [...f.liveViews.values()].find(
 			(view) => view.webContents.getURL() === "https://example.test/0",
 		).webContents;
@@ -545,19 +549,27 @@ test("production shared browser serves seven restored user-owned tabs even when 
 		assert.equal(projection.tabs.length, 7);
 		assert.equal(f.session.listenerCount("will-download"), 1);
 		assert.ok(projection.tabs.every((tab) => tab.owner === "user"));
+		// All seven saved URLs project immediately in chromeState while none of
+		// the seven unpresented views has eagerly loaded yet (lazy hydration on
+		// first presentation).
+		assert.deepEqual(
+			projection.tabs.map((tab) => tab.url),
+			Array.from({ length: 7 }, (_, index) => `https://example.test/${index}`),
+		);
 		// Every restored TAB view left `buildView` armed against a page's own
 		// `app-region: drag` (page-drag-regions.ts): exactly one user-origin
 		// sheet each, followed by exactly one isolated-world re-style. The user
 		// origin is the load-bearing part - it is what outranks an author
 		// `!important` - and the count is what keeps the fake's `insertCSS`
-		// from being a method nothing calls. Tab views are told from the
-		// cookie target and the card child by the restored URL.
-		const tabContents = [...f.liveViews.values()]
-			.map((view) => view.webContents)
-			.filter((contents) =>
-				contents.getURL().startsWith("https://example.test/"),
-			);
+		// from being a method nothing calls.
+		const tabContents = handle.host.registry
+			.list()
+			.map((record) => record.view.webContents);
 		assert.equal(tabContents.length, 7);
+		assert.ok(
+			tabContents.every((contents) => contents.getURL() === "about:blank"),
+			"all seven unpresented restored views remain dormant on about:blank before presentation",
+		);
 		for (const contents of tabContents) {
 			assert.equal(contents.insertedCSS.length, 1, contents.getURL());
 			assert.ok(contents.insertedCSS[0].css.includes("app-region"));

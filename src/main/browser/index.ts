@@ -2575,11 +2575,11 @@ async function initializeBrowserHost(
 		// `setUserAgent` does not affect existing WebContents, so a restore that beat
 		// it would leave the first tab presenting the default Electron UA).
 		//
-		// NOT awaited. The call allocates every view and settles the active tab
-		// synchronously, so the strip is correct on the first paint; the pages then load
-		// under the host's own bounded background budget, which is what stops a file full
-		// of rows — or one page that never answers — from withholding the browser until
-		// the RPC server exists (review round 1, R5).
+		// NOT awaited. The call allocates every view as a dormant `about:blank`
+		// tab and settles the active tab synchronously, so the strip is correct on
+		// the first paint with zero background network/CPU/GPU work while the
+		// browser panel is closed; each restored tab hydrates lazily on first
+		// presentation (or explicit reload/history/hand-over).
 		// Old files can hold a sign-in callback (`?code=…`) written before captures
 		// scrubbed them; rewrite the file without those entries before anything
 		// reads it, so the secret leaves the disk on this launch.
@@ -3878,6 +3878,7 @@ async function initializeBrowserHost(
 				// The load this URL was pending for has committed; the projection's `url`
 				// (this very document) is the truth from here.
 				host.clearPendingUrl(tabId);
+				host.noteTabNavigated(tabId);
 				host.tabFavicons.onNavigate(tabId, url);
 				webauthn.cancelForTab(tabId);
 				nativePasskeyNotice.clearTab(tabId);

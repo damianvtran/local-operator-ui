@@ -146,6 +146,21 @@ export interface TabRecord {
 	 * tab has no nonce and never regains one).
 	 */
 	restoreRow?: PersistedTab;
+	/**
+	 * True while a restored tab sits on its initial `about:blank` view waiting
+	 * for first presentation (or an explicit reload/history/hand-over) before
+	 * calling `navigationHistory.restore()`. Keeping unpresented restored tabs
+	 * dormant prevents closed-panel tabs from burning background CPU/GPU while
+	 * keeping `backgroundThrottling: false` intact for live pages.
+	 */
+	restorePending?: boolean;
+	/**
+	 * True between triggering lazy hydration and the restored document's first
+	 * `did-navigate` commit (or settlement/failure). Lets projections hold the
+	 * saved URL/title/navigation flags across the provisional `about:blank` gap
+	 * without flickering to "New tab".
+	 */
+	restoreHydrating?: boolean;
 	createdAt: number;
 	lastUsedAt: number;
 	/** The navigation epoch refs are stamped with, and the current ref table for
@@ -249,6 +264,81 @@ export interface ParsedSurface {
 	nonce: string;
 }
 
+/**
+ * Resolve the active entry index for a persisted tab row, falling back to the
+ * last entry when `activeIndex` is absent or out of bounds (including synthetic
+ * test rows that omit `activeIndex` in favor of `index`), or `-1` when empty.
+ */
+export function restoreEntryIndex(row: PersistedTab): number {
+	if (!row.entries.length) return -1;
+	if (
+		typeof row.activeIndex === "number" &&
+		Number.isInteger(row.activeIndex) &&
+		row.activeIndex >= 0 &&
+		row.activeIndex < row.entries.length
+	) {
+		return row.activeIndex;
+	}
+	return row.entries.length - 1;
+}
+
+/**
+ * The saved navigation entry to project while a restored tab is still dormant
+ * (`restorePending`) or hydrating before commit (`restoreHydrating`).
+ */
+export function deferredRestoreEntry(
+	record: Pick<TabRecord, "restoreRow" | "restorePending" | "restoreHydrating">,
+): PersistedTab["entries"][number] | null {
+	if (
+		!record.restoreRow ||
+		(!record.restorePending && !record.restoreHydrating)
+	) {
+		return null;
+	}
+	const index = restoreEntryIndex(record.restoreRow);
+	return index >= 0 ? (record.restoreRow.entries[index] ?? null) : null;
+}
+
+/**
+ * The display URL for a tab across chrome projections, agent listings, and
+ * user-initiated URL copies (`rememberClosed`, `duplicate`). Reads the deferred
+ * restore entry while the view is dormant or still on provisional `about:blank`
+ * during hydration; returns `""` once the view is destroyed.
+ */
+export function recordDisplayUrl(record: TabRecord): string {
+	const contents = record.view.webContents;
+	if (contents.isDestroyed()) return "";
+	const live = displayUrlFor(contents);
+	if (record.restorePending) {
+		return deferredRestoreEntry(record)?.url ?? live;
+	}
+	if (record.restoreHydrating && (!live || live === "about:blank")) {
+		return deferredRestoreEntry(record)?.url ?? live;
+	}
+	return live;
+}
+
+/**
+ * The display title for a tab. While dormant or still untitled during lazy
+ * hydration, projects the saved title (ignoring `"about:blank"`) or falls back
+ * to the saved URL so the tab strip never degrades a dormant tab to `"New tab"`.
+ */
+export function recordDisplayTitle(record: TabRecord): string {
+	const contents = record.view.webContents;
+	if (contents.isDestroyed()) return "";
+	const live = displayTitleFor(contents);
+	if (
+		record.restorePending ||
+		(record.restoreHydrating && (!live || live === "about:blank"))
+	) {
+		const saved = deferredRestoreEntry(record);
+		const savedTitle =
+			saved?.title && saved.title !== "about:blank" ? saved.title : "";
+		return savedTitle || saved?.url || live;
+	}
+	return live;
+}
+
 /** The surface token for a tab, or null for one that has no capability yet. */
 export function surfaceToken(record: TabRecord): string | null {
 	if (!record.nonce) return null;
@@ -332,6 +422,8 @@ export interface CreateTabOptions {
 	restored?: boolean;
 	/** The row this tab is restored from, when it is one. See `TabRecord`. */
 	restoreRow?: PersistedTab;
+	/** Defer hydrating `restoreRow` until first presentation or explicit action. */
+	restorePending?: boolean;
 	allocationId?: string;
 	/** A user tab becomes the active one unless this is `false` — a link opened
 	 * in the background (or from a tab nobody is looking at) must not switch the
@@ -381,6 +473,8 @@ export class TabRegistry {
 	private readonly epochListeners: Array<
 		(tabId: number, epoch: number) => void
 	> = [];
+	private readonly presentedListeners: Array<(tabId: number) => void> = [];
+	private readonly removedListeners: Array<(tabId: number) => void> = [];
 	/** Monotone count of layout passes, for an observer that needs identity, not
 	 * just values (S1's address overlay). */
 	private layoutRevision = 0;
@@ -537,6 +631,8 @@ export class TabRegistry {
 			handedFrom: null,
 			restored,
 			restoreRow: options.restoreRow,
+			restorePending: options.restorePending === true,
+			restoreHydrating: false,
 			createdAt: Date.now(),
 			lastUsedAt: Date.now(),
 			epoch: 0,
@@ -961,6 +1057,19 @@ export class TabRegistry {
 		this.epochListeners.push(listener);
 	}
 
+	/** Observe when a tab is presented by `applyLayout`, after bounds, visibility,
+	 * native attachment, and `onLayout` have all completed. Used by `BrowserHost`
+	 * to lazily hydrate dormant restored tabs on first presentation. */
+	onPresented(listener: (tabId: number) => void): void {
+		this.presentedListeners.push(listener);
+	}
+
+	/** Observe when a tab is dropped from the registry (single close, batch close,
+	 * or destroyed-view cleanup) so host-side per-tab maps cannot leak. */
+	onTabRemoved(listener: (tabId: number) => void): void {
+		this.removedListeners.push(listener);
+	}
+
 	// ---- per-tab command lane (design 6.4) -----------------------------------
 
 	/**
@@ -1201,6 +1310,16 @@ export class TabRegistry {
 			// An observer must never interrupt page layout. The controller logs its
 			// own failures; this catch is the load-bearing last resort.
 		}
+		if (active?.presented) {
+			for (const listener of this.presentedListeners) {
+				try {
+					listener(active.tabId);
+				} catch {
+					// Same rule as `onLayout`: a presentation observer must never
+					// interrupt page layout.
+				}
+			}
+		}
 		return attached;
 	}
 
@@ -1220,6 +1339,13 @@ export class TabRegistry {
 		const record = this.tabs.get(tabId);
 		if (!record) return undefined;
 		this.tabs.delete(tabId);
+		for (const listener of this.removedListeners) {
+			try {
+				listener(tabId);
+			} catch {
+				// A removal observer must never leave a closed tab partially dropped.
+			}
+		}
 		// A closed tab has no page left to protect: its window ends now (the
 		// releases tolerate a destroyed view).
 		void this.windows.end(tabId);
@@ -1350,9 +1476,10 @@ export class TabRegistry {
 				// An internal page's document is `about:blank#lop-<nonce>:…`; its
 				// display URL is what every reader (chrome, agent `tabs`) gets, and its
 				// title is blank because Chromium falls back to the URL (nonce
-				// included) for a titleless document. Chrome names it itself.
-				url: displayUrlFor(record.view.webContents),
-				title: displayTitleFor(record.view.webContents),
+				// included) for a titleless document. Chrome names it itself. Dormant
+				// restored tabs project their saved entry until hydrated.
+				url: recordDisplayUrl(record),
+				title: recordDisplayTitle(record),
 				handle: token ? redactToken(token) : `ui:${record.tabId}:no-handle`,
 			};
 		});

@@ -190,6 +190,30 @@ test("live history wins over the restore row", () => {
 	);
 });
 
+test("a dormant restored tab (`restorePending: true`) reads restoreRow instead of its blank live stack", () => {
+	const tab = {
+		...fakeTab({
+			tabId: 30,
+			entries: [entry("about:blank", "")],
+			restoreRow: {
+				entries: [
+					entry("https://dormant.example/first", "Dormant first"),
+					entry("https://dormant.example/second", "Dormant second"),
+				],
+				activeIndex: 1,
+			},
+		}),
+		restorePending: true,
+	};
+	const result = collectAddressHistory([tab], 30);
+	assert.deepEqual(
+		result.entries.map((row) => row.url),
+		["https://dormant.example/first", "https://dormant.example/second"],
+	);
+	assert.equal(result.entries[1].distanceFromCurrent, 0);
+	assert.equal(result.entries[0].distanceFromCurrent, 1);
+});
+
 test("a destroyed view contributes nothing", () => {
 	const tab = fakeTab({
 		tabId: 4,
