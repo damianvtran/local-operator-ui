@@ -167,7 +167,7 @@ test("a full switch reports every stage in ms from the click and settles once", 
 	assert.equal(r.lines.length, 1);
 	assert.equal(
 		r.lines[0],
-		`[open-trace] t=${t} clickEpochMs=${fields(r.lines[0]).clickEpochMs} session=abc123 via=sidebar outcome=settled store=- routed=4 request=- snapshot=800 content=900 painted=916 sendable=810 settled=916 paint=- paintAt=- paintRows=- paintBytes=- paintReason=- paintFills=-`,
+		`[open-trace] t=${t} clickEpochMs=${fields(r.lines[0]).clickEpochMs} session=abc123 via=sidebar outcome=settled store=- routed=4 request=- snapshot=800 content=900 painted=916 sendable=810 settled=916 paint=- paintAt=- paintRows=- paintBytes=- paintReason=- paintFills=- seed=- replay=- flush=-`,
 	);
 	assert.ok(Number(fields(r.lines[0]).clickEpochMs) >= beforeClickEpoch);
 	assert.ok(Number(fields(r.lines[0]).clickEpochMs) <= afterClickEpoch);
@@ -314,7 +314,7 @@ test("fail ends only the matching trace", () => {
 
 test("no-content guard: the line is a fixed grammar of ids, labels and numbers", () => {
 	const shape =
-		/^\[open-trace\] t=\d+ clickEpochMs=(\d+(\.\d+)?|-) session=([A-Za-z0-9_-]{1,80}|\?) via=(sidebar|open|native) outcome=(settled|superseded|missing|left|timeout) store=(\d+|-) routed=(\d+|-) request=(\d+|-) snapshot=(\d+|-) content=(\d+|-) painted=(\d+|-) sendable=(\d+|-) settled=(\d+|-) paint=(cache|none|empty|-) paintAt=(\d+|-) paintRows=(\d+|-) paintBytes=(\d+|-) paintReason=(no-entry|empty-after-trim|evicted|-) paintFills=([01]|-)( by=t\d+)?$/;
+		/^\[open-trace\] t=\d+ clickEpochMs=(\d+(\.\d+)?|-) session=([A-Za-z0-9_-]{1,80}|\?) via=(sidebar|open|native) outcome=(settled|superseded|missing|left|timeout) store=(\d+|-) routed=(\d+|-) request=(\d+|-) snapshot=(\d+|-) content=(\d+|-) painted=(\d+|-) sendable=(\d+|-) settled=(\d+|-) paint=(cache|none|empty|-) paintAt=(\d+|-) paintRows=(\d+|-) paintBytes=(\d+|-) paintReason=(no-entry|empty-after-trim|evicted|-) paintFills=([01]|-)( seed=([01]|-))?( replay=(\d+|-))?( flush=(\d+|-))?( by=t\d+)?$/;
 	const line = formatOpenTraceLine(
 		{
 			token: 7,
@@ -879,7 +879,7 @@ test("paint fields are counts and a fixed vocabulary, never text", () => {
 	);
 	assert.match(
 		line,
-		/ paint=cache paintAt=2 paintRows=4 paintBytes=99 paintReason=- paintFills=1$/,
+		/ paint=cache paintAt=2 paintRows=4 paintBytes=99 paintReason=- paintFills=1 seed=- replay=- flush=-$/,
 	);
 	const f = fields(line);
 	for (const key of [
@@ -892,6 +892,45 @@ test("paint fields are counts and a fixed vocabulary, never text", () => {
 		assert.match(f[key], /^(\d+|no-entry|empty-after-trim|evicted|-)$/);
 	}
 	assert.match(f.paint, /^(cache|none|empty|-)$/);
+});
+
+test("replay fields: seed bit and replay/flush marks, first write wins and token-gated", () => {
+	const r = rig();
+	const t = r.tracer.begin("abc123", "sidebar");
+	r.at(100);
+	r.tracer.noteReplay("abc123", t, { kind: "seed", seeded: true });
+	// A later connect (a reconnect) cannot relabel the visit's seed fact.
+	r.at(120);
+	r.tracer.noteReplay("abc123", t, { kind: "seed", seeded: false });
+	r.at(140);
+	r.tracer.noteReplay("abc123", t, { kind: "delivered" });
+	// A stale token is ignored, for every mark.
+	r.tracer.noteReplay("abc123", t + 5, { kind: "flushed" });
+	r.at(180);
+	r.tracer.noteReplay("abc123", t, { kind: "flushed" });
+	r.at(500);
+	r.tracer.noteReplay("abc123", t, { kind: "delivered" });
+	r.tracer.noteReplay("abc123", t, { kind: "flushed" });
+	r.tracer.fail("abc123", "left");
+	const f = fields(r.lines[0]);
+	assert.equal(f.seed, "1", "the seed bit prints 1, first write wins");
+	assert.equal(f.replay, "140", "delivery is ms from the click");
+	assert.equal(f.flush, "180", "flush is ms from the click, first write wins");
+	// A seeded connect whose covered replay flushed in its delivery task: equal.
+	assert.match(
+		formatOpenTraceLine(
+			{
+				token: 1,
+				sessionId: "abc123",
+				entrance: "sidebar",
+				start: 0,
+				stages: {},
+				replay: { seed: false, delivered: 12, flushed: 12 },
+			},
+			"timeout",
+		),
+		/ seed=0 replay=12 flush=12$/,
+	);
 });
 
 /*
