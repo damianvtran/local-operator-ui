@@ -952,6 +952,12 @@ export function writePaint(
 		deltaResumeBaseline?: DeltaResumeFrontendBaseline | null;
 	},
 ): void {
+	/*
+	 * A queued write for this conversation was made EARLIER (`queueWritePaint`):
+	 * apply it first, so writes land in the order they were made and this newer
+	 * write is the one left in the cache when the queued task runs.
+	 */
+	applyPendingWrite(sessionId);
 	// In-flight rows are dropped HERE rather than asked of the caller. The
 	// invariant is the cache's, not the call site's: a streaming assistant row or
 	// a running tool row painted from a cache is a line that can never advance,
@@ -1316,11 +1322,129 @@ export function freshPaintScroll(
 		: PINNED_SCROLL;
 }
 
+/*
+ * THE DEFERRED PAINT WRITE (`queueWritePaint`).
+ *
+ * WHY. The departing pane's `useEffect` cleanup runs inside the click's own
+ * task/frame. `writePaint` walks every record (`dropLiveRecords`) and
+ * re-measures up to 200 of them (`trimRecords`), which on a large transcript is
+ * tens of milliseconds of main-thread work BEFORE the browser can lay out and
+ * paint the conversation the reader actually clicked. Queueing the write to a
+ * later task lets the switch paint first.
+ *
+ * SAME SEMANTICS AS RUNNING IT IN THE CLEANUP:
+ *   - every queued write still lands, in the order queued;
+ *   - a READ of the same conversation applies its queued writes first
+ *     (`readPaint`, `paintMissReason`, `writePaintScroll` flush it), so a
+ *     re-entry before the task runs sees exactly the entry the synchronous
+ *     write would have left - no stale or absent entry is ever observed;
+ *   - `dropPaint` cancels a queued write: a conversation the backend says is
+ *     gone is not resurrected by a task that was already in flight.
+ */
+export type PaintWriteInput = Parameters<typeof writePaint>[1];
+
+interface PendingPaintWrite {
+	sessionId: string;
+	input: PaintWriteInput;
+}
+
+/*
+ * A QUEUE, not one slot per session: the same conversation can be left twice
+ * before the task runs (a remount in the same task, an A->B->A burst from one
+ * handler), and the two writes are not interchangeable - the second carries
+ * scroll and coverage forward from the first.
+ */
+const pendingWrites: PendingPaintWrite[] = [];
+let pendingWriteTaskPosted = false;
+/**
+ * Set while queued writes are being applied, so a `writePaint` called from that
+ * loop does not re-enter and reorder the queue it is being drained from.
+ */
+let applyingPendingWrites = false;
+
+/**
+ * Runs `run` in a task of its own: a `MessageChannel` message. Not a timer
+ * (clamped, and a hidden window throttles it), and not a microtask (which
+ * would stay in the caller's task - the very thing being moved).
+ */
+function postPaintWriteTask(run: () => void): void {
+	if (typeof MessageChannel === "function") {
+		const channel = new MessageChannel();
+		channel.port1.onmessage = () => {
+			channel.port1.close();
+			run();
+		};
+		channel.port2.postMessage(null);
+		return;
+	}
+	setTimeout(run, 0);
+}
+
+/**
+ * Applies every queued write for `sessionId`, oldest first. Called before any
+ * read of that conversation and before a newer direct `writePaint`, so writes
+ * land in the order they were made - exactly the order the synchronous writes
+ * had.
+ */
+function applyPendingWrite(sessionId: string): void {
+	if (applyingPendingWrites) return;
+	applyingPendingWrites = true;
+	try {
+		for (let index = 0; index < pendingWrites.length; ) {
+			const pending = pendingWrites[index];
+			if (pending === undefined || pending.sessionId !== sessionId) {
+				index += 1;
+				continue;
+			}
+			pendingWrites.splice(index, 1);
+			writePaint(pending.sessionId, pending.input);
+		}
+	} finally {
+		applyingPendingWrites = false;
+	}
+}
+
+/** Applies every queued write, in the order queued. */
+function applyAllPendingWrites(): void {
+	if (applyingPendingWrites) return;
+	applyingPendingWrites = true;
+	pendingWriteTaskPosted = false;
+	try {
+		for (const pending of pendingWrites.splice(0))
+			writePaint(pending.sessionId, pending.input);
+	} finally {
+		applyingPendingWrites = false;
+	}
+}
+
+/**
+ * `writePaint`, queued for a task of its own instead of run in the caller's.
+ * See the block above for the semantics a read preserves.
+ */
+export function queueWritePaint(
+	sessionId: string,
+	input: PaintWriteInput,
+): void {
+	pendingWrites.push({ sessionId, input });
+	if (pendingWriteTaskPosted) return;
+	pendingWriteTaskPosted = true;
+	postPaintWriteTask(applyAllPendingWrites);
+}
+
+/** Test-only: queued writes not yet applied to the cache. */
+export function __pendingPaintWrites(): number {
+	return pendingWrites.length;
+}
+
 /**
  * The cached paint for `sessionId`, or null. Does not change eviction order.
  * Cached rows come back regardless of age; `scroll` obeys `freshPaintScroll`.
+ *
+ * A queued write for this conversation is applied first (`queueWritePaint`), so
+ * a reader always sees what a synchronous write would already have stored.
  */
 export function readPaint(sessionId: string): PaintedConversation | null {
+	applyPendingWrite(sessionId);
 	const entry = cache.get(sessionId);
 	if (!entry) return null;
 	const scroll = freshPaintScroll(entry);
@@ -1359,6 +1483,7 @@ export function readPaintCursor(cached: PaintedConversation | null): {
  * of which the trace reports as `no-entry`. Diagnostic only.
  */
 export function paintMissReason(sessionId: string): PaintMiss | null {
+	applyPendingWrite(sessionId);
 	return misses.get(sessionId) ?? null;
 }
 
@@ -1369,6 +1494,12 @@ export function dropPaint(sessionId: string): void {
 	// A place measured for the paint that will never be written describes rows
 	// this window no longer holds.
 	pendingScroll.delete(sessionId);
+	// A queued write for a conversation the backend says is gone must not put it
+	// back when its task runs.
+	for (let index = pendingWrites.length - 1; index >= 0; index -= 1) {
+		if (pendingWrites[index]?.sessionId === sessionId)
+			pendingWrites.splice(index, 1);
+	}
 }
 
 /**
@@ -1391,6 +1522,10 @@ export function writePaintScroll(
 	sessionId: string,
 	scroll: PaintedScroll,
 ): void {
+	// A queued paint write for this conversation is applied first, so the reader's
+	// place lands on the entry that write leaves behind (the same order a
+	// synchronous write in the cleanup would have given).
+	applyPendingWrite(sessionId);
 	const now = Date.now();
 	const entry = cache.get(sessionId);
 	if (entry) {
@@ -1437,6 +1572,9 @@ export function __paintCacheStats(): {
 	bytes: number;
 	rows: number;
 } {
+	// Queued writes are committed facts applied in a later task: report the cache
+	// as it will be once they land, not as it briefly looks in between.
+	applyAllPendingWrites();
 	let bytes = 0;
 	let rows = 0;
 	for (const entry of cache.values()) {
@@ -1451,4 +1589,12 @@ export function __resetPaintCache(): void {
 	cache.clear();
 	pendingScroll.clear();
 	misses.clear();
+	pendingWrites.length = 0;
+	/*
+	 * The queue is dropped here, so the flag describing it must not outlive it:
+	 * a task already posted for the dropped queue finds nothing to apply, and the
+	 * next `queueWritePaint` must post its OWN task instead of trusting a flag
+	 * left true by a queue that no longer exists (Desktop Tests shard 4).
+	 */
+	pendingWriteTaskPosted = false;
 }
