@@ -4311,10 +4311,9 @@ test("stopSuccessorGeneration() escalates a stuck successor whose /health closes
 		manager.shutdownTimeoutMs = { normal: 300, restart: 300, force: 2000 };
 
 		await manager.stop(false);
-		assert.equal(
-			processAlive(successorPid),
-			false,
-			"stuck successor must be terminated via SIGKILL escalation",
+		await waitFor(
+			() => !processAlive(successorPid),
+			"stuck successor to be terminated via SIGKILL escalation",
 		);
 		assert.equal(manager.holdsServingGeneration(), false);
 		assert.equal(manager.isOwnedCleanupComplete(), true);

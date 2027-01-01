@@ -12499,7 +12499,7 @@ export class UpdateService {
 				!this.backendIsAppOwned()
 			) {
 				logger.warn(
-					`Refusing pinned combined global update right before spawn (target=${target ?? "none"}, updateTargetVersion=${running.updateTargetVersion === true}, route=${freshPlan.managedRoute ?? "none"}, sourceBuild=${freshPlan.sourceBuild}, servingScript=${servingScript ?? "none"})`,
+					`Refusing pinned combined global update right before launching (target=${target ?? "none"}, updateTargetVersion=${running.updateTargetVersion === true}, route=${freshPlan.managedRoute ?? "none"}, sourceBuild=${freshPlan.sourceBuild}, servingScript=${servingScript ?? "none"})`,
 					LogFileType.UPDATE_SERVICE,
 				);
 				return false;
