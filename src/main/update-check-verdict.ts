@@ -276,6 +276,53 @@ export type PypiReleaseReading = {
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /**
+ * Shared artifact-host check for both `/pypi/<pkg>/json` and PEP 691
+ * `/simple/<pkg>/` entries: PyPI wheels must come from HTTPS
+ * `files.pythonhosted.org`, never an arbitrary host or plaintext URL.
+ */
+const isPythonHostedHttpsUrl = (value: unknown): boolean => {
+	if (typeof value !== "string") return false;
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return false;
+	}
+	return url.protocol === "https:" && url.hostname === "files.pythonhosted.org";
+};
+
+/**
+ * Shared SHA-256 digest check: PyPI's project/release JSON stores digests
+ * under `digests.sha256`, while PEP 691 Simple Index JSON stores them under
+ * `hashes.sha256`. Both must be lowercase 64-char hex.
+ */
+const hasValidSha256 = (container: unknown): boolean => {
+	const sha256 =
+		container && typeof container === "object"
+			? (container as { sha256?: unknown }).sha256
+			: null;
+	return typeof sha256 === "string" && SHA256_HEX.test(sha256);
+};
+
+/**
+ * Shared wheel filename predicate matching the backend installer's acceptance
+ * rule (`local_operator/update.py`, `_installer_wheel`): on macOS only the
+ * `macosx_11_0_universal2` wheel (the signed key agent rides in it); off
+ * macOS the `py3-none-any` pure wheel.
+ */
+const isInstallerWheelFilename = (
+	filename: unknown,
+	version: string,
+	platform: string,
+): boolean => {
+	if (typeof filename !== "string") return false;
+	if (!filename.startsWith(`local_operator-${version}-`)) return false;
+	return platform === "darwin"
+		? filename.endsWith("-py3-none-macosx_11_0_universal2.whl")
+		: filename.endsWith("-py3-none-any.whl");
+};
+
+/**
  * Whether one file entry is the wheel THIS platform's backend installer
  * would pin — the acceptance the offer has to mirror, because the press
  * feeds `lop update`.
@@ -299,27 +346,108 @@ const isInstallerWheel = (
 	if (!entry || typeof entry !== "object") return false;
 	const file = entry as PypiFileEntry;
 	if (file.packagetype !== "bdist_wheel" || file.yanked) return false;
-	if (typeof file.url !== "string") return false;
-	let url: URL;
-	try {
-		url = new URL(file.url);
-	} catch {
-		return false;
-	}
-	if (url.protocol !== "https:" || url.hostname !== "files.pythonhosted.org")
-		return false;
-	const digests = file.digests;
-	const sha256 =
-		digests && typeof digests === "object"
-			? (digests as { sha256?: unknown }).sha256
-			: null;
-	if (typeof sha256 !== "string" || !SHA256_HEX.test(sha256)) return false;
-	if (typeof file.filename !== "string") return false;
-	if (!file.filename.startsWith(`local_operator-${version}-`)) return false;
-	return platform === "darwin"
-		? file.filename.endsWith("-py3-none-macosx_11_0_universal2.whl")
-		: file.filename.endsWith("-py3-none-any.whl");
+	if (!isPythonHostedHttpsUrl(file.url)) return false;
+	if (!hasValidSha256(file.digests)) return false;
+	return isInstallerWheelFilename(file.filename, version, platform);
 };
+
+/**
+ * One file entry in PyPI's PEP 691 Simple Repository JSON document
+ * (`application/vnd.pypi.simple.v1+json`).
+ *
+ * Unlike `/pypi/<pkg>/json`, PEP 691 omits `packagetype` (the wheel filename
+ * carries the distribution type) and puts digests under `hashes`. Under
+ * PEP 691, `yanked` is `false`/absent when not yanked, or `true`/any string
+ * (including `""`) when yanked.
+ */
+export type PypiSimpleFileEntry = {
+	filename?: unknown;
+	url?: unknown;
+	hashes?: unknown;
+	yanked?: unknown;
+};
+
+/**
+ * Whether one PEP 691 Simple Index entry is the non-yanked downloadable
+ * installer wheel for `version` on `platform`.
+ */
+const isSimpleInstallerWheel = (
+	entry: unknown,
+	version: string,
+	platform: string,
+): boolean => {
+	if (!entry || typeof entry !== "object") return false;
+	const file = entry as PypiSimpleFileEntry;
+	if (typeof file.yanked === "string" || file.yanked) return false;
+	if (!isPythonHostedHttpsUrl(file.url)) return false;
+	if (!hasValidSha256(file.hashes)) return false;
+	return isInstallerWheelFilename(file.filename, version, platform);
+};
+
+/**
+ * Outcome of inspecting PyPI's PEP 691 Simple Index JSON for a specific
+ * release's platform wheel.
+ *
+ * Separating `not-ready` (a valid Simple Index document that does not yet list
+ * the release's wheel — ordinary CDN propagation lag) from `unreadable`
+ * (malformed JSON or missing `files` array — a broken/proxy response) lets the
+ * caller keep the "still publishing" UX accurate without misreporting a
+ * garbled response as an in-progress publication.
+ */
+export type PypiSimpleIndexStatus = "ready" | "not-ready" | "unreadable";
+
+/**
+ * Check a parsed PEP 691 Simple Index JSON payload for `version`'s installer
+ * wheel on `platform`.
+ */
+export const simpleIndexReleaseStatus = (
+	payload: unknown,
+	version: string,
+	platform: string,
+): PypiSimpleIndexStatus => {
+	const trimmed = version.trim();
+	if (!trimmed || !payload || typeof payload !== "object") return "unreadable";
+	const files = (payload as { files?: unknown }).files;
+	if (!Array.isArray(files)) return "unreadable";
+	return files.some((entry) => isSimpleInstallerWheel(entry, trimmed, platform))
+		? "ready"
+		: "not-ready";
+};
+
+/**
+ * Convenience boolean view of `simpleIndexReleaseStatus`.
+ */
+export const simpleIndexHasReleaseWheel = (
+	payload: unknown,
+	version: string,
+	platform: string,
+): boolean => simpleIndexReleaseStatus(payload, version, platform) === "ready";
+
+/**
+ * Response-body parse seam for PyPI's PEP 691 Simple Index JSON
+ * (`application/vnd.pypi.simple.v1+json`). Malformed JSON returns
+ * `"unreadable"`, never throws.
+ */
+export const readPypiSimpleIndexStatus = (
+	body: string,
+	version: string,
+	platform: string,
+): PypiSimpleIndexStatus => {
+	try {
+		return simpleIndexReleaseStatus(JSON.parse(body), version, platform);
+	} catch {
+		return "unreadable";
+	}
+};
+
+/**
+ * Convenience boolean response-body seam for PyPI's PEP 691 Simple Index JSON.
+ */
+export const readPypiSimpleIndexHasWheel = (
+	body: string,
+	version: string,
+	platform: string,
+): boolean => readPypiSimpleIndexStatus(body, version, platform) === "ready";
 
 /**
  * The published version in a PyPI JSON document, or null when the release
