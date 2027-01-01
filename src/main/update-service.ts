@@ -3855,7 +3855,9 @@ export class UpdateService {
 			const appStatus = await this.checkForUpdates(true, false, "overnight");
 			const appInfo = this.lastUpdateInfo;
 			if (!allowed()) return;
-			const backendRelease = await this.getLatestPypiVersion();
+			const backendRelease = await this.getLatestPypiVersion(
+				selected.backendVersion,
+			);
 			const targets = overnightTargets(
 				appStatus === "current"
 					? null
@@ -9217,9 +9219,9 @@ export class UpdateService {
 					}
 
 					if (encoding === "gzip" || encoding === "x-gzip") {
-						decoder = zlib.createGunzip();
+						decoder = zlib.createGunzip({ maxOutputLength: maxBytes + 1 });
 					} else if (encoding === "deflate") {
-						decoder = zlib.createInflate();
+						decoder = zlib.createInflate({ maxOutputLength: maxBytes + 1 });
 					} else {
 						res.resume?.();
 						failTransport(
@@ -9317,10 +9319,21 @@ export class UpdateService {
 	 * while manual checks keep the "still publishing" UX. Any transport/HTTP
 	 * error or unreadable response clears `pendingPypiVersion` and fails closed
 	 * without advertising an update.
+	 * When `currentVersion` is provided and readable, and `project-json` is
+	 * already at or behind `currentVersion` (`!isNewerVersion(V, currentVersion)`),
+	 * return `V` immediately after the single `project-json` fetch (clearing
+	 * `pendingPypiVersion`) without spending extra requests on `<V>/json` or
+	 * `/simple/local-operator/` or misreporting a current install as "still
+	 * publishing" or unavailable while a secondary view lags or errors.
+	 * @param currentVersion - Optional installed version to short-circuit steady-state checks
 	 * @returns Promise resolving to the latest ready version string or null if unable to fetch or not yet converged
 	 */
-	private async getLatestPypiVersion(): Promise<string | null> {
+	private async getLatestPypiVersion(
+		currentVersion?: string | null,
+	): Promise<string | null> {
 		const platform = this.serverUpdatePlatform;
+		const hasComparableCurrent =
+			typeof currentVersion === "string" && isReadableVersion(currentVersion);
 		const projectUrl = "https://pypi.org/pypi/local-operator/json";
 		const projectRes = await this.fetchPypiDocument(projectUrl, {});
 		if (!projectRes.ok) {
@@ -9349,10 +9362,22 @@ export class UpdateService {
 
 		const projectReading = readPypiReleaseBody(projectRes.body, platform);
 		if (projectReading.readyVersion === null) {
-			this.pendingPypiVersion = projectReading.namedVersion;
-			if (projectReading.namedVersion) {
+			const named = projectReading.namedVersion;
+			// Do not tell a user who is already running >= `named` that `named`
+			// is still publishing; no update will be offered either way.
+			if (
+				named &&
+				hasComparableCurrent &&
+				isReadableVersion(named) &&
+				!this.isNewerVersion(named, currentVersion as string)
+			) {
+				this.pendingPypiVersion = null;
+				return named;
+			}
+			this.pendingPypiVersion = named;
+			if (named) {
 				logger.info(
-					`PyPI names version ${projectReading.namedVersion} but its release has no downloadable wheel for this platform yet; not offering it. The next check will re-read.`,
+					`PyPI names version ${named} but its release has no downloadable wheel for this platform yet; not offering it. The next check will re-read.`,
 					LogFileType.UPDATE_SERVICE,
 				);
 			}
@@ -9360,6 +9385,17 @@ export class UpdateService {
 		}
 
 		const candidate = projectReading.readyVersion;
+		// Steady-state short-circuit: if the serving install is already at or
+		// ahead of `candidate`, no update will be offered, so skip the extra
+		// `<V>/json` and `/simple/local-operator/` reads.
+		if (
+			hasComparableCurrent &&
+			isReadableVersion(candidate) &&
+			!this.isNewerVersion(candidate, currentVersion as string)
+		) {
+			this.pendingPypiVersion = null;
+			return candidate;
+		}
 		const releaseUrl = `https://pypi.org/pypi/local-operator/${encodeURIComponent(candidate)}/json`;
 		const simpleUrl = "https://pypi.org/simple/local-operator/";
 
@@ -10280,7 +10316,7 @@ export class UpdateService {
 				return { status: "unavailable", info: null };
 			}
 
-			const latestVersion = await this.getLatestPypiVersion();
+			const latestVersion = await this.getLatestPypiVersion(installedVersion);
 			// Remembered for the by-hand prompt: that event is produced from a click
 			// rather than from a check, and it has to be able to name the published
 			// release the user is working towards (review U17).
@@ -12775,16 +12811,42 @@ export class UpdateService {
 				return false;
 			}
 		}
+		// Re-read rather than trusting the plan's reading: a check and a click can be
+		// minutes apart, and `before` is BOTH half of the evidence that anything
+		// moved AND the guard that keeps a stale standalone click from asking
+		// `lop update --target-version <target>` to downgrade past a newer
+		// generation already published to `<stable>/current` on disk.
+		const before =
+			this.readInstallVersionAt(installPath) ?? plan.installedInstallVersion;
+		const diskAheadOfTarget =
+			!strictPinTargetVersion &&
+			normalizedTarget !== null &&
+			before !== null &&
+			isReadableVersion(before) &&
+			this.isNewerVersion(before, normalizedTarget);
+		if (diskAheadOfTarget) {
+			logger.info(
+				`Install on disk (${before}) is already newer than standalone target ${normalizedTarget}; launching unpinned update instead of --target-version to avoid a downgrade refusal`,
+				LogFileType.UPDATE_SERVICE,
+			);
+		}
 		// Standalone global updates ALSO pass `--target-version <target>` whenever
 		// the serving generation install advertises `update_target_version: true`
-		// (including adopted `EXISTING_SERVER` daemons) so `lop update` reads
-		// `/pypi/local-operator/<target>/json` directly instead of racing Fastly's
-		// cached project-json endpoint. Older servers without that capability
-		// fall back cleanly to bare `update`, while combined updates fail closed
-		// above and retain strict exact-version verification below.
+		// (including adopted `EXISTING_SERVER` daemons) and `<stable>/current` on
+		// disk is not already strictly newer than `target` (`before === target`
+		// stays pinned so a stale running daemon still rolls onto that exact
+		// generation cleanly). Older servers without that capability fall back
+		// cleanly to bare `update`, while combined updates fail closed above and
+		// retain strict exact-version verification below.
 		const launchPinnedTargetVersion =
-			strictPinTargetVersion || (!rebuildRoute && canPinGenerationTarget);
-		if (!consolePath && !rebuildRoute && !launchPinnedTargetVersion) {
+			strictPinTargetVersion ||
+			(!rebuildRoute && canPinGenerationTarget && !diskAheadOfTarget);
+		if (
+			!consolePath &&
+			!rebuildRoute &&
+			!launchPinnedTargetVersion &&
+			!servingScript
+		) {
 			this.sendToRenderer("backend-update-error", {
 				message: t("ui.updates.service.install_not_found.message"),
 				phase: "update",
@@ -12802,12 +12864,6 @@ export class UpdateService {
 		const budgetMs = rebuildRoute
 			? SOURCE_REBUILD_TIMEOUT_MS
 			: GLOBAL_UPDATE_TIMEOUT_MS;
-
-		// Re-read rather than trusting the plan's reading: a check and a click can be
-		// minutes apart, and `before` is half of the only evidence that anything
-		// moved.
-		const before =
-			this.readInstallVersionAt(installPath) ?? plan.installedInstallVersion;
 		/*
 		 * THE OTHER HALF OF THE EVIDENCE, for the rebuild route only: `.lop-source`. A
 		 * rebuild of the checkout keeps the version (`pyproject.toml` names the last

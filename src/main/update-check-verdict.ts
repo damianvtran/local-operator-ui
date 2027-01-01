@@ -278,7 +278,8 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 /**
  * Shared artifact-host check for both `/pypi/<pkg>/json` and PEP 691
  * `/simple/<pkg>/` entries: PyPI wheels must come from HTTPS
- * `files.pythonhosted.org`, never an arbitrary host or plaintext URL.
+ * `files.pythonhosted.org` on the default port with no userinfo, never an
+ * arbitrary host, custom port, credential-bearing URL, or plaintext URL.
  */
 const isPythonHostedHttpsUrl = (value: unknown): boolean => {
 	if (typeof value !== "string") return false;
@@ -288,7 +289,12 @@ const isPythonHostedHttpsUrl = (value: unknown): boolean => {
 	} catch {
 		return false;
 	}
-	return url.protocol === "https:" && url.hostname === "files.pythonhosted.org";
+	return (
+		url.protocol === "https:" &&
+		url.host === "files.pythonhosted.org" &&
+		url.username === "" &&
+		url.password === ""
+	);
 };
 
 /**
