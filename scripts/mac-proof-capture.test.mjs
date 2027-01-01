@@ -307,7 +307,15 @@ const attachUrl = process.env.LOCAL_OPERATOR_UI_ATTACH_BACKEND_URL;
 // with no token is "incomplete" - one [attach] line on stderr, exit 1, before
 // any backend or window.
 if (behaviour.ls && !attachUrl && behaviour.operatorMarker) fs.writeFileSync(behaviour.operatorMarker, "managed: would claim the daemon under " + (process.env.LOCAL_OPERATOR_CONFIG_DIR || path.join(process.env.HOME || "", ".local-operator")));
-if (behaviour.ls && attachUrl && !process.env.LOCAL_OPERATOR_DESKTOP_TOKEN) { process.stderr.write("[attach] LOCAL_OPERATOR_UI_ATTACH_BACKEND_URL names a backend to attach to, but LOCAL_OPERATOR_DESKTOP_TOKEN is not set, so this app has no credential for it.\\n"); process.exit(1); }
+if (behaviour.ls && attachUrl && !process.env.LOCAL_OPERATOR_DESKTOP_TOKEN) {
+  // The harness requires a unique live PID before it reads the attach refusal.
+  // Stop here, but let its TERM complete the fake's exit: exiting immediately
+  // races the first ps snapshot. The fixture lifetime cap still applies.
+  fs.writeFileSync(path.join(rig, "fake-app.pid"), String(process.pid));
+  process.once("SIGTERM", () => process.exit(1));
+  process.stderr.write("[attach] LOCAL_OPERATOR_UI_ATTACH_BACKEND_URL names a backend to attach to, but LOCAL_OPERATOR_DESKTOP_TOKEN is not set, so this app has no credential for it.\\n");
+  return;
+}
 // echoToken + lockLog: an app that prints the token into a log file the
 // harness then cannot rewrite (security review S2's silent-redaction case).
 if (behaviour.echoToken) log("echo " + process.env.LOCAL_OPERATOR_DESKTOP_TOKEN);
@@ -7460,8 +7468,8 @@ it("focus e2e: the rig app, or its helper, becoming frontmost aborts the run (ex
 	}
 });
 
-it("focus e2e: LaunchServices drops the inherited env -> the --env keys still arrive, the token-less app exits at its attach check, BLOCKED (exit 3), never the operator's daemon", async () => {
-	const { run, receipt, rig, seen, operatorContact, openSeen, operator } =
+it("focus e2e: LaunchServices drops the inherited env -> the --env keys still arrive, the token-less app stops at its attach check, BLOCKED (exit 3), never the operator's daemon", async () => {
+	const { run, receipt, rig, seen, operatorContact, openSeen, operator, pids } =
 		await lsRun("LsNoEnv", { ls: { stripEnv: true } });
 	assert.equal(run.status, 3, run.all);
 	assert.match(run.all, /BLOCKED launch-env-not-inherited/);
@@ -7472,6 +7480,10 @@ it("focus e2e: LaunchServices drops the inherited env -> the --env keys still ar
 	assert.match(run.all, /the token is never put on argv/);
 	assert.equal(receipt.verdict, "blocked");
 	assert.equal(receipt.launch.envProof.verified, false);
+	assert.equal(receipt.launch.app.pid, pids.app);
+	assert.equal(receipt.reap.app.clean, true);
+	assert.equal(receipt.reap.sentinel.clean, true);
+	assert.ok(!alive(pids.app) && alive(operator));
 	assert.deepEqual(receipt.frames, []);
 	assert.deepEqual(receipt.steps, []);
 	// What the app actually got: every isolation key from --env (the rig's
