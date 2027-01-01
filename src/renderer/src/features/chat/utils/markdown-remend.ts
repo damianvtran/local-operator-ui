@@ -218,18 +218,12 @@ function fenceWithBody(
 
 /**
  * Whether the text directly before an indented fence is a list item or quote
- * the fence would belong to: its paragraph (no blank line between) holds a
- * list/quote line. A fence after a blank line is a top-level fence unless it is
- * indented past the item's content, which this does not try to decide - it
- * errs toward the parsed path, which is always correct and merely repaints.
+ * the fence might belong to. The block scanner keeps hanging paragraphs in
+ * their list across blank lines. Look back through the same block, not just
+ * its last paragraph; leave the exact nesting decision to the parser.
  */
 function inListOrQuote(before: string): boolean {
-	const lines = before.replace(TRAILING_BLANK, "").split("\n");
-	for (let i = lines.length - 1; i >= 0; i--) {
-		if (BLOCK_LINE_START.test(lines[i])) return true;
-		if (lines[i].trim() === "") return false;
-	}
-	return false;
+	return before.split("\n").some((line) => BLOCK_LINE_START.test(line));
 }
 
 /**
