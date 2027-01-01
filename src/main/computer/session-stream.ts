@@ -661,6 +661,7 @@ export class ComputerSessionStreamManager {
 	private bargeInBuffer: EarlyTurnBuffer | null = null;
 
 	private connectController: AbortController | null = null;
+	private activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	private reconnectAttempt = 0;
 	private connectWaiters: Array<(outcome: ConnectOutcome) => void> = [];
@@ -932,10 +933,13 @@ export class ComputerSessionStreamManager {
 	detach(): void {
 		this.attachedGeneration += 1;
 		this.clearReconnectTimer();
+		const reader = this.activeReader;
+		this.activeReader = null;
 		if (this.connectController) {
 			this.connectController.abort();
 			this.connectController = null;
 		}
+		void reader?.cancel().catch(() => {});
 		this.connected = false;
 		this.connecting = false;
 		this.everConnectedForLease = false;
@@ -1284,7 +1288,13 @@ export class ComputerSessionStreamManager {
 			// Fire non-blocking POST /warm immediately once SSE holds the bridge alive!
 			this.fireNonBlockingWarm(lease, relay);
 
+			if (generation !== this.attachedGeneration) {
+				await res.body.cancel().catch(() => {});
+				return;
+			}
+
 			const reader = res.body.getReader();
+			this.activeReader = reader;
 			const decoder = new TextDecoder();
 			let buffer = "";
 
@@ -1310,6 +1320,9 @@ export class ComputerSessionStreamManager {
 					}
 				}
 			} finally {
+				if (this.activeReader === reader) {
+					this.activeReader = null;
+				}
 				await reader.cancel().catch(() => {});
 			}
 

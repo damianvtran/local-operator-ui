@@ -3084,6 +3084,32 @@ export class ComputerHostManager {
 	}
 
 	/**
+	 * Invoked synchronously by `BackendServiceManager.stop()` BEFORE `SIGTERM` is
+	 * sent to `lop serve`.
+	 *
+	 * Computer holds a resident session SSE stream (`GET /v1/desktop/sessions/{id}/events`)
+	 * and may hold an active voice-lock live WebSocket (`ws://.../v1/desktop/voice/live`)
+	 * or in-flight turn requests against `backendUrl`. Leaving them open while
+	 * signalling `lop serve` pins uvicorn in `Waiting for connections to close`
+	 * until shutdown grace expires. Tears down all backend-facing sockets and
+	 * clears cached lease state so `onBackendConnected()` re-attaches cleanly
+	 * after a restart (or the renewal tick recovers after a refused stop).
+	 */
+	onBackendStopping(): void {
+		if (this.voiceLockLiveBridge) {
+			this.voiceLockLiveBridge.stopNow();
+			this.voiceLockLiveBridge = null;
+			if (this.voiceLockLiveMode === "live") {
+				this.voiceLockLiveMode = "idle";
+			}
+			this.clearVoiceLockLiveCue();
+		}
+		this.sessionStream.detach();
+		this.turnDispatcher.abortAll();
+		this.leaseManager.reset();
+	}
+
+	/**
 	 * V8 speech helper: routes `computer_hud_display(speak=true)` ONLY through the
 	 * server-side `/v1/desktop/voice/text` -> `voice/speakable.py` path using the
 	 * durable assistant `messageId` (never raw HUD prose).

@@ -295,8 +295,13 @@ export class DesktopFeedRelay {
 			this.presence = null;
 		}
 		this.subscriptionId = null;
+		// Abort the fetch and cancel any active body reader so both real undici
+		// sockets and test streams close immediately without pinning uvicorn drain.
+		const reader = this.reader;
+		this.reader = null;
 		this.controller?.abort();
 		this.controller = null;
+		void reader?.cancel().catch(() => undefined);
 	}
 
 	/** Read until the socket ends, then pace a reconnect. */
@@ -341,6 +346,10 @@ export class DesktopFeedRelay {
 				redirect: "error",
 				signal: controller.signal,
 			});
+			if (this.stopped) {
+				await response.body?.cancel().catch(() => undefined);
+				return;
+			}
 			if (!response.ok || !response.body) {
 				// Includes 401/403/503, which are all "this app cannot hold the
 				// feed": no frames follow, and the reconnect below retries once

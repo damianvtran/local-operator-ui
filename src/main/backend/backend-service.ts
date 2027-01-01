@@ -76,6 +76,7 @@ import {
 	serverUpdateStalledBody,
 } from "../desktop-transport";
 import { devRendererUrl } from "../dev-renderer-url";
+import { readProcessStartStamp } from "../install-group-run";
 import { withPythonBytecodeCache } from "../python-bytecode-cache";
 import { type UserShellPath, withUserShellPath } from "../shell-path";
 import type { TeamBridgeImageCache } from "../team-bridge-image-cache";
@@ -861,6 +862,12 @@ interface OwnedServeBase {
 	 * concurrent quit/restart/update caller awaits instead of starting a second
 	 * termination sequence against the same child. */
 	stop: Promise<void> | null;
+	/** True strictly while `stopGeneration()` is actively awaiting teardown;
+	 * cleared in `finally` so dead successors can be retired after a refused stop. */
+	stopInFlight: boolean;
+	/** Latched true once `stopGeneration()` has been invoked on this generation;
+	 * preserved even if a rejected successor stop clears `stop` for later retry. */
+	stopAttempted: boolean;
 	/** Escalation timers, held so this generation's exit cancels them; a timer
 	 * that outlives its generation is how a replacement used to get killed. */
 	timers: Set<NodeJS.Timeout>;
@@ -901,6 +908,10 @@ interface SuccessorOwnedServe extends OwnedServeBase {
 	/** The pid of the owned process whose listener this successor received
 	 * (`record.handoff_from_pid`), the provenance this generation was proven on. */
 	handoffFromPid: number;
+	/** Kernel process start stamp (`ps -o lstart=`) captured when this successor
+	 * was proven via `/health`. Used as a fail-closed identity fallback if
+	 * `/health` becomes unreachable during graceful SIGTERM drain before SIGKILL. */
+	birthStamp: string | null;
 }
 
 type OwnedServe = ChildOwnedServe | SuccessorOwnedServe;
@@ -955,6 +966,12 @@ export interface BackendServiceManagerOptions {
 	 * backend this process is for.
 	 */
 	attach?: BackendAttach;
+	/**
+	 * Kernel process start-stamp reader (`readProcessStartStamp` from
+	 * `../install-group-run`). Injectable for deterministic tests of successor
+	 * SIGTERM -> SIGKILL escalation and fail-closed PID-reuse refusal.
+	 */
+	readProcessStartStamp?: (pid: number) => string | null;
 }
 
 /**
@@ -1410,6 +1427,33 @@ export class BackendServiceManager {
 		this.backendReadyObserver = observer;
 	}
 
+	/**
+	 * Register a synchronous teardown hook run by `stop()` BEFORE any signal is
+	 * sent to the backend.
+	 *
+	 * Main-process SSE/WebSocket consumers outside this class (such as
+	 * `ComputerHostManager`'s resident session stream and voice-lock live
+	 * WebSocket) must drop their open sockets before `SIGTERM` lands, or uvicorn
+	 * stays pinned in `Waiting for connections to close` until grace expires.
+	 * Returns an unregister function; hook errors are logged and never block stop.
+	 */
+	onBeforeStop(hook: () => void): () => void {
+		this.beforeStopHooks.add(hook);
+		return () => {
+			this.beforeStopHooks.delete(hook);
+		};
+	}
+
+	private runBeforeStopHooks(): void {
+		for (const hook of this.beforeStopHooks) {
+			try {
+				hook();
+			} catch (error) {
+				logger.error("Before-stop hook threw:", LogFileType.BACKEND, error);
+			}
+		}
+	}
+
 	private notifyBackendReady(): void {
 		try {
 			this.backendReadyObserver?.();
@@ -1732,6 +1776,22 @@ export class BackendServiceManager {
 		this.streamRelay = null;
 		this.streamRelayUrl = "";
 		this.streamRelayToken = null;
+	}
+
+	/**
+	 * Drop the machine-wide desktop feed relay (`GET /v1/desktop/events`).
+	 *
+	 * Called from `stop()` ahead of signalling the backend so Desktop's own open
+	 * feed SSE socket cannot pin uvicorn in `Waiting for connections to close`
+	 * during restarts, quits, or app updates. Clearing URL and token beside the
+	 * relay ensures the next `getDesktopFeedRelay()` builds a fresh instance once
+	 * a backend becomes ready again.
+	 */
+	private disposeFeedRelay(): void {
+		this.feedRelay?.stop();
+		this.feedRelay = null;
+		this.feedRelayUrl = "";
+		this.feedRelayToken = null;
 	}
 
 	observeStream(
@@ -2134,7 +2194,11 @@ export class BackendServiceManager {
 	 */
 	private autoRecoveryFloor = 0;
 	private isAppClosing = false; // Flag to track when the app is being closed
+	private closingStopEpoch = 0;
+	private terminalClosing = false;
 	private isAutoUpdating = false; // Flag to track when an autoupdate is in progress
+	private beforeStopHooks = new Set<() => void>();
+	private readProcessStartStamp: (pid: number) => string | null;
 	/**
 	 * WHY the fleet roster last came back unreadable, when the server answered.
 	 *
@@ -2160,6 +2224,8 @@ export class BackendServiceManager {
 	constructor(options: BackendServiceManagerOptions = {}) {
 		this.userShellPath = options.userShellPath;
 		this.fallbackSpawnUrls = options.fallbackSpawnUrls ?? [FALLBACK_SPAWN_URL];
+		this.readProcessStartStamp =
+			options.readProcessStartStamp ?? readProcessStartStamp;
 		// Extract port from API URL
 		try {
 			const apiUrl = new URL(backendConfig.VITE_LOCAL_OPERATOR_API_URL);
@@ -3795,7 +3861,20 @@ export class BackendServiceManager {
 		epoch: number,
 		options: StartOptions = {},
 	): Promise<boolean> {
-		if (this.ownedServe?.stop || this.ownedServe?.idleStopInFlight)
+		// If a pid-backed successor died after a refused stop (before the next
+		// health tick ran), retire it cleanly so recovery/start can proceed.
+		if (
+			this.ownedServe?.kind === "successor" &&
+			!this.ownedServe.stopInFlight &&
+			pidLiveness(this.ownedServe.pid, { checkZombie: true }) === "dead"
+		) {
+			this.finishSuccessorGeneration(this.ownedServe, null);
+		}
+		if (
+			this.ownedServe?.stop ||
+			this.ownedServe?.stopAttempted ||
+			this.ownedServe?.idleStopInFlight
+		)
 			return false;
 		if (this.ownedServe) return this.isRunning;
 
@@ -4529,59 +4608,101 @@ export class BackendServiceManager {
 	 */
 	async stop(
 		isRestart = false,
-		options: { graceMs?: number } = {},
+		options: { graceMs?: number; restoreClosingOnFailure?: boolean } = {},
 	): Promise<void> {
 		this.startEpoch++;
-		if (!isRestart) this.isAppClosing = true;
+		const wasAppClosing = this.isAppClosing;
+		const hadHealthCheck = this.healthCheckInterval !== null;
+		const closingEpoch = !isRestart ? ++this.closingStopEpoch : 0;
+		if (!isRestart) {
+			this.isAppClosing = true;
+			if (!options.restoreClosingOnFailure) this.terminalClosing = true;
+		}
+		// Close EVERY main-process SSE/WebSocket client held against the backend
+		// BEFORE sending SIGTERM so Desktop's own resident streams cannot pin
+		// uvicorn in `Waiting for connections to close`.
 		this.disposeStreamRelay();
+		this.disposeFeedRelay();
+		this.runBeforeStopHooks();
 		this.stopHealthCheck();
-		const captured = this.ownedServe;
-		if (captured?.idleStopInFlight) {
-			// Let an in-flight private idle-stop handshake settle before deciding
-			// whether normal teardown is still needed: never signal mid-handshake,
-			// and never leave a live owned child unstopped once it settles.
-			await captured.idleStopInFlight.catch(() => {});
-		}
-		/*
-		 * Stop the generation captured at entry AND any proven successor it hands
-		 * the listener to while this stop runs. `exited()` starts the bounded
-		 * re-anchor for a clean exit 0 - including one this stop's own signal
-		 * lands on while a handoff is already retiring (see `handoffCapable`) -
-		 * and a successor that proves itself is a continuation of the captured
-		 * generation, never an unrelated replacement: it must be ended here rather
-		 * than orphaned holding this app's port.
-		 */
-		let current: OwnedServe | null = captured;
-		for (let pass = 0; pass < 8 && current; pass++) {
-			// A bounded re-anchor in flight decides on this pass: it either installs
-			// the successor that continues `current` or falls through and retires it.
-			if (this.reanchorAttempt)
-				await this.reanchorAttempt.result.catch(() => {});
-			const active = this.ownedServe;
-			if (!active) break;
-			if (active === current) {
-				if (active.exited) break;
-				await this.stopGeneration(active, isRestart, options.graceMs);
-				// A child's clean exit 0 may have started the successor re-anchor;
-				// the next pass awaits it and stops the continuation generation.
-				continue;
+		try {
+			const captured = this.ownedServe;
+			if (captured?.idleStopInFlight) {
+				// Let an in-flight private idle-stop handshake settle before deciding
+				// whether normal teardown is still needed: never signal mid-handshake,
+				// and never leave a live owned child unstopped once it settles.
+				await captured.idleStopInFlight.catch(() => {});
 			}
-			const currentPid = this.generationPid(current);
+			/*
+			 * Stop the generation captured at entry AND any proven successor it hands
+			 * the listener to while this stop runs. `exited()` starts the bounded
+			 * re-anchor for a clean exit 0 - including one this stop's own signal
+			 * lands on while a handoff is already retiring (see `handoffCapable`) -
+			 * and a successor that proves itself is a continuation of the captured
+			 * generation, never an unrelated replacement: it must be ended here rather
+			 * than orphaned holding this app's port.
+			 */
+			let current: OwnedServe | null = captured;
+			for (let pass = 0; pass < 8 && current; pass++) {
+				// A bounded re-anchor in flight decides on this pass: it either installs
+				// the successor that continues `current` or falls through and retires it.
+				if (this.reanchorAttempt)
+					await this.reanchorAttempt.result.catch(() => {});
+				const active = this.ownedServe;
+				if (!active) break;
+				if (active === current) {
+					if (active.exited) break;
+					await this.stopGeneration(active, isRestart, options.graceMs);
+					// A child's clean exit 0 may have started the successor re-anchor;
+					// the next pass awaits it and stops the continuation generation.
+					continue;
+				}
+				const currentPid = this.generationPid(current);
+				if (
+					active.kind === "successor" &&
+					currentPid !== null &&
+					active.handoffFromPid === currentPid
+				) {
+					current = active;
+					continue;
+				}
+				// A different generation that is not this stop's continuation (a
+				// concurrent replacement): not ours to touch, as before.
+				break;
+			}
+			// Resolver/readiness work must observe cancellation before an installer
+			// is allowed to replace files, even when stop arrived before spawn.
+			await this.startPromise;
+		} catch (error) {
+			/*
+			 * `stop(false)` is terminal by default (for `before-quit`, `will-quit`,
+			 * `uncaughtException`, and test teardown) so a rejected quit-time stop
+			 * stays closing and never restarts timers or dialogs. Non-terminal
+			 * callers that may stay open on refusal — notably `commitAppInstall()` —
+			 * opt into `restoreClosingOnFailure: true` so a refused stop restores
+			 * `isAppClosing` and health checks instead of wedging the running app.
+			 */
 			if (
-				active.kind === "successor" &&
-				currentPid !== null &&
-				active.handoffFromPid === currentPid
+				!isRestart &&
+				options.restoreClosingOnFailure &&
+				!wasAppClosing &&
+				!this.terminalClosing &&
+				this.closingStopEpoch === closingEpoch
 			) {
-				current = active;
-				continue;
+				this.isAppClosing = false;
 			}
-			// A different generation that is not this stop's continuation (a
-			// concurrent replacement): not ours to touch, as before.
-			break;
+			if (hadHealthCheck && !this.isAppClosing) {
+				this.startHealthCheck();
+			}
+			// `stop()` disposed `feedRelay` and invoked `onBeforeStop` hooks ahead of
+			// signalling; if this stop was reversible (or a restart) and left the
+			// attached backend still serving, re-notify ready listeners so the feed
+			// relay and Computer resident stream reconnect instead of staying dead.
+			if (!this.isAppClosing && this.backendStillServingAfterStopAbort()) {
+				this.notifyBackendReady();
+			}
+			throw error;
 		}
-		// Resolver/readiness work must observe cancellation before an installer
-		// is allowed to replace files, even when stop arrived before spawn.
-		await this.startPromise;
 	}
 
 	private captureServe(
@@ -4602,6 +4723,8 @@ export class BackendServiceManager {
 			}),
 			resolveExit: () => resolveExit(),
 			stop: null,
+			stopInFlight: false,
+			stopAttempted: false,
 			timers: new Set(),
 			stderrTail: "",
 			exitCode: null,
@@ -4920,6 +5043,7 @@ export class BackendServiceManager {
 			prefix: successor.prefix,
 			url: successor.url,
 			handoffFromPid,
+			birthStamp: this.readProcessStartStamp(successor.pid),
 			handoffCapable: true,
 			idleUpdate: null,
 			idleStopInFlight: null,
@@ -4929,6 +5053,8 @@ export class BackendServiceManager {
 			}),
 			resolveExit: () => resolveExit(),
 			stop: null,
+			stopInFlight: false,
+			stopAttempted: false,
 			timers: new Set(),
 			stderrTail: "",
 			exitCode: null,
@@ -5047,18 +5173,53 @@ export class BackendServiceManager {
 		isRestart: boolean,
 		graceMs?: number,
 	): Promise<void> {
-		if (generation.stop) return generation.stop;
-		generation.stop = (async () => {
-			if (generation.kind === "child") {
-				await this.stopChildGeneration(generation, isRestart, graceMs);
-			} else {
-				await this.stopSuccessorGeneration(generation, isRestart, graceMs);
+		if (generation.stop) {
+			if (
+				generation.kind === "successor" &&
+				!generation.stopInFlight &&
+				pidLiveness(generation.pid, { checkZombie: true }) === "dead"
+			) {
+				this.finishSuccessorGeneration(generation, null);
+				if (!isRestart && !this.ownedServe)
+					this.startupMode = LocalOperatorStartupMode.NOT_STARTED;
+				return Promise.resolve();
 			}
-			if (!isRestart && !this.ownedServe)
-				this.startupMode = LocalOperatorStartupMode.NOT_STARTED;
-			logger.info("Owned backend generation stopped", LogFileType.BACKEND);
+			return generation.stop;
+		}
+		generation.stopInFlight = true;
+		generation.stopAttempted = true;
+		const pending = (async () => {
+			try {
+				if (generation.kind === "child") {
+					await this.stopChildGeneration(generation, isRestart, graceMs);
+				} else {
+					await this.stopSuccessorGeneration(generation, isRestart, graceMs);
+				}
+				if (!isRestart && !this.ownedServe)
+					this.startupMode = LocalOperatorStartupMode.NOT_STARTED;
+				logger.info("Owned backend generation stopped", LogFileType.BACKEND);
+			} catch (error) {
+				/*
+				 * A pid-backed successor has no ChildProcess `exit` event, so leaving a
+				 * rejected Promise latched on `generation.stop` permanently breaks later
+				 * stop/quit retries even after the successor exits or `/health` recovers.
+				 * Clear `generation.stop` on rejection while keeping `stopAttempted = true`
+				 * so `startOwned()` still blocks spawning over a live successor,
+				 * `runHealthCheck()` skips re-anchor, and `emergencyStopOwned()` retains
+				 * its unlinked-record fallback.
+				 */
+				if (generation.kind === "successor") {
+					generation.stop = null;
+				}
+				throw error;
+			} finally {
+				generation.stopInFlight = false;
+			}
 		})();
-		return generation.stop;
+		if (generation.stopInFlight || generation.kind === "child") {
+			generation.stop = pending;
+		}
+		return pending;
 	}
 
 	/** The child-handle arm of `stopGeneration`: SIGTERM, grace, SIGKILL, force. */
@@ -5181,12 +5342,16 @@ export class BackendServiceManager {
 		generation: SuccessorOwnedServe,
 		ms: number,
 	): Promise<boolean> {
-		if (generation.exited || pidLiveness(generation.pid) === "dead")
+		if (
+			generation.exited ||
+			pidLiveness(generation.pid, { checkZombie: true }) === "dead"
+		)
 			return Promise.resolve(true);
 		return new Promise<boolean>((resolve) => {
 			let settled = false;
 			let timer: NodeJS.Timeout | null = null;
 			let poll: NodeJS.Timeout | null = null;
+			let pollCount = 0;
 			const finish = (value: boolean) => {
 				if (settled) return;
 				settled = true;
@@ -5197,10 +5362,24 @@ export class BackendServiceManager {
 				if (poll) clearInterval(poll);
 				resolve(value);
 			};
-			timer = setTimeout(() => finish(false), ms);
+			timer = setTimeout(
+				() =>
+					finish(
+						generation.exited ||
+							pidLiveness(generation.pid, { checkZombie: true }) === "dead",
+					),
+				ms,
+			);
 			generation.timers.add(timer);
 			poll = setInterval(() => {
-				if (generation.exited || pidLiveness(generation.pid) === "dead")
+				pollCount += 1;
+				// Fast signal-0 check every 50 ms, plus zombie probe every 250 ms
+				// (and on timeout above) so an unreaped zombie never false-fails exit.
+				const checkZombie = pollCount % 5 === 0;
+				if (
+					generation.exited ||
+					pidLiveness(generation.pid, { checkZombie }) === "dead"
+				)
 					finish(true);
 			}, 50);
 			void generation.exit.then(() => finish(true));
@@ -5221,28 +5400,41 @@ export class BackendServiceManager {
 	}
 
 	/**
-	 * The successor arm of `stopGeneration`: re-prove `/health` pid + instance
-	 * before every signal, refuse on a mismatch, and confirm the pid is gone
-	 * before resolving - an unconfirmed exit still throws rather than granting
-	 * permission to replace the backend.
+	 * The successor arm of `stopGeneration`: prove `/health` pid + instance
+	 * before SIGTERM, capture the kernel birth stamp (`ps -o lstart=`) right
+	 * after that proof, and if SIGTERM grace expires re-prove via `/health` OR
+	 * matching kernel birth stamp before escalating to SIGKILL. Refuses on a
+	 * mismatch or unreadable stamp, and confirms exit before resolving.
 	 */
 	private async stopSuccessorGeneration(
 		generation: SuccessorOwnedServe,
 		isRestart: boolean,
 		graceMs?: number,
 	): Promise<void> {
-		if (generation.exited || pidLiveness(generation.pid) === "dead") {
+		if (
+			generation.exited ||
+			pidLiveness(generation.pid, { checkZombie: true }) === "dead"
+		) {
 			this.finishSuccessorGeneration(generation, null);
 			return;
 		}
 		if (!(await this.successorAnswersAsOurs(generation))) {
-			if (pidLiveness(generation.pid) === "dead") {
+			if (pidLiveness(generation.pid, { checkZombie: true }) === "dead") {
 				this.finishSuccessorGeneration(generation, null);
 				return;
 			}
 			throw new Error(
 				"The owned successor no longer answers as the process this app re-anchored onto; refusing to signal its pid",
 			);
+		}
+		// Refresh kernel birth stamp immediately after /health proves this PID is
+		// ours and BEFORE sending SIGTERM. Once SIGTERM arrives, uvicorn closes its
+		// listener while draining connections, so /health is expected to become
+		// unreachable before SIGKILL escalation.
+		const preSignalBirthStamp =
+			this.readProcessStartStamp(generation.pid) ?? generation.birthStamp;
+		if (preSignalBirthStamp !== null) {
+			generation.birthStamp = preSignalBirthStamp;
 		}
 		const grace =
 			graceMs ??
@@ -5254,20 +5446,37 @@ export class BackendServiceManager {
 			return;
 		}
 		if (!(await this.waitForSuccessorExit(generation, grace))) {
-			// Re-prove before escalating: the pid may have gone and been reused since
-			// the SIGTERM, and /health is the only identity a pid-backed generation
-			// has. A pid observed dead is a confirmed exit, not a refusal.
-			if (!(await this.successorAnswersAsOurs(generation))) {
-				if (pidLiveness(generation.pid) === "dead") {
-					this.finishSuccessorGeneration(generation, null);
+			if (pidLiveness(generation.pid, { checkZombie: true }) === "dead") {
+				this.finishSuccessorGeneration(generation, "SIGTERM");
+				return;
+			}
+			// Re-prove before escalating to SIGKILL so a recycled PID is never
+			// killed: try /health first (fast path), then fall back to an exact
+			// kernel birth-stamp match against the stamp recorded right before
+			// SIGTERM. Missing or mismatched stamps remain fail-closed.
+			let stillOurs = await this.successorAnswersAsOurs(generation);
+			if (!stillOurs) {
+				if (pidLiveness(generation.pid, { checkZombie: true }) === "dead") {
+					this.finishSuccessorGeneration(generation, "SIGTERM");
 					return;
 				}
+				const currentStamp = this.readProcessStartStamp(generation.pid);
+				stillOurs =
+					preSignalBirthStamp !== null &&
+					currentStamp !== null &&
+					currentStamp === preSignalBirthStamp;
+			}
+			if (!stillOurs) {
 				throw new Error(
 					"Owned successor exit is unconfirmed and its identity could not be re-proved; refusing replacement",
 				);
 			}
+			if (!this.signalSuccessor(generation, "SIGKILL")) {
+				// ESRCH: exited cleanly between the identity check and SIGKILL.
+				this.finishSuccessorGeneration(generation, "SIGTERM");
+				return;
+			}
 			if (
-				!this.signalSuccessor(generation, "SIGKILL") ||
 				!(await this.waitForSuccessorExit(
 					generation,
 					this.shutdownTimeoutMs.force,
@@ -5328,11 +5537,54 @@ export class BackendServiceManager {
 		return this.isAppClosing && !this.ownedServe && !this.startPromise;
 	}
 
+	/**
+	 * Whether the backend we were attached to is still serving after a reversible
+	 * `stop()` failed or `cancelClosing()` aborted an update handoff:
+	 *  - External / adopted / remote attachment (`!snapshot.owned`): `stop()` does
+	 *    not signal external daemons, so an `"attached"` state is still live even
+	 *    though `this.isRunning` is false for adopted daemons.
+	 *  - Owned generation (`snapshot.owned`): still serving only while
+	 *    `this.ownedServe` remains live (`this.ownedServe !== null && this.isRunning`);
+	 *    if `stop(false)` already terminated it, `startHealthCheck()` observes
+	 *    `pid-dead` and starts a replacement which fires `notifyBackendReady()`.
+	 */
+	private backendStillServingAfterStopAbort(): boolean {
+		const snapshot = this.daemonState.snapshot();
+		if (snapshot.state !== "attached") return false;
+		if (snapshot.owned) {
+			return this.ownedServe !== null && this.isRunning;
+		}
+		return (
+			this.isExternalBackend ||
+			this.remoteConfigured ||
+			this.attachTarget !== null ||
+			this.isRunning
+		);
+	}
+
+	/**
+	 * Revert `isAppClosing` when a non-terminal caller (such as an update
+	 * handoff whose marker write, `app.quit()`, or native fallback aborts after
+	 * `stop(false)` succeeded) keeps the app open. Never reverts once a genuine
+	 * quit path (`terminalClosing`) has begun. Re-notifies ready observers when
+	 * the attached backend is still serving so `feedRelay` and Computer resume.
+	 */
+	cancelClosing(): void {
+		if (!this.isAppClosing || this.terminalClosing) return;
+		this.isAppClosing = false;
+		this.startHealthCheck();
+		if (this.backendStillServingAfterStopAbort()) {
+			this.notifyBackendReady();
+		}
+	}
+
 	/** Synchronous exit cannot await cleanup. Canonical runtimes deliberately
 	 * outlive their HTTP server, so neither PID rediscovery nor descent is safe. */
 	emergencyStopOwned(): void {
 		this.startEpoch++;
+		this.closingStopEpoch++;
 		this.isAppClosing = true;
+		this.terminalClosing = true;
 		const generation = this.ownedServe;
 		if (!generation || generation.idleStopInFlight || generation.exited) return;
 		if (generation.kind === "child") {
@@ -5347,19 +5599,39 @@ export class BackendServiceManager {
 		 * A pid-backed successor cannot await `/health` here (synchronous exit), so
 		 * it trusts the provenance recorded at re-anchor: the serve record for that
 		 * pid must still name this generation's exact instance id and handoff
-		 * predecessor before the pid is signalled - a recycled pid has neither.
+		 * predecessor (and must not contradict our recorded kernel birth stamp). If
+		 * the serve record was already unlinked after a stop was initiated
+		 * (`generation.stopAttempted`), require an exact kernel birth-stamp match
+		 * before sending SIGKILL so a recycled PID is never signalled.
 		 */
+		if (pidLiveness(generation.pid, { checkZombie: true }) !== "alive") return;
 		const record = serveRecord(generation.pid, serveRunDir());
-		if (
+		const recordMatches =
 			record?.instance_id === generation.instanceId &&
-			record.handoff_from_pid === generation.handoffFromPid &&
-			pidLiveness(generation.pid) === "alive"
-		) {
-			try {
-				process.kill(generation.pid, "SIGKILL");
-			} catch {
-				// The process may have exited between the liveness read and the kill.
+			record.handoff_from_pid === generation.handoffFromPid;
+		if (recordMatches) {
+			if (generation.birthStamp !== null) {
+				const currentStamp = this.readProcessStartStamp(generation.pid);
+				if (currentStamp !== null && currentStamp !== generation.birthStamp) {
+					return;
+				}
 			}
+		} else if (
+			!record &&
+			generation.stopAttempted &&
+			generation.birthStamp !== null
+		) {
+			const currentStamp = this.readProcessStartStamp(generation.pid);
+			if (currentStamp === null || currentStamp !== generation.birthStamp) {
+				return;
+			}
+		} else {
+			return;
+		}
+		try {
+			process.kill(generation.pid, "SIGKILL");
+		} catch {
+			// The process may have exited between the liveness read and the kill.
 		}
 	}
 
@@ -6206,24 +6478,34 @@ export class BackendServiceManager {
 		const pid = this.remoteConfigured
 			? null
 			: snapshot.pid || this.process?.pid;
-		if (pid && pidLiveness(pid) === "dead") {
+		const owned = this.ownedServe;
+		const refusedSuccessorDead =
+			owned?.kind === "successor" &&
+			!owned.exited &&
+			!owned.stopInFlight &&
+			owned.stopAttempted &&
+			pid != null &&
+			owned.pid === pid &&
+			pidLiveness(pid, { checkZombie: true }) === "dead";
+		if (pid && (pidLiveness(pid) === "dead" || refusedSuccessorDead)) {
 			/*
 			 * A re-anchored successor has no ChildProcess handle, so an `exit` event
 			 * never arrives for it: this tick is where its death is first seen. If
 			 * it handed its listener to a successor of its own (local-operator
 			 * #6219/#6250, the env opt-in is inherited), prove that and continue
 			 * owning the new generation before reporting the daemon gone. Without
-			 * proof the dead generation is retired and the ordinary detach runs.
+			 * proof (or after an attempted stop, where re-anchor must not run) the
+			 * dead generation is retired and the ordinary detach runs.
 			 */
-			const owned = this.ownedServe;
 			if (
 				owned?.kind === "successor" &&
 				!owned.exited &&
-				!owned.stop &&
-				!this.isAppClosing &&
+				!owned.stopInFlight &&
 				owned.pid === pid
 			) {
-				if (await this.reanchorOwnedSuccessor(pid)) return;
+				if (!owned.stopAttempted && !this.isAppClosing) {
+					if (await this.reanchorOwnedSuccessor(pid)) return;
+				}
 				this.markGenerationExited(owned, null, null);
 				this.retireOwnedGeneration(owned, null);
 			}

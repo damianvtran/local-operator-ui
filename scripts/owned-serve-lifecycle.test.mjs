@@ -3361,3 +3361,197 @@ server.listen(port, "127.0.0.1", () => {
 		assert.equal(m.isOwnedCleanupComplete(), true);
 	}
 });
+
+test("refused commitAppInstall / reversible stop(false) does not wedge isAppClosing, while terminal stop stays closing (Phase 17B)", async () => {
+	// 1. Reversible stop(false, { restoreClosingOnFailure: true }) on an unconfirmed
+	//    child restores isAppClosing = false and health checks; terminal stop(false)
+	//    stays closing and ignores cancelClosing().
+	{
+		const m = await manager();
+		m.shutdownTimeoutMs = { normal: 10, restart: 10, force: 10 };
+		const c = fakeChild();
+		m.captureServe(c);
+		m.startHealthCheck();
+		assert.notEqual(m.healthCheckInterval, null);
+
+		const order = [];
+		let feedStopped = false;
+		m.feedRelay = {
+			stop: () => {
+				feedStopped = true;
+				order.push("feed-stop");
+			},
+		};
+		const origKill = c.kill.bind(c);
+		c.kill = (sig) => {
+			order.push(`signal:${sig}`);
+			return origKill(sig);
+		};
+		const unsub = m.onBeforeStop(() => order.push("before-stop-hook"));
+
+		await assert.rejects(
+			m.stop(false, { restoreClosingOnFailure: true }),
+			/unconfirmed/,
+		);
+		unsub();
+		assert.equal(feedStopped, true, "stop() must dispose feedRelay");
+		assert.equal(m.feedRelay, null);
+		assert.equal(
+			order.indexOf("feed-stop") < order.indexOf("signal:SIGTERM"),
+			true,
+			`feedRelay.stop() must precede SIGTERM: ${JSON.stringify(order)}`,
+		);
+		assert.equal(
+			order.indexOf("before-stop-hook") < order.indexOf("signal:SIGTERM"),
+			true,
+			`onBeforeStop hook must precede SIGTERM: ${JSON.stringify(order)}`,
+		);
+		assert.equal(
+			m.isShuttingDown(),
+			false,
+			"failed reversible stop(false) must NOT leave isAppClosing stuck true",
+		);
+		assert.notEqual(
+			m.healthCheckInterval,
+			null,
+			"failed reversible stop(false) must restore health check loop",
+		);
+
+		// Release the stuck child and verify genuine terminal stop(false) DOES stay
+		// closing even if rejected, and blocks cancelClosing().
+		c.exitCode = 0;
+		c.emit("exit", 0, null);
+		const stuck = fakeChild();
+		m.captureServe(stuck);
+		await assert.rejects(m.stop(false), /unconfirmed/);
+		assert.equal(
+			m.isShuttingDown(),
+			true,
+			"terminal stop(false) must stay closing on failure",
+		);
+		assert.equal(m.healthCheckInterval, null);
+		m.cancelClosing();
+		assert.equal(
+			m.isShuttingDown(),
+			true,
+			"cancelClosing() must never revert a genuine terminal quit",
+		);
+		stuck.exitCode = 0;
+		stuck.emit("exit", 0, null);
+	}
+
+	// 2. Real commitAppInstall slice wired to real BackendServiceManager:
+	//    (a) refused stop restores isAppClosing = false + health checks;
+	//    (b) marker-write throw after successful stop(false) calls cancelClosing()
+	//        so the still-open app is never wedged in isAppClosing = true.
+	const source = readFileSync("src/main/update-service.ts", "utf8").replace(
+		/\r\n/g,
+		"\n",
+	);
+	const methodStart = source.indexOf("\tprivate async commitAppInstall(");
+	const methodEnd = source.indexOf("\n\t}\n", methodStart);
+	assert.ok(
+		methodStart !== -1 && methodEnd > methodStart,
+		"commitAppInstall not found",
+	);
+	const commitMethod = source.slice(methodStart, methodEnd + "\n\t}\n".length);
+	const code = (
+		await transform(`class CommitSlice {\n${commitMethod}\n}\nCommitSlice;`, {
+			loader: "ts",
+		})
+	).code;
+
+	// (a) stop() rejects -> commitAppInstall returns false and manager is un-wedged.
+	{
+		const m = await manager();
+		m.shutdownTimeoutMs = { normal: 10, restart: 10, force: 10 };
+		const c = fakeChild();
+		m.captureServe(c);
+		m.startHealthCheck();
+		const Slice = vm.runInNewContext(code, {
+			logger: { info() {}, error() {} },
+			LogFileType: { UPDATE_SERVICE: "update" },
+			app: { quit() {} },
+			currentLocaleState: () => ({ locale: "en", source: "default" }),
+			isLanguageTag: () => true,
+			writePendingInstallMarker: () => {
+				throw new Error("should not reach marker");
+			},
+			clearPendingInstallMarker: () => {},
+			autoUpdater: { quitAndInstall() {} },
+			process: { platform: "darwin" },
+		});
+		const owner = Object.assign(Object.create(Slice.prototype), {
+			updateStage: "installing",
+			backendService: m,
+			reportInstallProgress: () => {},
+			startInstaller: () => null,
+			abortInstaller: () => {},
+			launchWatchdog: () => null,
+			markerDir: () => home,
+			downloadHelper: () => null,
+		});
+		const ok = await owner.commitAppInstall({
+			intent: "reopen",
+			targetVersion: "9.9.9",
+			handoff: null,
+		});
+		assert.equal(ok, false);
+		assert.equal(owner.updateStage, "idle");
+		assert.equal(
+			m.isShuttingDown(),
+			false,
+			"refused commitAppInstall must not leave backendService.isAppClosing stuck true",
+		);
+		assert.notEqual(m.healthCheckInterval, null);
+		c.exitCode = 0;
+		c.emit("exit", 0, null);
+		await m.stop(false);
+	}
+
+	// (b) stop(false) succeeds, then marker write throws -> abortHandoff calls
+	//     cancelClosing() so isAppClosing returns to false.
+	{
+		const m = await manager();
+		const Slice = vm.runInNewContext(code, {
+			logger: { info() {}, error() {} },
+			LogFileType: { UPDATE_SERVICE: "update" },
+			app: { quit() {} },
+			currentLocaleState: () => ({ locale: "en", source: "default" }),
+			isLanguageTag: () => true,
+			writePendingInstallMarker: () => {
+				throw new Error("ENOSPC");
+			},
+			clearPendingInstallMarker: () => {},
+			autoUpdater: { quitAndInstall() {} },
+			process: { platform: "darwin" },
+		});
+		const owner = Object.assign(Object.create(Slice.prototype), {
+			updateStage: "installing",
+			backendService: m,
+			reportInstallProgress: () => {},
+			startInstaller: () => null,
+			abortInstaller: () => {},
+			launchWatchdog: () => null,
+			markerDir: () => home,
+			downloadHelper: () => null,
+		});
+		await assert.rejects(
+			() =>
+				owner.commitAppInstall({
+					intent: "reopen",
+					targetVersion: "9.9.9",
+					handoff: null,
+				}),
+			/ENOSPC/,
+		);
+		assert.equal(owner.updateStage, "idle");
+		assert.equal(
+			m.isShuttingDown(),
+			false,
+			"aborted commitAppInstall after stop(false) must clear isAppClosing",
+		);
+		assert.notEqual(m.healthCheckInterval, null);
+		await m.stop(false);
+	}
+});

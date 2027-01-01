@@ -7626,7 +7626,15 @@ export class UpdateService {
 		try {
 			// The native updater does not await Electron's async quit listeners.
 			// Cleanup must precede even the watchdog/marker handoff effects.
-			await this.backendService?.stop(stillAuthorized !== undefined);
+			// Standalone "Install now" passes `restoreClosingOnFailure: true` so a
+			// refused stop does not leave `isAppClosing = true` wedging the still-open
+			// app out of `start()`, health checks, and recovery.
+			await this.backendService?.stop(
+				stillAuthorized !== undefined,
+				stillAuthorized === undefined
+					? { restoreClosingOnFailure: true }
+					: undefined,
+			);
 			if (stillAuthorized && !stillAuthorized()) return false;
 		} catch (error) {
 			this.updateStage = "idle";
@@ -7683,6 +7691,9 @@ export class UpdateService {
 				}
 			}
 			this.updateStage = "idle";
+			// If `stop(false)` succeeded before this abort kept the app open, clear
+			// `isAppClosing` so the running app can recover instead of staying wedged.
+			if (!stillAuthorized) this.backendService?.cancelClosing?.();
 		};
 		let marker: PendingInstallMarker;
 		try {
@@ -7794,8 +7805,10 @@ export class UpdateService {
 			nativeFallback = null;
 			this.updateStage = "idle";
 			try {
-				if (!quitting && !backendHeld)
-					this.backendService?.setAutoUpdating(false);
+				if (!quitting) {
+					if (!backendHeld) this.backendService?.setAutoUpdating(false);
+					this.backendService?.cancelClosing?.();
+				}
 			} finally {
 				release();
 			}
