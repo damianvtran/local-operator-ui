@@ -28,10 +28,11 @@ import { build } from "esbuild";
  *      second snapshot fold), a snapshot the seed does NOT cover (ahead, or
  *      another epoch) is still applied, and a peek that does not match the
  *      pane's negotiation/cursor is refused (today's path, byte-for-byte);
- *   D. the hover prewarm: `scheduleHoverPrewarm` starts its connection
- *      immediately (no 80 ms dwell timer) and `cancelHoverPrewarm` releases it,
- *      with the sidebar row still wiring pointerenter -> schedule and
- *      pointerleave -> cancel.
+ *   D. the hover prewarm: `scheduleHoverPrewarm` waits a short dwell
+ *      (`HOVER_PREWARM_DWELL_MS = 45 ms`) so fast pointer sweeps across rows
+ *      open nothing, while sustained hovers prewarm and `cancelHoverPrewarm`
+ *      clears both timer and unclaimed stream; `prewarmConversationNow`
+ *      (`pointerdown`) still fires immediately with zero dwell.
  */
 
 const QUERY_HOOKS =
@@ -475,7 +476,13 @@ globalThis.__ocActive = null;
 const openConversationBundle = await build({
 	stdin: {
 		contents: `
-			export { scheduleHoverPrewarm, cancelHoverPrewarm, prewarmConversationNow } from "./src/renderer/src/features/chat/open-conversation";
+			export {
+				HOVER_PREWARM_DWELL_MS,
+				openConversation,
+				scheduleHoverPrewarm,
+				cancelHoverPrewarm,
+				prewarmConversationNow,
+			} from "./src/renderer/src/features/chat/open-conversation";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -561,85 +568,113 @@ const openConversationBundle = await build({
 	],
 });
 
-const { scheduleHoverPrewarm, cancelHoverPrewarm, prewarmConversationNow } =
-	await import(
-		`data:text/javascript;base64,${Buffer.from(openConversationBundle.outputFiles[0].text).toString("base64")}`
-	);
+const {
+	HOVER_PREWARM_DWELL_MS,
+	openConversation,
+	scheduleHoverPrewarm,
+	cancelHoverPrewarm,
+	prewarmConversationNow,
+} = await import(
+	`data:text/javascript;base64,${Buffer.from(openConversationBundle.outputFiles[0].text).toString("base64")}`
+);
 
-test("D1 pointerenter arms the hover prewarm for the next frame; a leave cancels it before it opens", async () => {
+test("D1 pointerenter arms a 45 ms hover dwell; transient leaves open nothing, sustained hovers prewarm once, pointerdown opens immediately", async () => {
+	assert.equal(HOVER_PREWARM_DWELL_MS, 45);
 	globalThis.__ocPrewarms = [];
 	globalThis.__ocDiscarded = [];
 	globalThis.__ocActive = null;
 
-	// The frame clock, when the host has one: the arm is a rAF callback, so a
-	// pointer sweeping across rows leaves before the frame and opens nothing.
-	const queue = new Map();
-	let nextFrame = 1;
-	const hadRaf = Object.hasOwn(globalThis, "requestAnimationFrame");
-	const hadCancel = Object.hasOwn(globalThis, "cancelAnimationFrame");
-	const realRaf = globalThis.requestAnimationFrame;
-	const realCancel = globalThis.cancelAnimationFrame;
-	globalThis.requestAnimationFrame = (fn) => {
-		const id = nextFrame++;
-		queue.set(id, fn);
+	// Deterministic timer clock so dwell boundaries (< 45 ms vs >= 45 ms) are exact.
+	const realSetTimeout = globalThis.setTimeout;
+	const realClearTimeout = globalThis.clearTimeout;
+	let nowMs = 0;
+	let nextTimerId = 1;
+	const timers = new Map();
+	globalThis.setTimeout = (fn, delay = 0) => {
+		const id = nextTimerId++;
+		timers.set(id, { fn, due: nowMs + Math.max(0, Number(delay) || 0) });
 		return id;
 	};
-	globalThis.cancelAnimationFrame = (id) => {
-		queue.delete(id);
+	globalThis.clearTimeout = (id) => {
+		timers.delete(id);
 	};
-	const frame = () => {
-		const pending = [...queue.values()];
-		queue.clear();
-		for (const fn of pending) fn();
+	const advance = (ms) => {
+		nowMs += ms;
+		while (true) {
+			let earliestId = null;
+			let earliest = null;
+			for (const [id, entry] of timers) {
+				if (entry.due <= nowMs && (!earliest || entry.due < earliest.due)) {
+					earliestId = id;
+					earliest = entry;
+				}
+			}
+			if (earliestId === null || earliest === null) break;
+			timers.delete(earliestId);
+			earliest.fn();
+		}
 	};
+
 	try {
+		// 1. Transient hover cancelled before 45 ms fires ZERO prewarms and cleans up timer.
 		scheduleHoverPrewarm(SESSION);
 		assert.equal(
 			globalThis.__ocPrewarms.length,
 			0,
 			"nothing opens synchronously on pointerenter",
 		);
-		assert.equal(queue.size, 1, "one frame callback is armed");
-		// A sweep: the pointer leaves before the frame -> cancelled, nothing opens.
-		cancelHoverPrewarm(SESSION);
-		assert.equal(queue.size, 0, "leave cancels the armed frame");
-		frame();
+		assert.equal(timers.size, 1, "one dwell timer is armed");
+		advance(HOVER_PREWARM_DWELL_MS - 1);
 		assert.equal(
 			globalThis.__ocPrewarms.length,
 			0,
-			"a leave before the frame opens nothing",
+			"still zero prewarms right before dwell boundary",
 		);
+		cancelHoverPrewarm(SESSION);
+		assert.equal(timers.size, 0, "pointerleave cancels the dwell timer");
 		assert.deepEqual(globalThis.__ocDiscarded, [SESSION]);
+		advance(HOVER_PREWARM_DWELL_MS * 2);
+		assert.equal(
+			globalThis.__ocPrewarms.length,
+			0,
+			"a transient hover cancelled before 45 ms never fires",
+		);
 
-		// A resting hover: the next frame opens the hover-slot prewarm.
+		// 2. Sustained hover >= 45 ms fires prewarmSessionStream exactly once.
 		scheduleHoverPrewarm(SESSION);
-		frame();
+		advance(HOVER_PREWARM_DWELL_MS);
 		assert.equal(globalThis.__ocPrewarms.length, 1);
 		assert.equal(globalThis.__ocPrewarms[0].sessionId, SESSION);
 		assert.equal(globalThis.__ocPrewarms[0].options.slot, "hover");
+		assert.equal(timers.size, 0);
 
-		// A sweep across two rows before the frame opens only the row it rests on:
-		// the first row's arm is replaced, not queued behind it.
+		// 3. Fast pointer sweep across multiple rows within < 45 ms opens ONLY the resting row.
 		globalThis.__ocPrewarms = [];
-		scheduleHoverPrewarm("aabbccddeeff");
+		scheduleHoverPrewarm("111111111111");
+		advance(15);
+		scheduleHoverPrewarm("222222222222");
+		advance(15);
 		scheduleHoverPrewarm(SESSION);
-		assert.equal(queue.size, 1);
-		frame();
+		assert.equal(timers.size, 1, "each new target cancels the prior row timer");
+		advance(HOVER_PREWARM_DWELL_MS - 1);
+		assert.equal(globalThis.__ocPrewarms.length, 0);
+		advance(1);
 		assert.deepEqual(
 			globalThis.__ocPrewarms.map((p) => p.sessionId),
 			[SESSION],
 		);
 
-		// Re-entering the same row does not arm a second callback.
+		// 4. Re-entering the same row while pending does not arm a duplicate timer.
 		scheduleHoverPrewarm(SESSION);
 		scheduleHoverPrewarm(SESSION);
-		assert.equal(queue.size, 1);
+		assert.equal(timers.size, 1);
 		cancelHoverPrewarm(SESSION);
-		assert.equal(queue.size, 0);
+		assert.equal(timers.size, 0);
 
-		// pointerdown opens at once AND supersedes an armed hover for the row.
+		// 5. pointerdown opens IMMEDIATELY without waiting for 45 ms AND cancels pending dwell.
 		globalThis.__ocPrewarms = [];
 		scheduleHoverPrewarm(SESSION);
+		advance(10);
 		prewarmConversationNow(SESSION);
 		assert.equal(
 			globalThis.__ocPrewarms.length,
@@ -647,47 +682,66 @@ test("D1 pointerenter arms the hover prewarm for the next frame; a leave cancels
 			"pointerdown opens at once",
 		);
 		assert.equal(globalThis.__ocPrewarms[0].options.slot, "hover");
-		assert.equal(queue.size, 0, "the armed frame was superseded");
-		frame();
-		assert.equal(globalThis.__ocPrewarms.length, 1);
+		assert.equal(timers.size, 0, "pending hover dwell timer was cancelled");
+		advance(HOVER_PREWARM_DWELL_MS * 2);
+		assert.equal(
+			globalThis.__ocPrewarms.length,
+			1,
+			"cancelled dwell timer does not fire a second prewarm",
+		);
 
-		// The conversation already on screen is never prewarmed speculatively.
+		// 5b. pointerdown on row B cancels row A's pending hover dwell timer.
+		globalThis.__ocPrewarms = [];
+		scheduleHoverPrewarm("111111111111");
+		advance(10);
+		prewarmConversationNow(SESSION);
+		assert.deepEqual(
+			globalThis.__ocPrewarms.map((p) => p.sessionId),
+			[SESSION],
+			"pointerdown on B prewarms B immediately",
+		);
+		assert.equal(timers.size, 0, "A's pending hover timer was cancelled");
+		advance(HOVER_PREWARM_DWELL_MS * 2);
+		assert.deepEqual(
+			globalThis.__ocPrewarms.map((p) => p.sessionId),
+			[SESSION],
+			"A never prewarms after pointerdown on B",
+		);
+
+		// 5c. openConversation on a Cloud target cancels any pending local hover timer.
+		globalThis.__ocPrewarms = [];
+		scheduleHoverPrewarm("111111111111");
+		advance(10);
+		await openConversation(() => {}, "cloud:abc");
+		assert.equal(timers.size, 0, "openConversation(cloud) cancels local hover");
+		advance(HOVER_PREWARM_DWELL_MS * 2);
+		assert.equal(
+			globalThis.__ocPrewarms.length,
+			0,
+			"cancelled local hover timer never fires after opening a cloud chat",
+		);
+
+		// 6. The conversation already on screen is never prewarmed speculatively.
 		globalThis.__ocPrewarms = [];
 		globalThis.__ocActive = SESSION;
 		scheduleHoverPrewarm(SESSION);
-		assert.equal(queue.size, 0);
+		assert.equal(timers.size, 0);
 		prewarmConversationNow(SESSION);
 		assert.equal(globalThis.__ocPrewarms.length, 0);
 		globalThis.__ocActive = null;
 
-		// Cloud conversations stream from the cloud plane, not the desktop prewarm.
+		// 7. Cloud conversations stream from the cloud plane, not the desktop prewarm.
 		globalThis.__ocPrewarms = [];
 		scheduleHoverPrewarm("cloud:abc");
-		frame();
+		advance(HOVER_PREWARM_DWELL_MS);
 		assert.equal(globalThis.__ocPrewarms.length, 0);
 	} finally {
-		if (hadRaf) globalThis.requestAnimationFrame = realRaf;
-		else globalThis.requestAnimationFrame = undefined;
-		if (hadCancel) globalThis.cancelAnimationFrame = realCancel;
-		else globalThis.cancelAnimationFrame = undefined;
+		globalThis.setTimeout = realSetTimeout;
+		globalThis.clearTimeout = realClearTimeout;
 	}
-
-	// Without a frame clock the arm is a 0 ms macrotask, not an immediate open.
-	globalThis.__ocPrewarms = [];
-	globalThis.__ocDiscarded = [];
-	scheduleHoverPrewarm(SESSION);
-	assert.equal(
-		globalThis.__ocPrewarms.length,
-		0,
-		"no synchronous open without a frame clock either",
-	);
-	await new Promise((resolve) => setTimeout(resolve, 10));
-	assert.equal(globalThis.__ocPrewarms.length, 1);
-	assert.equal(globalThis.__ocPrewarms[0].sessionId, SESSION);
-	assert.equal(globalThis.__ocPrewarms[0].options.slot, "hover");
 });
 
-test("D2 the sidebar row wires pointerenter to the hover prewarm and pointerleave to its cancel", () => {
+test("D2 the sidebar row wires pointerenter/pointerleave/pointerdown and open-conversation enforces the 45 ms dwell", () => {
 	const sidebar = readFileSync(
 		"src/renderer/src/features/chat/components/chat-sidebar.tsx",
 		"utf8",
@@ -700,9 +754,18 @@ test("D2 the sidebar row wires pointerenter to the hover prewarm and pointerleav
 		sidebar,
 		/onPointerLeave=\{\(\) => \{\s*cancelHoverPrewarm\(row\.session_id\);\s*\}\}/,
 	);
+	assert.match(
+		sidebar,
+		/onPointerDown=\{\(event\) => \{\s*if \(event\.button === 0\) prewarmConversationNow\(row\.session_id\);/,
+	);
 	const openConversation = readFileSync(
 		"src/renderer/src/features/chat/open-conversation.ts",
 		"utf8",
+	);
+	assert.match(
+		openConversation,
+		/export const HOVER_PREWARM_DWELL_MS = 45;/,
+		"45 ms hover dwell constant exported",
 	);
 	const start = openConversation.indexOf(
 		"export function scheduleHoverPrewarm",
@@ -711,15 +774,8 @@ test("D2 the sidebar row wires pointerenter to the hover prewarm and pointerleav
 	assert.match(body, /prewarmConversationNow\(sessionId\)/);
 	assert.match(
 		body,
-		/requestAnimationFrame\(run\)/,
-		"armed for the next frame",
+		/setTimeout\([\s\S]*?HOVER_PREWARM_DWELL_MS\)/,
+		"armed with the 45 ms dwell timer",
 	);
-	assert.match(body, /cancelAnimationFrame\(id\)/, "and cancellable on leave");
-	assert.match(
-		body,
-		/setTimeout\(run, 0\)/,
-		"macrotask fallback without a frame clock",
-	);
-	// The old dwell is gone: no millisecond timer between pointerenter and the prewarm.
-	assert.doesNotMatch(body, /setTimeout\(run, [1-9]/);
+	assert.match(body, /clearTimeout\(id\)/, "and cancellable on leave");
 });

@@ -151,6 +151,14 @@ export type MessageAttestHost = {
 	/** Isolated-world `navigator.userActivation.isActive`. */
 	userActivation: () => Promise<boolean>;
 	configDir: () => string;
+	/**
+	 * Fail-safe open-ask gate: whether `sessionId` may currently have an open
+	 * ask that could consume `operator_message_attest`. Defaults to `() => true`
+	 * so callers without a live open-ask tracker keep unconditional behavior;
+	 * when it returns `false`, main skips the background proof and socket dial
+	 * while still calling `forward` immediately.
+	 */
+	shouldAttest?: (sessionId: string) => boolean;
 	/** Main's log: a session id and a reason, never the message or its digest. */
 	log?: (line: string) => void;
 	/** Override for `MESSAGE_ATTEST_BOUND_MS` (tests). */
@@ -203,7 +211,17 @@ export function proveOperatorMessage(
 	forward: () => Promise<DesktopResponse>,
 ): Promise<DesktopResponse> {
 	const response = forward();
-	void proveInBackground(message, host).catch(() => undefined);
+	let attestNeeded = true;
+	if (host.shouldAttest) {
+		try {
+			attestNeeded = host.shouldAttest(message.sessionId) !== false;
+		} catch {
+			// Fail safe: a broken predicate never suppresses a needed attestation.
+			attestNeeded = true;
+		}
+	}
+	if (attestNeeded)
+		void proveInBackground(message, host).catch(() => undefined);
 	return response;
 }
 

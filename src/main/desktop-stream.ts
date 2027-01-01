@@ -349,6 +349,9 @@ export class DesktopStreamRelay {
 	private observer:
 		| ((sessionId: string, data: string) => true | undefined)
 		| null = null;
+	private localFrameObserver:
+		| ((sessionId: string, data: string) => void)
+		| null = null;
 
 	constructor(
 		private readonly backendUrl: string,
@@ -368,6 +371,18 @@ export class DesktopStreamRelay {
 		observer: ((sessionId: string, data: string) => true | undefined) | null,
 	): void {
 		this.observer = observer;
+	}
+
+	/**
+	 * Observe raw frames on EVERY local canonical session stream, including
+	 * `sideConversation: true` panes (unlike `observe()`, which intentionally
+	 * suppresses side-conversation notification and receipt handling). Cloud
+	 * streams (`cloud:...`) are still excluded.
+	 */
+	observeLocalFrames(
+		observer: ((sessionId: string, data: string) => void) | null,
+	): void {
+		this.localFrameObserver = observer;
 	}
 
 	/** True when this relay can authenticate; a false answer is why the UI
@@ -531,6 +546,7 @@ export class DesktopStreamRelay {
 			url,
 			controller.signal,
 			args.sideConversation === true || isCloudStream,
+			isCloudStream,
 			!isCloudStream && firstPaint,
 			emit,
 		).finally(() => {
@@ -546,6 +562,7 @@ export class DesktopStreamRelay {
 		url: URL,
 		signal: AbortSignal,
 		sideConversation: boolean,
+		isCloudStream: boolean,
 		firstPaint: boolean,
 		emit: (event: RelayEvent) => void,
 	): Promise<void> {
@@ -648,6 +665,13 @@ export class DesktopStreamRelay {
 						// Reuse the notifier's existing parse/type knowledge. Never parse
 						// content a second time merely to identify a diagnostic frame.
 						const observerAt = snapshotTraced ? 0 : performance.now();
+						if (!isCloudStream) {
+							try {
+								this.localFrameObserver?.(sessionId, data);
+							} catch {
+								// Non-notifying stream observers must never disrupt relay delivery.
+							}
+						}
 						const snapshot = sideConversation
 							? undefined
 							: this.observer?.(sessionId, data);

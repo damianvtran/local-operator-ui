@@ -1643,6 +1643,33 @@ test("a listener with an open ask is warmed once per runtime, one at a time, wit
 	sockets.s2 = "inode-3";
 	await warmer.observe(asks);
 	assert.deepEqual(warmed, ["s1", "s2", "s2"], "a restarted runtime is new");
+
+	// Live SSE `warmSession` queues into the same serial runner and deduplicates by identity.
+	sockets.s3 = "inode-4";
+	sockets.s4 = "inode-5";
+	await Promise.all([
+		warmer.warmSession("s3"),
+		warmer.warmSession("s4"),
+		warmer.warmSession("s3"),
+	]);
+	assert.deepEqual(
+		warmed,
+		["s1", "s2", "s2", "s3", "s4"],
+		"warmSession runs serially and deduplicates already-warmed sessions",
+	);
+	await warmer.warmSession("s4");
+	assert.deepEqual(
+		warmed,
+		["s1", "s2", "s2", "s3", "s4"],
+		"unchanged identity is not warmed again",
+	);
+	sockets.s4 = "inode-6";
+	await warmer.warmSession("s4");
+	assert.deepEqual(
+		warmed,
+		["s1", "s2", "s2", "s3", "s4", "s4"],
+		"restarted runtime re-warms via warmSession",
+	);
 });
 
 /* ------------------------------------------------- shared with other callers */

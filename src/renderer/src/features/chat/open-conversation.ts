@@ -166,6 +166,9 @@ export function openConversation(
 	replyToken?: string,
 	callout?: SidebarCallout,
 ): Promise<boolean> {
+	// Any explicit navigation to a conversation (including Cloud rows or the
+	// already-active row) supersedes any pending sidebar hover dwell timer.
+	cancelPendingHoverPrewarm();
 	// Cloud conversations stream from Radient Cloud, not the local desktop stream
 	// plane: a desktop prewarm for them would open a connection nothing adopts.
 	// Resolve this before the trace block so the trace's pinned click -> request ->
@@ -215,9 +218,6 @@ export function openConversation(
 		 * round 1, MINOR 1).
 		 */
 		if (!isCloudTarget) {
-			// The click's own prewarm supersedes any hover arm still waiting for
-			// its frame (it promotes an already-held hover record instead).
-			cancelPendingHoverPrewarm(sessionId);
 			try {
 				prewarmSessionStream(sessionId, {
 					...buildPrewarmOptions(sessionId, "click"),
@@ -306,9 +306,23 @@ function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
 }
 
 /**
- * The pending next-frame hover prewarm, at most one (a pointer hovers one row):
- * `scheduleHoverPrewarm` arms it, `cancelHoverPrewarm` (or a new target, or the
- * click's own prewarm) cancels it before it can open anything.
+ * Dwell before a sidebar row hover opens a speculative `/events` prewarm
+ * stream.
+ *
+ * WHY 45 MS. A single animation frame (~16 ms) fired speculative streams for
+ * every intermediate row during ordinary pointer sweeps across the sidebar,
+ * creating bursts of aborted `/events` streams (`switch(499)`) and cold facade
+ * builds that competed with the actually clicked conversation. A 45 ms dwell
+ * filters transient pass-throughs while still prewarming ahead of deliberate
+ * hovers (typically 120-300 ms before click); `pointerdown` still calls
+ * `prewarmConversationNow` immediately with zero dwell.
+ */
+export const HOVER_PREWARM_DWELL_MS = 45;
+
+/**
+ * The pending hover-dwell prewarm, at most one (a pointer hovers one row):
+ * `scheduleHoverPrewarm` arms it, `cancelHoverPrewarm` (or a new target, or
+ * `pointerdown`/click's own prewarm) cancels it before it can open anything.
  */
 let pendingHoverPrewarm: { sessionId: string; cancel: () => void } | null =
 	null;
@@ -324,8 +338,9 @@ function cancelPendingHoverPrewarm(sessionId?: string): void {
 /** Immediately start a speculative hover-slot prewarm on primary `pointerdown`. */
 export function prewarmConversationNow(sessionId: string): void {
 	if (!sessionId) return;
-	// This ask supersedes any hover arm still waiting for its frame.
-	cancelPendingHoverPrewarm(sessionId);
+	// Primary pointerdown on ANY row supersedes any pending hover dwell timer
+	// (including a timer armed on another row the pointer just left).
+	cancelPendingHoverPrewarm();
 	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
 		return;
 	try {
@@ -337,19 +352,14 @@ export function prewarmConversationNow(sessionId: string): void {
 }
 
 /**
- * Start a speculative hover-slot prewarm for a sidebar session item.
+ * Start a speculative hover-slot prewarm for a sidebar session item after a
+ * short `HOVER_PREWARM_DWELL_MS` (45 ms) dwell.
  *
- * ARMED FOR THE NEXT FRAME on `pointerenter` (agent review round 1, MAJOR 3). The
- * click that follows a pointer resting on a row usually lands 80-100 ms after
- * the entry, so the old 80 ms dwell timer spent exactly the headroom the prewarm
- * exists to buy. Firing the prewarm synchronously on `pointerenter`, though,
- * opened one stream per row a pointer swept across - the hover slot's cap (two
- * records) bounds held records, not opened connections, and the dwell used to
- * cancel on the way out. Armed for the next animation frame (a macrotask where
- * no frame clock exists) and cancelled by `cancelHoverPrewarm` on `pointerleave`
- * (or by a new hover target), a sweep opens nothing and a hover that rests long
- * enough to be clicked starts within one frame - still tens of ms before the
- * click, without the storm.
+ * Transient pointer pass-throughs across sidebar rows cancel on `pointerleave`
+ * (or on entering the next row) before the timer fires and never hit the
+ * backend, while deliberate hovers still open a hover-slot stream ahead of
+ * `pointerdown`/`click`. Primary `pointerdown` calls `prewarmConversationNow`
+ * immediately without waiting for the dwell timer.
  *
  * A record already held for this session is reused by `prewarmSessionStream`
  * (cursor-identical re-entry just refreshes its LRU position), so repeated
@@ -361,20 +371,14 @@ export function scheduleHoverPrewarm(sessionId: string): void {
 		return;
 	if (pendingHoverPrewarm?.sessionId === sessionId) return;
 	cancelPendingHoverPrewarm();
-	const run = () => {
+	const id = setTimeout(() => {
 		pendingHoverPrewarm = null;
 		prewarmConversationNow(sessionId);
+	}, HOVER_PREWARM_DWELL_MS);
+	pendingHoverPrewarm = {
+		sessionId,
+		cancel: () => clearTimeout(id),
 	};
-	if (typeof requestAnimationFrame === "function") {
-		const id = requestAnimationFrame(run);
-		pendingHoverPrewarm = {
-			sessionId,
-			cancel: () => cancelAnimationFrame(id),
-		};
-	} else {
-		const id = setTimeout(run, 0);
-		pendingHoverPrewarm = { sessionId, cancel: () => clearTimeout(id) };
-	}
 }
 
 /** Cancel any pending hover prewarm and release any unclaimed hover stream. */

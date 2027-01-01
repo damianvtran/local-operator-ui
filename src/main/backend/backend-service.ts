@@ -1347,6 +1347,9 @@ export class BackendServiceManager {
 	private streamObserver:
 		| ((sessionId: string, data: string) => true | undefined)
 		| null = null;
+	private localStreamObserver:
+		| ((sessionId: string, data: string) => void)
+		| null = null;
 
 	/**
 	 * The machine-wide desktop feed relay, rebuilt when the backend URL rotates
@@ -1753,6 +1756,7 @@ export class BackendServiceManager {
 				this.desktopToken,
 			);
 			this.streamRelay.observe(this.streamObserver);
+			this.streamRelay.observeLocalFrames(this.localStreamObserver);
 			this.streamRelayUrl = this.backendUrl;
 			this.streamRelayToken = this.desktopToken;
 		}
@@ -1799,6 +1803,13 @@ export class BackendServiceManager {
 	): void {
 		this.streamObserver = observer;
 		this.streamRelay?.observe(observer);
+	}
+
+	observeLocalStream(
+		observer: ((sessionId: string, data: string) => void) | null,
+	): void {
+		this.localStreamObserver = observer;
+		this.streamRelay?.observeLocalFrames(observer);
 	}
 
 	/**

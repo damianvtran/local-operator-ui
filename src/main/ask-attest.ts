@@ -77,6 +77,7 @@ import {
 	type DesktopResponse,
 	desktopRequestSchema,
 } from "../shared/desktop-contract";
+import type { DesktopFeedFrame } from "../shared/desktop-session-contract";
 import {
 	type AttestDialFailure,
 	type AttestDocument,
@@ -88,6 +89,11 @@ import {
 	dialAttest,
 	sameAttestDocument,
 } from "./app-attest";
+import {
+	FAST_SNAPSHOT_PARSE_BYTES,
+	detectTopLevelFrameType,
+	extractSnapshotFrontendSlice,
+} from "./stream-frame-scan";
 
 /** Core's frame `op` (`AttestService._ask_frame`). */
 export const ASK_ATTEST_FRAME_OP = "ask_attest";
@@ -873,6 +879,7 @@ export class RecentUserInput {
  */
 export class AskListenerWarmer {
 	readonly #warmed = new Map<string, string>();
+	readonly #pending = new Set<string>();
 	#running = false;
 
 	constructor(
@@ -883,12 +890,34 @@ export class AskListenerWarmer {
 	async observe(asks: unknown): Promise<void> {
 		// A reply that arrives mid-run is dropped: the poll brings another.
 		if (this.#running || !Array.isArray(asks)) return;
+		for (const raw of asks) {
+			const row = record(raw);
+			const sessionId = str(row?.session_id);
+			if (row?.status === "open" && sessionId) this.#pending.add(sessionId);
+		}
+		await this.#drain();
+	}
+
+	/**
+	 * Pre-warm one session whose ask just arrived over live SSE (before the next
+	 * `asks.list` poll). Uses the same serial drain loop so at most one nested
+	 * code-signature check runs at a time.
+	 */
+	async warmSession(sessionId: string): Promise<void> {
+		if (!sessionId) return;
+		this.#pending.add(sessionId);
+		if (this.#running) return;
+		await this.#drain();
+	}
+
+	async #drain(): Promise<void> {
+		if (this.#running) return;
 		this.#running = true;
 		try {
-			for (const raw of asks) {
-				const row = record(raw);
-				const sessionId = str(row?.session_id);
-				if (row?.status !== "open" || !sessionId) continue;
+			while (this.#pending.size > 0) {
+				const sessionId = this.#pending.values().next().value;
+				if (sessionId === undefined) break;
+				this.#pending.delete(sessionId);
 				const identity = this.identity(sessionId);
 				if (identity === null || this.#warmed.get(sessionId) === identity)
 					continue;
@@ -898,5 +927,413 @@ export class AskListenerWarmer {
 		} finally {
 			this.#running = false;
 		}
+	}
+}
+
+/**
+ * Maximum age of an authoritative `asks.list` snapshot before `OpenAskTracker`
+ * degrades to fail-safe (`shouldAttest = true`).
+ *
+ * Three times the renderer's 10 s `FLEET_ASKS_POLL_MS` cadence: active windows
+ * refresh well inside this window even under GC/load jitter, while a window
+ * returning from background throttling (or a stalled poll) fails safe until its
+ * next `asks.list` read lands.
+ */
+export const OPEN_ASK_SNAPSHOT_MAX_AGE_MS = 30_000;
+
+export type OpenAskTrackerOptions = {
+	/** Monotonic clock in ms (injectable for tests). */
+	now?: () => number;
+	/** Snapshot freshness bound in ms (default `OPEN_ASK_SNAPSHOT_MAX_AGE_MS`). */
+	snapshotMaxAgeMs?: number;
+	/**
+	 * Invoked whenever a live SSE event signals an open ask on `sessionId`
+	 * ahead of the next `asks.list` poll, so main can pre-warm `<sid>.sock`.
+	 */
+	onSessionOpenAsk?: (sessionId: string) => void;
+};
+
+/**
+ * Ask statuses that core admits for `ask_withdraw(reason="answered_in_chat")`
+ * and upgrades with `operator_message_attest` (core `asks/queue.py`, Decision
+ * D10): active `"open"` asks and `"timed_out"` asks. Settled statuses
+ * (`"answered"`, `"declined"`, `"dismissed"`, `"withdrawn"`, `"expired"`) do
+ * not consume chat-message attestations.
+ */
+function isChatAttestableAskStatus(status: unknown): boolean {
+	return status === "open" || status === "timed_out";
+}
+
+/** Whether a frontend snapshot or partial `changes` object carries an attestable ask. */
+function frontendHasOpenAsk(state: unknown): boolean {
+	const obj = record(state);
+	if (!obj) return false;
+	if (typeof obj.asks_open === "number" && obj.asks_open > 0) return true;
+	if (Array.isArray(obj.asks)) {
+		for (const raw of obj.asks) {
+			if (isChatAttestableAskStatus(record(raw)?.status)) return true;
+		}
+	}
+	if (record(obj.pending_gate)?.kind === "ask") return true;
+	if (Array.isArray(obj.pending_gates)) {
+		for (const raw of obj.pending_gates) {
+			if (record(raw)?.kind === "ask") return true;
+		}
+	}
+	return false;
+}
+
+/** Quick substring check so irrelevant SSE updates skip `JSON.parse` entirely. */
+function rawMentionsAskFields(data: string): boolean {
+	return (
+		data.includes('"asks_open"') ||
+		data.includes('"asks"') ||
+		data.includes('"pending_gate"') ||
+		data.includes('"pending_gates"')
+	);
+}
+
+/**
+ * Main-process fail-safe tracker of which sessions may currently have an open
+ * ask that could consume an `operator_message_attest` proof
+ * (`ask_withdraw(reason="answered_in_chat")`).
+ *
+ * WHY THIS EXISTS. `operator_message_attest` only applies to an already-open
+ * ask (`at_ms >= created_at` on core), yet dialing `<sid>.sock` on an ordinary
+ * chat message triggers a cold nested macOS code-signature verification on the
+ * exact runtime handling `POST /messages` (measured 0.9-7.3 s `admit_ms`
+ * stalls). Gating the dial to sessions that may have an open ask removes that
+ * cold-socket contention on >95% of messages while preserving 100% attestation
+ * coverage whenever an ask is open or could have just opened.
+ *
+ * FAIL-SAFE CONTRACT. `shouldAttest(sessionId)` returns `false` ONLY when ALL
+ * of the following hold simultaneously:
+ *   1. The machine-wide desktop feed is currently connected;
+ *   2. Main holds an authoritative `asks.list` snapshot taken under that live
+ *      feed (or confirmed empty at feed `open`) within `snapshotMaxAgeMs`;
+ *   3. No `notifications` feed frame with `waiting_count > 0` is still waiting
+ *      for its triggered `asks.list` reconciliation; and
+ *   4. `sessionId` is NOT in the open-ask set (populated from `asks.list`,
+ *      desktop feed `session_status`/`notification`/`open` frames, and live
+ *      per-session SSE `snapshot`/`frontend.replace`/`frontend.update`/
+ *      `notification` frames).
+ *
+ * Live SSE signals are monotonic-add (never prematurely clearing an open ask on
+ * a partial delta); only an authoritative `asks.list` whose `snapshotVersion`
+ * was not overtaken mid-flight replaces the open-ask set.
+ */
+export class OpenAskTracker {
+	private readonly now: () => number;
+	private readonly snapshotMaxAgeMs: number;
+	private readonly onSessionOpenAsk?: (sessionId: string) => void;
+	private feedConnected = false;
+	private hasSnapshot = false;
+	private snapshotAt = 0;
+	private snapshotTakenWhileConnected = false;
+	private unresolvedNotifications = false;
+	private lastFeedEpoch: string | null = null;
+	private version = 0;
+	private readonly openSessions = new Set<string>();
+
+	constructor(options: OpenAskTrackerOptions = {}) {
+		this.now = options.now ?? (() => performance.now());
+		this.snapshotMaxAgeMs =
+			options.snapshotMaxAgeMs ?? OPEN_ASK_SNAPSHOT_MAX_AGE_MS;
+		this.onSessionOpenAsk = options.onSessionOpenAsk;
+	}
+
+	/**
+	 * Monotonic mutation version, captured right before dispatching `asks.list`
+	 * so an in-flight response that started before a newer live SSE ask event or
+	 * feed reset cannot overwrite the newer state when it lands.
+	 */
+	get snapshotVersion(): number {
+		return this.version;
+	}
+
+	/** Clear all authority state on backend restart / rotation (fail safe). */
+	reset(): void {
+		this.version += 1;
+		this.feedConnected = false;
+		this.hasSnapshot = false;
+		this.snapshotAt = 0;
+		this.snapshotTakenWhileConnected = false;
+		this.unresolvedNotifications = false;
+		this.lastFeedEpoch = null;
+		this.openSessions.clear();
+	}
+
+	/** Mirror `DesktopFeedRelay` liveness; disconnecting drops the baseline. */
+	setFeedConnected(connected: boolean): void {
+		if (this.feedConnected === connected) return;
+		this.feedConnected = connected;
+		if (!connected) {
+			this.version += 1;
+			this.hasSnapshot = false;
+			this.snapshotAt = 0;
+			this.snapshotTakenWhileConnected = false;
+			this.unresolvedNotifications = false;
+			this.openSessions.clear();
+		}
+	}
+
+	/** Observe an `asks.list` HTTP response relayed through main. */
+	observeAsksListResponse(
+		response: DesktopResponse,
+		startedVersion?: number,
+	): void {
+		if (response.status !== 200) {
+			this.invalidateSnapshot();
+			return;
+		}
+		const asks = (response.body as { result?: { asks?: unknown } } | null)
+			?.result?.asks;
+		this.observeAsksList(asks, startedVersion);
+	}
+
+	/** Observe an `asks.list` failure (network/abort/exception) -> fail safe. */
+	observeAsksListFailure(): void {
+		this.invalidateSnapshot();
+	}
+
+	/** Observe the `result.asks` array from a 200 `asks.list` response. */
+	observeAsksList(asks: unknown, startedVersion?: number): void {
+		if (!Array.isArray(asks)) {
+			this.invalidateSnapshot();
+			return;
+		}
+		const nextOpen = new Set<string>();
+		for (const raw of asks) {
+			const row = record(raw);
+			const sessionId = str(row?.session_id);
+			if (isChatAttestableAskStatus(row?.status) && sessionId)
+				nextOpen.add(sessionId);
+		}
+		const matchesVersion =
+			startedVersion === undefined || startedVersion === this.version;
+		if (matchesVersion) {
+			this.openSessions.clear();
+			for (const sessionId of nextOpen) this.openSessions.add(sessionId);
+			this.hasSnapshot = true;
+			this.snapshotAt = this.now();
+			this.snapshotTakenWhileConnected = this.feedConnected;
+			this.unresolvedNotifications = false;
+			return;
+		}
+		// A live SSE ask event or feed reset happened while this read was in
+		// flight: preserve newer state and only union any open asks we did see.
+		for (const sessionId of nextOpen) this.openSessions.add(sessionId);
+	}
+
+	/** Observe one parsed machine-wide `DesktopFeedFrame`. */
+	observeFeedFrame(frame: DesktopFeedFrame): void {
+		if (frame.type === "open") {
+			if (this.lastFeedEpoch !== null && frame.epoch !== this.lastFeedEpoch) {
+				this.invalidateSnapshot();
+			}
+			this.lastFeedEpoch = frame.epoch;
+			const statuses = frame.payload.attention_status;
+			if (statuses && typeof statuses === "object") {
+				for (const [identity, status] of Object.entries(statuses)) {
+					if (status?.code !== "answer") continue;
+					const sessionId = identity.startsWith("session/")
+						? identity.slice(8)
+						: identity;
+					if (sessionId) this.markSessionOpenAsk(sessionId);
+				}
+			}
+			if (frame.payload.notifications === null) {
+				// Inbox/asks store unreadable on backend: fail safe.
+				this.invalidateSnapshot();
+			} else if (frame.payload.notifications !== undefined) {
+				const waiting = frame.payload.notifications.waiting_count;
+				if (typeof waiting !== "number" || waiting > 0) {
+					this.unresolvedNotifications = true;
+					this.version += 1;
+				} else if (
+					waiting === 0 &&
+					this.hasSnapshot &&
+					!this.snapshotTakenWhileConnected &&
+					this.openSessions.size === 0 &&
+					this.feedConnected &&
+					this.now() - this.snapshotAt <= this.snapshotMaxAgeMs
+				) {
+					// Initial startup race where `asks.list` returned empty right before
+					// the feed connected and `open` confirms zero waiting asks on disk.
+					this.snapshotTakenWhileConnected = true;
+					this.snapshotAt = this.now();
+				}
+			}
+			return;
+		}
+		if (frame.type === "gap") {
+			this.invalidateSnapshot();
+			return;
+		}
+		if (frame.type === "session_status") {
+			if (
+				frame.payload?.code === "answer" &&
+				typeof frame.session_id === "string" &&
+				frame.session_id.length > 0
+			) {
+				this.markSessionOpenAsk(frame.session_id);
+			}
+			return;
+		}
+		if (frame.type === "notification") {
+			if (
+				frame.payload?.kind === "ask" &&
+				typeof frame.session_id === "string" &&
+				frame.session_id.length > 0
+			) {
+				this.markSessionOpenAsk(frame.session_id);
+			}
+			return;
+		}
+		if (frame.type === "notifications") {
+			// `waiting_count` is the fleet count of open asks, without session ids.
+			// Whenever it is non-zero (or invalid), fail safe until the renderer's
+			// `useQueuedAskAttention` refetch of `asks.list` resolves which sessions.
+			const waiting = frame.payload?.waiting_count;
+			if (typeof waiting !== "number" || waiting > 0) {
+				this.unresolvedNotifications = true;
+				this.version += 1;
+			}
+		}
+	}
+
+	/**
+	 * Fast-path observer for raw per-session SSE frames (`observeStream`).
+	 * Avoids `JSON.parse` on high-frequency non-ask frames and on multi-megabyte
+	 * `snapshot` `history.entries` payloads.
+	 */
+	observeStreamRaw(sessionId: string, data: string): void {
+		if (!sessionId || !data) return;
+		try {
+			const frameType = detectTopLevelFrameType(data);
+			if (frameType !== null) {
+				if (
+					frameType === "heartbeat" ||
+					frameType === "open" ||
+					frameType === "gap" ||
+					frameType === "event" ||
+					frameType === "aside_delta" ||
+					frameType === "attention" ||
+					frameType.startsWith("admission.")
+				) {
+					return;
+				}
+				if (frameType === "snapshot" || frameType === "frontend.replace") {
+					if (data.length > FAST_SNAPSHOT_PARSE_BYTES) {
+						const slice = extractSnapshotFrontendSlice(data);
+						if (slice === null) {
+							// Oversized or unexpected layout: fail safe for this session.
+							this.markSessionOpenAsk(sessionId);
+							return;
+						}
+						if (!rawMentionsAskFields(slice)) return;
+						const frontend = JSON.parse(slice) as { snapshot?: unknown };
+						if (frontendHasOpenAsk(frontend?.snapshot)) {
+							this.markSessionOpenAsk(sessionId);
+						}
+						return;
+					}
+					if (!rawMentionsAskFields(data)) return;
+					const parsed = JSON.parse(data) as {
+						payload?: { frontend?: { snapshot?: unknown } };
+					};
+					if (frontendHasOpenAsk(parsed?.payload?.frontend?.snapshot)) {
+						this.markSessionOpenAsk(sessionId);
+					}
+					return;
+				}
+				if (frameType === "frontend.update") {
+					if (!rawMentionsAskFields(data)) return;
+					const parsed = JSON.parse(data) as {
+						payload?: { changes?: unknown };
+					};
+					if (frontendHasOpenAsk(parsed?.payload?.changes)) {
+						this.markSessionOpenAsk(sessionId);
+					}
+					return;
+				}
+				if (frameType === "notification") {
+					if (!data.includes('"ask"')) return;
+					const parsed = JSON.parse(data) as {
+						payload?: { kind?: unknown };
+					};
+					if (parsed?.payload?.kind === "ask") {
+						this.markSessionOpenAsk(sessionId);
+					}
+					return;
+				}
+				return;
+			}
+			// Escaped or unusual envelope: fall back safely without parsing multi-MB history.
+			if (data.length > FAST_SNAPSHOT_PARSE_BYTES) {
+				if (rawMentionsAskFields(data)) this.markSessionOpenAsk(sessionId);
+				return;
+			}
+			if (!rawMentionsAskFields(data) && !data.includes('"ask"')) return;
+			const parsed = JSON.parse(data) as {
+				type?: unknown;
+				payload?: {
+					kind?: unknown;
+					changes?: unknown;
+					frontend?: { snapshot?: unknown };
+				};
+			};
+			if (
+				(parsed?.type === "snapshot" || parsed?.type === "frontend.replace") &&
+				frontendHasOpenAsk(parsed.payload?.frontend?.snapshot)
+			) {
+				this.markSessionOpenAsk(sessionId);
+			} else if (
+				parsed?.type === "frontend.update" &&
+				frontendHasOpenAsk(parsed.payload?.changes)
+			) {
+				this.markSessionOpenAsk(sessionId);
+			} else if (
+				parsed?.type === "notification" &&
+				parsed.payload?.kind === "ask"
+			) {
+				this.markSessionOpenAsk(sessionId);
+			}
+		} catch {
+			// A malformed frame must never disrupt the stream relay.
+		}
+	}
+
+	/** Record that `sessionId` has an open ask right now and warm its listener. */
+	markSessionOpenAsk(sessionId: string): void {
+		if (!sessionId) return;
+		this.version += 1;
+		this.openSessions.add(sessionId);
+		try {
+			this.onSessionOpenAsk?.(sessionId);
+		} catch {
+			// Warming is best-effort and must never break frame observation.
+		}
+	}
+
+	/**
+	 * Whether main should dial `<sessionId>.sock` for `operator_message_attest`.
+	 * Returns `true` (fail-safe) unless a live desktop feed AND a fresh,
+	 * resolved `asks.list` snapshot prove `sessionId` has no open ask.
+	 */
+	shouldAttest(sessionId: string): boolean {
+		if (!sessionId) return true;
+		if (!this.feedConnected) return true;
+		if (!this.hasSnapshot || !this.snapshotTakenWhileConnected) return true;
+		if (this.unresolvedNotifications) return true;
+		if (this.now() - this.snapshotAt > this.snapshotMaxAgeMs) return true;
+		return this.openSessions.has(sessionId);
+	}
+
+	private invalidateSnapshot(): void {
+		this.version += 1;
+		this.hasSnapshot = false;
+		this.snapshotAt = 0;
+		this.snapshotTakenWhileConnected = false;
 	}
 }
