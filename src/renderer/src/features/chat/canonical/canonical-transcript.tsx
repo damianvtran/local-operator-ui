@@ -2345,7 +2345,8 @@ const AssistantRow = memo(function AssistantRow({
 }: {
 	record: Extract<TranscriptRecord, { kind: "assistant" }>;
 	scope: AttachmentScope | null;
-	localImages: boolean;
+	/** null while the catalogue has not placed this conversation. */
+	localImages: boolean | null;
 	isSmallView: boolean;
 	revealOnMount: boolean;
 	animateStream: boolean;
@@ -2681,8 +2682,8 @@ const AssistantRow = memo(function AssistantRow({
 						pendingInlineUi={
 							record.streaming || record.inferredTurnEnd !== undefined
 						}
-						localImages={localImages && !record.streaming}
-						bridgeMentions={localImages && !record.truncated}
+						localImages={localImages === true && !record.streaming}
+						bridgeMentions={localImages === true && !record.truncated}
 						linkify={!record.streaming}
 						inserts={inserts}
 						// A new message's identity for the link evidence's one re-check,
@@ -4931,8 +4932,9 @@ const TranscriptRow = memo(function TranscriptRow({
 				<AssistantRow
 					record={record}
 					scope={scope}
-					// An absent placement is not proof this machine owns the path.
-					localImages={placementKnown && !remote}
+					// History can paint before placement. Neither unknown nor remote
+					// grants a local read, but only remote is a settled refusal.
+					localImages={placementKnown ? !remote : null}
 					isSmallView={isSmallView}
 					revealOnMount={enter}
 					animateStream={animateStream}

@@ -105,7 +105,7 @@ export const InlineUiHost = memo(function InlineUiHost({
 	value,
 	slot,
 	localImages,
-}: { value: InlineUi; slot?: string; localImages?: boolean }) {
+}: { value: InlineUi; slot?: string; localImages?: boolean | null }) {
 	switch (value.type) {
 		case "bar":
 		case "line":

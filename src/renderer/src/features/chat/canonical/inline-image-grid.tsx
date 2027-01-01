@@ -1,5 +1,6 @@
 import { ImageLightbox } from "@shared/components/common/image-lightbox";
 import {
+	type FileBlobState,
 	previewFailureReason,
 	useFileBlobUrl,
 } from "@shared/hooks/use-file-blob-url";
@@ -13,6 +14,7 @@ import {
 import { cn } from "@shared/lib/utils";
 import { ImageOff } from "lucide-react";
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
+import { desktopRequestDeadlineMs } from "../../../../../shared/desktop-contract";
 import {
 	AttachmentFrame,
 	AttachmentPlaceholderFill,
@@ -34,8 +36,8 @@ import type {
  * decoded bytes inside it (`object-contain`), so neither decode nor aspect
  * differences ever push a neighbouring tile or caption.
  *
- * WHOSE DISK THE BYTES COME FROM. `localImages` is the row's placement-known
- * local-session flag — the same authority `MarkdownRenderer` uses for a local
+ * WHOSE DISK THE BYTES COME FROM. Only a confirmed local placement allows a
+ * read — the same authority `MarkdownRenderer` uses for a local
  * Markdown image's `read-file-bytes` IPC read. On a peer/remote session a bare
  * path names a file on ANOTHER machine's disk, so we never read it off this
  * device (an identical local path could paint an unrelated file); those tiles
@@ -79,6 +81,7 @@ type TileViewProps = {
 	index: number;
 	state: ItemLoadState;
 	onOpen: (index: number) => void;
+	onDecodeFailure?: (url: string) => void;
 	buttonRef: (node: HTMLButtonElement | null) => void;
 };
 
@@ -87,6 +90,7 @@ function GridTileView({
 	index,
 	state,
 	onOpen,
+	onDecodeFailure,
 	buttonRef,
 }: TileViewProps) {
 	useI18nLocale();
@@ -95,10 +99,8 @@ function GridTileView({
 	   title and the expand button's accessible name are plain text. */
 	const plainCaption = inlinePlainText(caption);
 	const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
-	const [failedUrl, setFailedUrl] = useState<string | null>(null);
 	const url = state.status === "ready" ? state.url : null;
-	const failed = url !== null && failedUrl === url;
-	const showImage = url !== null && !failed;
+	const showImage = url !== null;
 	const decoding = showImage && loadedUrl !== url;
 	const reason = state.reason ?? t("ui.common.errors.file_unreadable");
 
@@ -142,6 +144,7 @@ function GridTileView({
 				<button
 					ref={buttonRef}
 					type="button"
+					disabled={!showImage}
 					aria-label={t("ui.chat.attachments.expand_aria", {
 						name: plainCaption,
 					})}
@@ -163,7 +166,7 @@ function GridTileView({
 								draggable={false}
 								className="h-full w-full object-contain"
 								onLoad={() => setLoadedUrl(url)}
-								onError={() => setFailedUrl(url)}
+								onError={() => onDecodeFailure?.(url)}
 							/>
 						) : null}
 						{decoding ? <AttachmentPlaceholderFill /> : null}
@@ -198,14 +201,29 @@ const LocalGridTile = memo(function LocalGridTile({
 	...rest
 }: InnerTileProps) {
 	useI18nLocale();
+	// A dropped IPC invocation or a URL lost before decode gets one fresh
+	// read, owned by this tile. Main's answered refusals are always final.
+	// Keep the first failed result pending until the hook replaces it, including
+	// the render between changing the cache key and running its read effect.
+	const [retried, setRetried] = useState<FileBlobState | null>(null);
+	const [failedUrl, setFailedUrl] = useState<string | null>(null);
 	const blob = useFileBlobUrl(src, {
 		mimeType: mimeTypeForPath(src),
 		heifPreview: "viewer",
+		cachePolicy: retried ? "reload" : "reuse",
 	});
-	const url = blob.status === "ready" ? blob.url : null;
+	const failed = blob.status === "ready" && failedUrl === blob.url;
+	const retryable =
+		failed || (blob.status === "unavailable" && blob.interrupted);
+	useEffect(() => {
+		if (retried || !retryable) return;
+		const frame = requestAnimationFrame(() => setRetried(blob));
+		return () => cancelAnimationFrame(frame);
+	}, [blob, retried, retryable]);
+	const url = blob.status === "ready" && !failed ? blob.url : null;
 	const status: LoadStatus = url
 		? "ready"
-		: blob.status === "loading"
+		: blob.status === "loading" || (retryable && (!retried || retried === blob))
 			? "loading"
 			: "unavailable";
 	const reason =
@@ -225,39 +243,51 @@ const LocalGridTile = memo(function LocalGridTile({
 		<GridTileView
 			{...rest}
 			item={item}
+			onDecodeFailure={setFailedUrl}
 			state={{ status, url: url ?? null, reason }}
 		/>
 	);
 });
 
-const RemoteGridTile = memo(function RemoteGridTile({
-	src,
-	onState,
-	...rest
-}: InnerTileProps) {
-	useI18nLocale();
-	const reason = t("ui.common.errors.file_unreadable");
+// History may precede the sessions list. Reserve the same wells without
+// mounting a file reader. A catalogue that never answers must not leave a
+// perpetual shimmer; a later placement still replaces this state immediately.
+function useUnplacedState(localImages: boolean | null): ItemLoadState {
+	const [expired, setExpired] = useState(false);
 	useEffect(() => {
-		onState(src, { status: "unavailable", url: null, reason });
-	}, [src, reason, onState]);
-	return (
-		<GridTileView
-			{...rest}
-			state={{ status: "unavailable", url: null, reason }}
-		/>
-	);
-});
+		if (localImages !== null) {
+			setExpired(false);
+			return;
+		}
+		const timer = setTimeout(
+			() => setExpired(true),
+			desktopRequestDeadlineMs("sessions.list"),
+		);
+		return () => clearTimeout(timer);
+	}, [localImages]);
+	if (localImages === null && !expired)
+		return { status: "loading", url: null, reason: null };
+	return {
+		status: "unavailable",
+		url: null,
+		reason:
+			localImages === null
+				? t("ui.teamBridge.attachments.unavailable")
+				: t("ui.common.errors.file_unreadable"),
+	};
+}
 
 export const InlineImageGrid = memo(function InlineImageGrid({
 	value,
 	localImages = true,
 }: {
 	value: InlineImageGridValue;
-	/** True only when the placement's paths live on this device's disk. */
-	localImages?: boolean;
+	/** True for local, false for remote, null until placement arrives. */
+	localImages?: boolean | null;
 }) {
 	useI18nLocale();
 	const titleId = useId();
+	const unplaced = useUnplacedState(localImages);
 	const [states, setStates] = useState<Readonly<Record<string, ItemLoadState>>>(
 		{},
 	);
@@ -282,6 +312,11 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 	const selectedState = selectedItem ? states[selectedItem.src] : undefined;
 	const selectedUrl =
 		selectedState?.status === "ready" ? selectedState.url : null;
+	// Losing local authority unmounts all readers, including the viewer. A
+	// later local placement must not reopen it on a now-revoked object URL.
+	useEffect(() => {
+		if (!localImages && open) setOpen(false);
+	}, [localImages, open]);
 	const selectedPending =
 		!selectedUrl && selectedState?.status !== "unavailable";
 
@@ -366,12 +401,11 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 								}}
 							/>
 						) : (
-							<RemoteGridTile
+							<GridTileView
 								key={`${index}:${item.src}`}
 								item={item}
 								index={index}
-								src={item.src}
-								onState={handleState}
+								state={unplaced}
 								onOpen={handleOpen}
 								buttonRef={(node) => {
 									buttonRefs.current[index] = node;
@@ -381,7 +415,7 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 					)}
 				</div>
 			</div>
-			{hasOpened ? (
+			{localImages && hasOpened ? (
 				<ImageLightbox
 					open={open}
 					onOpenChange={setOpen}
