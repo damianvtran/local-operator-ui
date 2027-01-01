@@ -145,6 +145,10 @@ import {
 	cloudTargetIsCloud,
 } from "../../features/remote-compute/cloud-compute-model";
 import {
+	type CloudPreparation,
+	sendPreparedPrompt,
+} from "../../features/remote-compute/cloud-prepare";
+import {
 	clearQueuedCloudUploads,
 	cloudUploadItems,
 	fileToBase64,
@@ -990,6 +994,7 @@ export type ChatDraft = {
 	peer?: string;
 	/** Radient Cloud target on an unborn draft. Mutually exclusive with `peer`. */
 	computeTarget?: CloudComputeTarget | null;
+	cloudPreparation?: CloudPreparation;
 	cloudRepoUrl?: string;
 	cloudRepoBranch?: string;
 	/**
@@ -4184,10 +4189,28 @@ export async function admitChatDraft(
 			store.cloudAccessGeneration !==
 				useCanonicalSessionsStore.getState().cloudAccessGeneration);
 	if (staleCloudSend()) return null;
+	// A prepared prompt is already an admission, not a cloud create or a
+	// wake-capable steer. Keep the editor untouched until we have its exact ACK.
+	const paid = previous?.cloudPreparation;
+	if (
+		paid &&
+		(target ||
+			beforeAdmission ||
+			input.attachments.length ||
+			input.images.length ||
+			input.files?.length ||
+			input.delivery ||
+			input.mode !== "prompt" ||
+			input.inputPath)
+	)
+		return null;
+	const prepared = paid ? await sendPreparedPrompt(paid, input.text) : null;
+	if (paid && (!prepared || staleCloudSend())) return null;
 	// A price check isn't a send. Leave the editor and its attachments intact,
 	// without a pending echo, request id or retry that could run when rates land.
 	// The draft shelf owns both the current rate and its read-only retry.
 	if (
+		!prepared &&
 		!target &&
 		previous?.computeTarget?.kind === "cloud" &&
 		!cloudModeDisplayRate(
@@ -4196,11 +4219,8 @@ export async function admitChatDraft(
 		)
 	)
 		return null;
-	// Normalized once, here, and used for the guard, the stored claim and the
-	// wire alike - see `normalizeSendText`. Comparing or sending `input.text`
-	// anywhere below would reopen the gap between what the guard enforces and
-	// what the composer says about it.
-	const text = normalizeSendText(input.text);
+	// Ordinary messages normalize once here. Prepared retries are byte-bound.
+	const text = prepared ? input.text : normalizeSendText(input.text);
 	// Guard against accidental duplicate submission of an early-admitted message
 	// whose background HTTP confirmation has not settled yet, while allowing a
 	// different follow-up message immediately on the unlocked composer.
@@ -4322,9 +4342,10 @@ export async function admitChatDraft(
 	 * re-minting it here would key the echo to one UUID and the request to another.
 	 */
 	const admissionRequestId =
-		previous?.submittedText === undefined || replay
+		prepared?.command_id ??
+		(previous?.submittedText === undefined || replay
 			? (previous?.admissionRequestId ?? crypto.randomUUID())
-			: crypto.randomUUID();
+			: crypto.randomUUID());
 	/*
 	 * ONE PRESS, ONE ANCHOR (agent review round 2, R2-5): the same number goes on
 	 * the draft row (the panes' read) and on the registry entry painted below
@@ -4465,12 +4486,21 @@ export async function admitChatDraft(
 				// derives the session title from its prompt. Sending a separate steer
 				// races runner bootstrap (and would execute the prompt twice). Staged
 				// files are the exception: they must be present before dispatch.
-				admittedOnCreate = peekQueuedCloudUploads(key).length === 0;
-				id = await createCloudSessionForDraft(
-					draft,
-					text,
-					admittedOnCreate ? admissionRequestId : undefined,
-				);
+				admittedOnCreate =
+					!!prepared || peekQueuedCloudUploads(key).length === 0;
+				id = prepared
+					? attachCloudSession(
+							draft,
+							text,
+							prepared.session_id,
+							prepared,
+							store.cloudAccessGeneration,
+						)
+					: await createCloudSessionForDraft(
+							draft,
+							text,
+							admittedOnCreate ? admissionRequestId : undefined,
+						);
 				if (staleCloudSend()) return null;
 				if (admittedOnCreate && cloudSteer) cloudSteer.phase = "accepted";
 			} else {
@@ -7800,6 +7830,27 @@ export function resetCloudAccess(
 		delete drafts[key];
 		lastAdmissionSeam.delete(key);
 	}
+	// Undo is another owner of private drafts. Dropping the active row alone
+	// would allow a subsequent sign-in to restore its proof and composer text.
+	let draftsUndo = state.draftsUndo;
+	if (
+		draftsUndo?.keys.some((key) => draftsUndo?.drafts[key]?.cloudPreparation)
+	) {
+		const { drafts: removed, composer, at } = draftsUndo;
+		const keys = draftsUndo.keys.filter(
+			(key) => !removed[key]?.cloudPreparation,
+		);
+		draftsUndo = keys.length
+			? {
+					at,
+					keys,
+					drafts: Object.fromEntries(keys.map((k) => [k, removed[k]])),
+					composer: Object.fromEntries(
+						keys.filter((k) => composer[k]).map((k) => [k, composer[k]]),
+					),
+				}
+			: null;
+	}
 	clearQueuedCloudUploads(null);
 	for (const id of cloudUploadAdmissions.keys()) cancelCloudUploadAdmission(id);
 	discardPendingSends({ cloud: true });
@@ -7820,6 +7871,7 @@ export function resetCloudAccess(
 		cloudCatalogueDedicated: false,
 		cloudAccessGeneration: state.cloudAccessGeneration + 1,
 		cloudRefusals: {},
+		draftsUndo,
 		drafts,
 		firstSends: Object.fromEntries(
 			Object.entries(state.firstSends).filter(
@@ -8071,6 +8123,18 @@ async function createCloudSessionForDraft(
 			code: "cloud_create_missing_session",
 		});
 	}
+	return attachCloudSession(draft, text, rawSid, createBody, generation);
+}
+
+function attachCloudSession(
+	draft: ChatDraft,
+	text: string,
+	rawSid: string,
+	createBody: Record<string, unknown>,
+	generation: number,
+) {
+	const mode = draft.computeTarget?.mode;
+	if (!mode) return undefined;
 	const fallbackSummary: CloudSessionSummary = {
 		sessionId: rawSid,
 		canonicalId: cloudCanonicalSessionId(rawSid),
@@ -8143,6 +8207,7 @@ function canRetargetDraft(
 			draft.pending ||
 			draft.earlyAdmitted ||
 			draft.admissionAttempted ||
+			draft.cloudPreparation ||
 			input?.inFlight ||
 			input?.volatilePendingText
 		)
@@ -8968,6 +9033,9 @@ function partializeCanonicalSessions(
 					pending: false,
 					earlyAdmitted: undefined,
 					warmId: undefined,
+					...(draft.cloudPreparation
+						? { cloudPreparation: { phase: "lost" as const } }
+						: {}),
 					// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
 					// before `quotaSafePersistStorage` calls `JSON.stringify`, while
 					// preserving lightweight `digest` image refs and disk file paths.
@@ -10219,7 +10287,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					// unchanged value is not a change, and the create id is re-minted only
 					// while no session exists (a different body is a different request).
 					const present = state.drafts[key];
-					if (!present) return {};
+					if (!present || present.cloudPreparation) return {};
 					if ((present.temporary === true) === temporary) return {};
 					return {
 						drafts: {
@@ -10290,7 +10358,20 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					const drafts = { ...state.drafts };
 					for (const [key, entry] of Object.entries(offer.drafts)) {
 						if (key in drafts) continue;
-						drafts[key] = entry;
+						const paid = entry.cloudPreparation;
+						// A response may have landed while the row was discarded. Only the
+						// same guarded request can reconcile it; Undo itself sends nothing.
+						if (paid?.phase === "reserving")
+							drafts[key] = {
+								...entry,
+								cloudPreparation: { ...paid, phase: "reserve_unknown" },
+							};
+						else if (paid?.phase === "sending")
+							drafts[key] = {
+								...entry,
+								cloudPreparation: { ...paid, phase: "send_unknown" },
+							};
+						else drafts[key] = entry;
 					}
 					/*
 					 * THE COMPOSER SIDE GOES BACK THROUGH ITS OWN STORE'S DOOR (`restoreRow`),
@@ -11626,6 +11707,22 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						patch.createRequestId !== undefined &&
 						patch.admissionRequestId !== undefined;
 					if (!present && !complete) return {};
+					// A settings menu opened before confirmation cannot change a paid target.
+					if (
+						present?.cloudPreparation &&
+						!complete &&
+						[
+							"model",
+							"peer",
+							"computeTarget",
+							"cloudRepoUrl",
+							"cloudRepoBranch",
+							"target",
+							"temporary",
+							"createRequestId",
+						].some((field) => field in patch)
+					)
+						return {};
 					const draft = { ...present, ...patch };
 					// `errorUpdating` describes `error`: clearing the sentence without
 					// naming provenance must never leave its update flag attached.
@@ -11671,7 +11768,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			setDraftPeer: (key, peer) =>
 				set((state) => {
 					const present = state.drafts[key];
-					if (!present) return {};
+					if (!present || present.cloudPreparation) return {};
 					const next = peer ?? undefined;
 					// Picking a peer OR local ("this device") clears any cloud target:
 					// `peer` and `computeTarget` are mutually exclusive on a draft.
@@ -11699,7 +11796,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const nextTarget = target ?? null;
 				const state = get();
 				const present = state.drafts[key];
-				if (!present) return;
+				if (!present || present.cloudPreparation) return;
 				state.updateDraft(key, {
 					computeTarget: nextTarget,
 					...(nextTarget?.kind === "cloud"
@@ -11751,7 +11848,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * (the same rule `updateDraft` states for a partial patch).
 					 */
 					const present = state.drafts[key];
-					if (!present) return {};
+					if (!present || present.cloudPreparation) return {};
 					// Re-selecting the identical model/effort/fast_mode must not rotate
 					// request keys or drop an already-warmed runtime (`setDraftPeer`
 					// enforces the same invariant directly above).

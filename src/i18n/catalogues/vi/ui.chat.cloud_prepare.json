@@ -1,0 +1,22 @@
+{
+	"ui.chat.cloud_prepare.account": "Tài khoản: {account}",
+	"ui.chat.cloud_prepare.confirm": "Khởi chạy hoặc dùng lại bản nháp tính phí",
+	"ui.chat.cloud_prepare.hold": "Radient có thể tạm giữ một khoản trong số dư của bạn, tối đa bằng chi phí cho 2 giờ tính toán. Tạm giữ tiền không phải là thu phí.",
+	"ui.chat.cloud_prepare.idle": "Bản nháp chưa dùng sẽ hết hạn 5 phút sau khi quá trình tải xuống bắt đầu. Sau khi bạn nhấn “Gửi”, bộ đếm thời gian chờ {minutes} phút khi không hoạt động có thể bắt đầu đếm lại dù bạn không thao tác gì.",
+	"ui.chat.cloud_prepare.lost": "Không thể xác minh bản nháp tính phí này. Bạn có thể bị tính phí. Kiểm tra các phiên đám mây trước khi bắt đầu lại.",
+	"ui.chat.cloud_prepare.menu": "Chuẩn bị đám mây…",
+	"ui.chat.cloud_prepare.preparing": "Đang chuẩn bị đám mây · Bạn có thể gửi tin nhắn ngay",
+	"ui.chat.cloud_prepare.rate": "{mode} · {rate} USD/giờ",
+	"ui.chat.cloud_prepare.ready": "Máy trên đám mây đang chạy · Gửi tin nhắn đầu tiên",
+	"ui.chat.cloud_prepare.requirements": "Chọn một mô hình văn bản cụ thể của Radient Pass và giữ nguyên các thiết lập mặc định. Dùng bản nháp mới chỉ có văn bản, không kèm kho lưu trữ hay tệp đính kèm.",
+	"ui.chat.cloud_prepare.reserve_unknown": "Chưa xác nhận được việc khởi chạy. Bạn có thể bị tính phí. Kiểm tra các phiên đám mây hoặc thử lại với cùng yêu cầu.",
+	"ui.chat.cloud_prepare.reserving": "Đang yêu cầu bản nháp tính phí…",
+	"ui.chat.cloud_prepare.send_unknown": "Chưa xác nhận được việc gửi tin nhắn. Bạn có thể bị tính phí. Kiểm tra các phiên đám mây hoặc gửi lại nguyên văn nội dung trước đó.",
+	"ui.chat.cloud_prepare.sending": "Đang gửi đến bản nháp tính phí…",
+	"ui.chat.cloud_prepare.settlement": "Số tiền cuối cùng phụ thuộc vào nhóm tài nguyên tính toán thực tế được dùng và đơn giá tại thời điểm quyết toán. Không có yêu cầu chuyển sang phương án dự phòng.",
+	"ui.chat.cloud_prepare.stale": "Bản nháp đã hết hạn hoặc yêu cầu không còn khớp. Bạn vẫn có thể bị tính phí. Kiểm tra các phiên đám mây trước khi bắt đầu lại.",
+	"ui.chat.cloud_prepare.terms": "Phí được tính từ lúc máy trên đám mây bắt đầu tải xuống dữ liệu để thiết lập cho đến khi máy dừng, ngay cả khi bạn không gửi tin nhắn nào. Mỗi lần khởi chạy tính phí tối thiểu 1 phút. Phí sử dụng mô hình được tính riêng.",
+	"ui.chat.cloud_prepare.text": "Chỉ dùng văn bản thuần túy, tối đa 32 KiB. Bỏ các tệp đính kèm, câu trả lời và lệnh đặc biệt.",
+	"ui.chat.cloud_prepare.title": "Chuẩn bị Radient Cloud trong lúc bạn soạn tin nhắn?",
+	"ui.chat.cloud_prepare.unavailable": "Không thể xác minh giá hoặc mô hình. Chưa gửi yêu cầu tạo bản nháp. Đóng hộp thoại rồi thử lại."
+}

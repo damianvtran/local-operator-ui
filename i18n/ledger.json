@@ -219342,6 +219342,534 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "96c603e4df576f36b429c0644d8573f07584546ee2bb17037bfe3349aea7c1bd",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean-with-findings",
+					"instance": "6e15c3d9b6c9-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-fr.json",
+					"receipt_sha256": "a0c43fbe31b00ea128d87260ac04d0c70f9222881c5263d7589bba230329d22c",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. C1 MINOR: name the machine explicitly at the end of billing in terms; accepted as a follow-up. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean-with-findings",
+					"instance": "1c2155e071dd-cloud-prepare-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-fr.json",
+					"receipt_sha256": "50567c3dfadb653fda264e583ac93162357b1357709ff9dfb007c82040b7623e",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. C1 MINOR deferred; see receipt. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "92abc040a0d55430fdaad2ce059d41e6ac5e028db8d05bbc040b63e00c6f58a5",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-es.json",
+					"receipt_sha256": "598a766e3749efcf0565b3f5eeb22619439edf3017a48adc0c8be973ff7ba298",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-es.json",
+					"receipt_sha256": "7e22101c4477344f8c407e90bf0d5e77cce36934021182470117f0e38539446f",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "719f9511d46aaadf6d035f6fec7915e8ac07fd00993a49d66c2133ff181ef946",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-zh-CN.json",
+					"receipt_sha256": "78b3e50f76c8cfec44208a33e7576ad146a64bba04c4787892e1434c6672d700",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-zh-CN.json",
+					"receipt_sha256": "404cfb5e00ecd493b06322fb2d6c4988abf48ff7933957daba7a882212807b63",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "174a9b3b10cb00984e4dcfc0d23709618c265bbb1f0ec7ca77735adfa4882eaa",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-ru.json",
+					"receipt_sha256": "bdf617ae5e154a47363ae75aaffd3015166881fa5eef5d738d0a36ace2f51d1e",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-ru.json",
+					"receipt_sha256": "0a31334a788219e0f9ed106554e304e2e6af44735eb8181d3c663d210d6c7cd4",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "ba48804186e0a6afd8933860443e4ac2b8831850d8db29efefa677a6d2d8d0ec",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean-with-findings",
+					"instance": "6e15c3d9b6c9-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-vi.json",
+					"receipt_sha256": "3afc4fca254d261b984eb91e3b332e55d563f11ff87329a46cc5bf6c8673f6eb",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. C2 NIT: use cài đặt for model settings in requirements; accepted as a follow-up. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-vi.json",
+					"receipt_sha256": "cdf1404a20f05dba7c06bf99353725cb23d991e8d9d65d524f0c168f69131497",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "e3a296822bc7164a32f8e0521248f12dfe004dc8e3aa651506e49a24f97c2848",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-ur.json",
+					"receipt_sha256": "afe10dcd769c0a38d888e67f03066f1da0dc57b0b909205fd8d95b25500467a8",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-ur.json",
+					"receipt_sha256": "983ff210e3e4d4d7d2783d9f58bf234cd9517c9d97794b565ee409ebc6f3194b",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "cecded694fe6aa5d9a01529d6fea3d5c020873fa5634c3b86acd46846d75297f",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-hi.json",
+					"receipt_sha256": "0f9e01e57b1b440f198ac24d59bbb8e8b88ff0baf2bb58f26e8136d27dfc1e7a",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-hi.json",
+					"receipt_sha256": "8134263cc447e504de6c5b77bf1cf05e26ebf3d3243ac236a7f7d200cd451858",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ar",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "0b59ef27deea2346b2abbfee7f37413d58e9a95d3259d4337c6568e0b93d80b5",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-ar",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-ar.json",
+					"receipt_sha256": "87550f34458c109a0c603631f481dc322a9331507a0da13bb2ceeed18a0670cb",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-ar",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-ar.json",
+					"receipt_sha256": "8a57c8310409db74ed52adf1e10c2af58ed4606e153772eeab06d79b0c5d8a7f",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ko",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "a5f384e6b0dcfc3f9da12e40516a44d6960f32d7c99ae8af40770757685812f9",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-ko",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-ko.json",
+					"receipt_sha256": "8a811fde13a629f56f3499385f12c67ea42bd3c92212543c61bb33ec40eebe6d",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean-with-findings",
+					"instance": "1c2155e071dd-cloud-prepare-ko",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-ko.json",
+					"receipt_sha256": "4d13124f3ce42c10fc9cbeb3fb20ee4e80ae13f75dd9b8a980c5ef46cec4bc4b",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. C2 MINOR deferred; see receipt. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "pt",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "4bcf92a56cee68e4d18f59948a8388be8e37f46170e73c79d28d090d46243181",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-pt",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-pt.json",
+					"receipt_sha256": "8f6228f39f9fa618ad7c72c1cae76465903e509d43401a5f9d49f14bee080b15",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-pt",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-pt.json",
+					"receipt_sha256": "51116019cf46b41b36902c6eacebc8784a0613988f62c1d25b9b377e55b902c9",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "uk",
+			"namespace": "ui.chat.cloud_prepare",
+			"source_sha256": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+			"target_sha256": "7d230af387b50171bddc49ffe84c78ddd452b23afbd40c3831175719220bfc9a",
+			"translator": {
+				"agent": "coder",
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "6e15c3d9b6c9-uk",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/6e15c3d9b6c9-uk.json",
+					"receipt_sha256": "fe8e1d30e6a87e5c62408fed68b0d59fabf39bc54b4d0f9b383928c44ee202a1",
+					"scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+					"note": "Primary translation audit; translator cfda8e30c525. No findings. Rendered QA separate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "1c2155e071dd-cloud-prepare-uk",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1c2155e071dd-cloud-prepare-uk.json",
+					"receipt_sha256": "2a3784447452a5913cff616c8316026c3f2f079fc53847de47ed52b4153a0a25",
+					"scope": "Independent second high-visibility language audit; all 20 ui.chat.cloud_prepare messages. No rendered or code sign-off.",
+					"note": "Billing, ambiguity, retry safety, terminology, ICU and text-level bidi. Rendered UI review separate."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

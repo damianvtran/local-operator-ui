@@ -39,6 +39,7 @@ const bundle = await build({
 			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudCapacity, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
 			'export { cloudRefusalView, cloudSessionBannerModel, uploadFailureBody, uploadItemStatusLabel, normalizePublicRepoUrl } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
 			'export { admitChatDraft, resetCloudAccess, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { supportsPreparation, quotePreparation, reservePreparation } from "./src/renderer/src/features/remote-compute/cloud-prepare";',
 			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
 			'export { useCloudCatalogueSync, cloudKeys, useCloudSessionDetail, useCloudSessionFiles, useCloudSwitchComputeMode, useCloudSessionPatch, useCloudSessionWake, useCloudSessionUpload, useCloudSessionStop } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
@@ -818,6 +819,270 @@ test("a list denial on the tail invalidates all private data before a same-accou
 	await client.refetchQueries({ queryKey: m.cloudKeys.sessions });
 	assert.ok(store.getState().cloudCatalogueEnabled);
 	assert.deepEqual(store.getState().cloudSummaries, {});
+});
+
+// Exercise paid preparation over the same desktop schema -> HTTP -> canonical
+// store path as ordinary Cloud. An unrecognized request fails the call ledger.
+function paidFixture(t, mode = "fast") {
+	const store = m.useCanonicalSessionsStore;
+	const original = store.getState();
+	const key = `draft:${crypto.randomUUID()}`;
+	const account_id = "account-fixture";
+	const model = {
+		provider: "radient",
+		model_id: "vendor/text",
+		reasoning_effort: null,
+	};
+	m.resetCloudAccess("fixture", true, account_id);
+	seedCloudDraft(key, { model, computeTarget: { kind: "cloud", mode } });
+	const price = "0.130290000001";
+	const capacity = (rate) =>
+		m.normalizeCloudCapacity({
+			funded: true,
+			compute_modes: [{ id: mode, ready: true, price_usd_per_hour: rate }],
+		});
+	store.setState({
+		activeDraftKey: key,
+		cloudCreateCapacity: capacity(price),
+		fetchSessions: async () => {},
+	});
+	const selection = { account_id, compute_mode: mode, model: model.model_id };
+	const session_id = "ab".repeat(16);
+	const quote = {
+		...selection,
+		version: 1,
+		approval: "opaque-approval",
+		price_usd_per_hour: price,
+		idle_timeout_seconds: mode === "fast" ? 1800 : 600,
+		prepare_policy: {
+			version: 1,
+			draft_idle_seconds: 300,
+			minimum_billable_seconds: 60,
+			hold_horizon_seconds: 7200,
+		},
+	};
+	const draft = {
+		...selection,
+		version: 1,
+		session_id,
+		status: "provisioning",
+		receipt: "opaque-receipt",
+	};
+	const ack = {
+		version: 1,
+		session_id,
+		accepted: true,
+		status: "provisioning",
+		command_id: crypto.randomUUID(),
+		queued: true,
+	};
+	const calls = [];
+	const base = "/v1/desktop/cloud-prepare/v1";
+	const replies = {
+		"": { body: { version: 1 } },
+		"/quote": { body: quote },
+		"/reserve": { status: 202, body: draft },
+		"/send": { body: ack },
+	};
+	currentHandler = async ({ method, url, body }) => {
+		const path = url.startsWith(base) ? url.slice(base.length) : url;
+		calls.push([method, path, body]);
+		return replies[path] ?? { status: 404 };
+	};
+	t.after(() => {
+		m.clearQueuedCloudUploads(key);
+		m.discardPendingSends({ cloud: true });
+		store.setState(original);
+	});
+	return {
+		store,
+		key,
+		model,
+		selection,
+		quote,
+		draft,
+		ack,
+		replies,
+		calls,
+		capacity,
+		paid: () => store.getState().drafts[key]?.cloudPreparation,
+	};
+}
+
+for (const mode of ["cheap", "fast"])
+	test(`paid ${mode}: explicit reserve then immediate byte-exact first prompt while provisioning`, async (t) => {
+		const { store, key, selection, quote, draft, calls, paid } = paidFixture(
+			t,
+			mode,
+		);
+		assert.equal(await m.supportsPreparation(), true);
+		const offer = await m.quotePreparation(key);
+		assert.deepEqual(calls, [
+			["GET", "", undefined],
+			["POST", "/quote", selection],
+		]);
+		assert.deepEqual(offer.quote, quote);
+		assert.equal(paid(), undefined);
+		await Promise.all([
+			m.reservePreparation(offer),
+			m.reservePreparation(offer),
+		]);
+		assert.equal(paid().phase, "prepared");
+		store.getState().setDraftComputeTarget(key, null);
+		store.getState().setDraftPeer(key, "other");
+		store.getState().setDraftModel(key, null);
+		assert.equal(await m.quotePreparation(key), null);
+		const saved = JSON.stringify(
+			store.persist.getOptions().partialize(store.getState()),
+		);
+		assert.ok(
+			!saved.includes(quote.approval) &&
+				!saved.includes(draft.receipt) &&
+				saved.includes('"phase":"lost"'),
+		);
+		const text = "  exact bytes\n東京  ";
+		store.setState({ cloudCreateCapacity: null });
+		const send = () => m.admitChatDraft(key, sendInput(text));
+		const id = `cloud:${draft.session_id}`;
+		assert.deepEqual(await Promise.all([send(), send()]), [id, null]);
+		assert.equal(store.getState().activeSessionId, id);
+		assert.equal(store.getState().cloudSummaries[id].computeMode, mode);
+		assert.deepEqual(calls.slice(2), [
+			["POST", "/reserve", { quote, confirmed: true }],
+			["POST", "/send", { draft, text }],
+		]);
+	});
+
+test("paid draft: lost responses retain the identical quote, receipt and first text; conflicts never create or wake", async (t) => {
+	const { key, calls, paid, replies, draft, ack } = paidFixture(t);
+	const offer = await m.quotePreparation(key);
+	replies["/reserve"] = { status: 502 };
+	await m.reservePreparation(offer);
+	assert.equal(paid().phase, "reserve_unknown");
+	const send = (text) => m.admitChatDraft(key, sendInput(text));
+	assert.equal(await send("before receipt"), null);
+	await m.reservePreparation(offer);
+	replies["/reserve"] = { status: 202, body: draft };
+	await m.reservePreparation(paid());
+	assert.deepEqual(calls[1], calls[2]);
+	replies["/send"] = { body: { ...ack, session_id: "cd".repeat(16) } };
+	assert.equal(await send("hello "), null);
+	assert.equal(paid().phase, "send_unknown");
+	assert.equal(await send("hello"), null);
+	replies["/send"] = { status: 409 };
+	assert.equal(await send("hello "), null);
+	assert.equal(paid().phase, "stale");
+	assert.equal(await send("hello "), null);
+	assert.deepEqual(calls[3], calls[4]);
+	assert.equal(calls.length, 5);
+});
+
+test("paid offer: exact version, account, policy, model and price; revalidate selection before charging", async (t) => {
+	const { store, key, model, quote, replies, calls, capacity } = paidFixture(t);
+	for (const r of [
+		{ status: 404 },
+		{ body: { version: 2 } },
+		{ body: { version: 1, extra: true } },
+	]) {
+		replies[""] = r;
+		assert.equal(await m.supportsPreparation(), false);
+	}
+	for (const change of [
+		{ account_id: "other" },
+		{ prepare_policy: {} },
+		{ price_usd_per_hour: "0" },
+		{ price_usd_per_hour: 0.13 },
+		{ idle_timeout_seconds: 10 },
+		{ version: 2 },
+		{ compute_mode: "cheap" },
+		{ model: "other" },
+	]) {
+		replies["/quote"] = { body: { ...quote, ...change } };
+		assert.equal(await m.quotePreparation(key), null);
+	}
+	replies["/quote"] = { body: quote };
+	const offer = await m.quotePreparation(key);
+	store.setState({ cloudCreateCapacity: capacity("0.131") });
+	await m.reservePreparation(offer);
+	store.setState({ cloudCreateCapacity: capacity(quote.price_usd_per_hour) });
+	for (const patch of [
+		{ model_id: "auto" },
+		{ provider: "local" },
+		{ reasoning_effort: "high" },
+		{ fast_mode: true },
+	]) {
+		store.getState().setDraftModel(key, { ...model, ...patch });
+		assert.equal(await m.quotePreparation(key), null);
+	}
+	store.getState().setDraftModel(key, model);
+	await m.reservePreparation(offer);
+	store
+		.getState()
+		.updateDraft(key, { cloudRepoUrl: "https://example.org/repo" });
+	assert.equal(await m.quotePreparation(key), null);
+	assert.equal(calls.length, 12);
+});
+
+test("paid Send: reject non-text, oversized prompts and account changes at the mutation boundary", async (t) => {
+	const { key, store, calls, paid } = paidFixture(t);
+	await m.reservePreparation(await m.quotePreparation(key));
+	for (const patch of [
+		{ attachments: ["x"] },
+		{ images: [{}] },
+		{ files: [{}] },
+		{ text: " " },
+		{ text: "界".repeat(11000) },
+		{ mode: "steer" },
+		{ delivery: "queue" },
+	]) {
+		assert.equal(
+			await m.admitChatDraft(key, { ...sendInput("text"), ...patch }),
+			null,
+		);
+	}
+	assert.equal(
+		await m.admitChatDraft(
+			key,
+			sendInput("text"),
+			undefined,
+			undefined,
+			async () => "expand",
+		),
+		null,
+	);
+	m.stageCloudUploadFiles(key, [new File(["x"], "x")]);
+	assert.equal(await m.admitChatDraft(key, sendInput("text")), null);
+	m.clearQueuedCloudUploads(key);
+	assert.equal(calls.length, 2);
+	const sending = m.admitChatDraft(key, sendInput("text"));
+	assert.equal(paid().phase, "sending");
+	m.resetCloudAccess("new-generation", true, "other");
+	assert.equal(await sending, null);
+	assert.equal(paid(), undefined);
+	assert.deepEqual(store.getState().cloudSummaries, {});
+});
+
+test("paid reserve: a mismatched receipt cannot authorize Send or escape through undo", async (t) => {
+	const { key, store, calls, paid, replies, draft } = paidFixture(t);
+	const offer = await m.quotePreparation(key);
+	replies["/reserve"] = {
+		status: 202,
+		body: { ...draft, account_id: "other" },
+	};
+	await m.reservePreparation(offer);
+	assert.equal(paid().phase, "reserve_unknown");
+	assert.equal(await m.admitChatDraft(key, sendInput("text")), null);
+	replies["/reserve"] = { status: 202, body: draft };
+	const attempt = m.reservePreparation(paid());
+	store.getState().discardDraft(key);
+	await attempt;
+	store.getState().restoreDraftsUndo();
+	assert.equal(paid().phase, "reserve_unknown");
+	store.getState().discardDraft(key);
+	m.resetCloudAccess("new-generation", true, "other");
+	store.getState().restoreDraftsUndo();
+	assert.equal(paid(), undefined);
+	assert.equal(calls.length, 3);
 });
 
 test("a write during the network walk outranks its older complete answer", async (t) => {

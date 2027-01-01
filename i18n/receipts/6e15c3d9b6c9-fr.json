@@ -1,0 +1,58 @@
+{
+  "auditor": "copy-reviewer",
+  "instance": "6e15c3d9b6c9-fr",
+  "session": "6e15c3d9b6c9",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": null,
+  "date": "2027-01-01",
+  "locale": "fr",
+  "namespace": "ui.chat.cloud_prepare",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+  "base": "3babb0f621a489097e4a1836e72b3b7656207b6c",
+  "snapshot": "Uncommitted catalogue delta, bound by SHA-256.",
+  "independence": "Different session from translator; no authoring or editing of translation, source or implementation.",
+  "translator": {
+    "instance": "cfda8e30c525",
+    "model": "openai/gpt-6.3-astra",
+    "provenance": "Manager brief; translator profile and fallback not separately attested here."
+  },
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.cloud_prepare.json",
+    "context": "src/i18n/catalogues/en/ui.chat.cloud_prepare.context.json",
+    "fr": "src/i18n/catalogues/fr/ui.chat.cloud_prepare.json"
+  },
+  "sha256": {
+    "en": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+    "context": "7c69c7f61144018be113831108f482eaaf6c8f433dbd4c0244558c70d08045b2",
+    "fr": "96c603e4df576f36b429c0644d8573f07584546ee2bb17037bfe3349aea7c1bd"
+  },
+  "references": {
+    "repository": "damianvtran/local-operator",
+    "revision": "e615bfd9c8fe1e43fd656a11985de5c744b71f24",
+    "glossary": "i18n/glossary.md",
+    "glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+    "style": "i18n/style-guides/fr.md",
+    "style_sha256": "3c74519879c062d865aa649bf83d27b7b55016aed12ed7f2ad6c9d0a59aa7832"
+  },
+  "checks": [
+    "All 20 translations compared with English and context, including paid start or reuse, eligibility, progress, 32 KiB plain-text restrictions, and no draft requested on failed verification.",
+    "Billing from setup download start to machine stop even without a message; 1 minute minimum per start; model cost extra; actual pool and settlement rate; no fallback requested; possible hold up to 2 compute hours, not a charge.",
+    "Unused expiry 5 minutes from download start; after Send the 10/30-minute idle timer may reset without input. Lost/stale outcomes retain possible charges and session check before restart; unconfirmed start and send distinguish identical request from unchanged text.",
+    "Exact key and ICU argument parity; no plural or select branches. No embedded bidi controls. Node in-memory desktop translate/translateRaw: 22 cases including localized tier labels, exact USD sample strings 0.040010 and 0.130000, timers 10 and 30 and sample account ID. Repeated with accented, bracketed, 35% padded pseudo-copy in memory."
+  ],
+  "language_review": "Vous and infinitive actions; narrow spaces with French punctuation. A temporary blocage is not a débit; the exact same text is distinguished from the same request. See C1 for extra stop-point clarity.",
+  "limitations": "No frame, fit, mirroring, live billing or release sign-off. Second independent audit and UI verification are separate.",
+  "findings": [
+    {
+      "id": "C1",
+      "severity": "MINOR",
+      "key": "ui.chat.cloud_prepare.terms",
+      "current": "La facturation commence dès que la machine cloud lance le téléchargement nécessaire à sa configuration et se poursuit jusqu’à son arrêt, même si vous n’envoyez aucun message. Chaque démarrage est facturé au minimum 1 minute. L’utilisation du modèle est facturée en supplément.",
+      "replacement": "La facturation commence dès que la machine cloud lance le téléchargement nécessaire à sa configuration et se poursuit jusqu’à l’arrêt de la machine, même si vous n’envoyez aucun message. Chaque démarrage est facturé au minimum 1 minute. L’utilisation du modèle est facturée en supplément.",
+      "reason": "Machine shutdown is the natural reading, but the intervening download gives son a second possible antecedent. Repeating machine removes that ambiguity in a billing condition.",
+      "disposition": "Non-blocking follow-up; retain reviewed bytes for this audit."
+    }
+  ]
+}

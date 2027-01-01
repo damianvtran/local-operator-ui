@@ -1,0 +1,48 @@
+{
+  "auditor": "copy-reviewer",
+  "instance": "6e15c3d9b6c9-ru",
+  "session": "6e15c3d9b6c9",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": null,
+  "date": "2027-01-01",
+  "locale": "ru",
+  "namespace": "ui.chat.cloud_prepare",
+  "status": "passed",
+  "result": "clean",
+  "scope": "Primary independent high-visibility translation review: all 20 ui.chat.cloud_prepare keys; source and ICU strings only, not rendered UI or billing execution.",
+  "base": "3babb0f621a489097e4a1836e72b3b7656207b6c",
+  "snapshot": "Uncommitted catalogue delta, bound by SHA-256.",
+  "independence": "Different session from translator; no authoring or editing of translation, source or implementation.",
+  "translator": {
+    "instance": "cfda8e30c525",
+    "model": "openai/gpt-6.3-astra",
+    "provenance": "Manager brief; translator profile and fallback not separately attested here."
+  },
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.cloud_prepare.json",
+    "context": "src/i18n/catalogues/en/ui.chat.cloud_prepare.context.json",
+    "ru": "src/i18n/catalogues/ru/ui.chat.cloud_prepare.json"
+  },
+  "sha256": {
+    "en": "6f51b7c0517a7cf15c16f2ebd425afbc66a4058a565371bdd12e23a666dbf7b9",
+    "context": "7c69c7f61144018be113831108f482eaaf6c8f433dbd4c0244558c70d08045b2",
+    "ru": "174a9b3b10cb00984e4dcfc0d23709618c265bbb1f0ec7ca77735adfa4882eaa"
+  },
+  "references": {
+    "repository": "damianvtran/local-operator",
+    "revision": "e615bfd9c8fe1e43fd656a11985de5c744b71f24",
+    "glossary": "i18n/glossary.md",
+    "glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+    "style": "i18n/style-guides/ru.md",
+    "style_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+  },
+  "checks": [
+    "All 20 translations compared with English and context, including paid start or reuse, eligibility, progress, 32 KiB plain-text restrictions, and no draft requested on failed verification.",
+    "Billing from setup download start to machine stop even without a message; 1 minute minimum per start; model cost extra; actual pool and settlement rate; no fallback requested; possible hold up to 2 compute hours, not a charge.",
+    "Unused expiry 5 minutes from download start; after Send the 10/30-minute idle timer may reset without input. Lost/stale outcomes retain possible charges and session check before restart; unconfirmed start and send distinguish identical request from unchanged text.",
+    "Exact key and ICU argument parity; no plural or select branches. No embedded bidi controls. Node in-memory desktop translate/translateRaw: 22 cases including localized tier labels, exact USD sample strings 0.040010 and 0.130000, timers 10 and 30 and sample account ID. Repeated with accented, bracketed, 35% padded pseudo-copy in memory."
+  ],
+  "language_review": "Impersonal statuses, lowercase вы, infinitive actions, genitives for both 10 and 30 минут. Блокировка — не списание is a native copular contrast, not an aside. Тот же запрос differs from тот же текст без изменений.",
+  "limitations": "No frame, fit, mirroring, live billing or release sign-off. Second independent audit and UI verification are separate.",
+  "findings": []
+}

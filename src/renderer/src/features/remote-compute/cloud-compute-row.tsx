@@ -268,6 +268,7 @@ export const CloudComputeSection: FC<{
 	placement: DevicePlacement;
 	draftKey?: string;
 	sessionId?: string;
+	onPrepare?: () => void;
 	onOpenRunOnce?: () => void;
 	onComposerFocus?: () => void;
 	onRequestSignIn: () => void;
@@ -275,6 +276,7 @@ export const CloudComputeSection: FC<{
 	placement,
 	draftKey,
 	sessionId,
+	onPrepare,
 	onOpenRunOnce,
 	onComposerFocus,
 	onRequestSignIn,
@@ -440,9 +442,14 @@ export const CloudComputeSection: FC<{
 		<>
 			<DropdownMenuSeparator />
 			{!choosing ? (
-				<CloudComputeRow view={view} onSelect={onRowSelect} />
+				<CloudComputeRow
+					view={draft?.cloudPreparation ? { ...view, disabled: true } : view}
+					onSelect={onRowSelect}
+				/>
 			) : null}
-			{view.showSpeedSubmenu && (preferredMode || choosing) ? (
+			{!draft?.cloudPreparation &&
+			view.showSpeedSubmenu &&
+			(preferredMode || choosing) ? (
 				<CloudComputeSpeedSub
 					placement={placement}
 					preferredMode={preferredMode}
@@ -451,6 +458,19 @@ export const CloudComputeSection: FC<{
 					liveComputeMode={liveComputeMode}
 					onChoose={onChooseSpeed}
 				/>
+			) : null}
+			{onPrepare && isAuthenticated ? (
+				<DropdownMenuItem
+					data-cloud-prepare=""
+					className={cloudRowInset}
+					onSelect={(event) => {
+						event.preventDefault();
+						handOff.handOff(onPrepare);
+						handOff.close();
+					}}
+				>
+					{t("ui.chat.cloud_prepare.menu")}
+				</DropdownMenuItem>
 			) : null}
 			{onOpenRunOnce && isAuthenticated ? (
 				<DropdownMenuItem

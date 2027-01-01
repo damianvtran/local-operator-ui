@@ -1942,6 +1942,59 @@ const cloudBffSessionId = z
 	.max(128)
 	.regex(/^(?:cloud:)?[A-Za-z0-9_-]+$/);
 
+// Paid preparation is a separate, versioned contract. These are also the
+// response validators: never round a decimal or approve terms we can't show.
+const cloudPrepareBase = "/v1/desktop/cloud-prepare/v1";
+const prepareAlias = /^(?:auto$|default$|radient-cloud$|radient\/)/i;
+const unpairedSurrogate = /[\uD800-\uDFFF]/u;
+export const cloudPrepareTarget = z
+	.object({
+		account_id: z.string().min(1).max(128),
+		compute_mode: z.enum(["fast", "cheap"]),
+		model: z
+			.string()
+			.max(200)
+			.regex(/^[!-~]+$/)
+			.refine((id) => !prepareAlias.test(id)),
+	})
+	.strict();
+export const cloudPrepareQuote = cloudPrepareTarget
+	.extend({
+		version: z.literal(1),
+		price_usd_per_hour: z
+			.string()
+			.regex(/^(?:0|[1-9]\d{0,308})(?:\.\d{1,325})?$/)
+			.regex(/[1-9]/),
+		idle_timeout_seconds: z.number(),
+		prepare_policy: z
+			.object({
+				version: z.literal(1),
+				draft_idle_seconds: z.literal(300),
+				minimum_billable_seconds: z.literal(60),
+				hold_horizon_seconds: z.literal(7200),
+			})
+			.strict(),
+		approval: z.string().min(1).max(4096).regex(/^\S+$/),
+	})
+	.refine(
+		(q) => q.idle_timeout_seconds === (q.compute_mode === "fast" ? 1800 : 600),
+	);
+export const cloudPrepareDraft = cloudPrepareTarget.extend({
+	version: z.literal(1),
+	session_id: z.string().regex(/^[a-f0-9]{32}$/),
+	status: z.enum(["provisioning", "running"]),
+	receipt: z.string().min(1).max(4096).regex(/^\S+$/),
+});
+export const cloudPrepareText = z
+	.string()
+	.max(32768)
+	.refine(
+		(text) =>
+			text.trim() &&
+			!unpairedSurrogate.test(text) &&
+			new TextEncoder().encode(text).length <= 32768,
+	);
+
 // The Cloud owner channel is not sessions.answer: no local epoch, claimed
 // surface, remembered permission, proof, or arbitrary operation crosses IPC.
 // A future protected confirmation helper needs its own entry point.
@@ -6420,6 +6473,22 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			runId: remoteRunId,
 		})
 		.strict(),
+	z.object({ op: z.literal("cloud_prepare.version") }).strict(),
+	cloudPrepareTarget.extend({ op: z.literal("cloud_prepare.quote") }),
+	z
+		.object({
+			op: z.literal("cloud_prepare.reserve"),
+			quote: cloudPrepareQuote,
+			confirmed: z.literal(true),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_prepare.send"),
+			draft: cloudPrepareDraft,
+			text: cloudPrepareText,
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("cloud_capacity.read"),
@@ -9685,7 +9754,11 @@ export function desktopRequestByteBudget(op: DesktopRequest["op"]): number {
 		return COMMUNITY_SUBMIT_BYTE_BUDGET;
 	if (op === "legacy.agent.editFile") return INLINE_EDIT_BYTE_BUDGET;
 	if (op === "cloud_sessions.upload") return CLOUD_UPLOAD_BYTE_BUDGET;
-	if (op === "cloud_sessions.create" || op === "cloud_sessions.steer")
+	if (
+		op === "cloud_sessions.create" ||
+		op === "cloud_sessions.steer" ||
+		op === "cloud_prepare.send"
+	)
 		return DESKTOP_MESSAGE_BYTE_BUDGET;
 	return MESSAGE_OPS.has(op) || IMPORT_OPS.has(op)
 		? DESKTOP_MESSAGE_BYTE_BUDGET
@@ -12656,6 +12729,30 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/remote-compute/runs/${encodeURIComponent(request.runId)}/logs`,
 				method: "GET",
+			};
+		case "cloud_prepare.version":
+			return { path: cloudPrepareBase, method: "GET" };
+		case "cloud_prepare.quote":
+			return {
+				path: `${cloudPrepareBase}/quote`,
+				method: "POST",
+				body: {
+					account_id: request.account_id,
+					compute_mode: request.compute_mode,
+					model: request.model,
+				},
+			};
+		case "cloud_prepare.reserve":
+			return {
+				path: `${cloudPrepareBase}/reserve`,
+				method: "POST",
+				body: { quote: request.quote, confirmed: request.confirmed },
+			};
+		case "cloud_prepare.send":
+			return {
+				path: `${cloudPrepareBase}/send`,
+				method: "POST",
+				body: { draft: request.draft, text: request.text },
 			};
 		case "cloud_capacity.read":
 			return { path: "/v1/desktop/cloud-capacity", method: "GET" };

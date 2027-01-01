@@ -1,0 +1,109 @@
+{
+	"ui.chat.cloud_prepare.account": {
+		"role": "Paid Cloud draft confirmation",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {
+			"account": "Radient account identifier; preserve exactly"
+		}
+	},
+	"ui.chat.cloud_prepare.confirm": {
+		"role": "Paid Cloud draft confirmation",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.hold": {
+		"role": "Paid Cloud draft confirmation",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.idle": {
+		"role": "Paid Cloud draft confirmation",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {
+			"minutes": "10 or 30, the idle timeout in minutes"
+		}
+	},
+	"ui.chat.cloud_prepare.lost": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.menu": {
+		"role": "Device picker item",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.preparing": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.rate": {
+		"role": "Paid Cloud draft confirmation",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {
+			"mode": "localized Faster or Cheaper tier",
+			"rate": "exact USD decimal string; do not round or reformat"
+		}
+	},
+	"ui.chat.cloud_prepare.ready": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.requirements": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.reserve_unknown": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.reserving": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.send_unknown": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.sending": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.settlement": {
+		"role": "Paid Cloud draft confirmation",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.stale": {
+		"role": "Composer notice",
+		"note": "A stale request or expired draft cannot confirm an earlier outcome. Preserve the warning that charges may still apply.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.terms": {
+		"role": "Paid Cloud draft confirmation",
+		"note": "The setup download is the cloud machine image pull. Billing continues until the machine stops, not just until the download finishes.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.text": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.title": {
+		"role": "Paid Cloud draft confirmation",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_prepare.unavailable": {
+		"role": "Composer notice",
+		"note": "Keep Radient Cloud and Radient verbatim. Distinguish a temporary hold from a charge. No automatic purchase or retry.",
+		"placeholders": {}
+	}
+}

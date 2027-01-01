@@ -2051,8 +2051,8 @@ function SessionPanel({
 		if (sessionId) return sessionId;
 		const store = useCanonicalSessionsStore.getState();
 		const activeDraft = draftKey ? store.drafts[draftKey] : undefined;
-		// Local Guard work-session binding only applies to local sessions, not remote-peer drafts.
-		if (activeDraft?.peer) return null;
+		// A Guard work session is local; it must not replace a paid Cloud target.
+		if (activeDraft?.peer || activeDraft?.cloudPreparation) return null;
 		const id = await store.createSession(
 			store.cwd || "~",
 			activeDraft?.target,
@@ -2235,6 +2235,7 @@ function SessionPanel({
 	}, [draftFastDropped]);
 	const draftPickable =
 		!sessionId &&
+		!draft?.cloudPreparation &&
 		desktopFeatureEnabled(capabilities.data, "draft_selection") &&
 		desktopFeatureEnabled(capabilities.data, "commands") &&
 		desktopFeatureEnabled(capabilities.data, "catalogues");
@@ -2679,6 +2680,15 @@ function SessionPanel({
 		const key = paneDraftKey(draftKey, sessionId, store.drafts);
 		if (!key) return false;
 		const previous = store.drafts[key];
+		// Never let a held press from a removed paid draft address a fresh chat.
+		if (draft?.cloudPreparation !== previous?.cloudPreparation) return false;
+		if (
+			previous?.cloudPreparation &&
+			(options || delivery || beforeAdmission || attachments.length)
+		) {
+			setSendError(t("ui.chat.cloud_prepare.text"));
+			return false;
+		}
 		// File encoding and the validation window both precede admission. Do not
 		// rebind a held Cloud press (including an unborn draft) after sign-out.
 		const staleCloudPress = () =>
@@ -3348,6 +3358,14 @@ function SessionPanel({
 				return false;
 			}
 			const deliveryValue = evaluation.delivery;
+			// The draft can be discarded during the validation window even if
+			// the login is unchanged. A missing paid row must never mint a local one.
+			if (
+				previous?.cloudPreparation &&
+				useCanonicalSessionsStore.getState().drafts[key]?.cloudPreparation !==
+					previous.cloudPreparation
+			)
+				return false;
 			if (draftKey && !sessionId)
 				creationCwd.current = previous?.peer ? undefined : cwd;
 			/*
@@ -6226,7 +6244,9 @@ function SessionPanel({
 								onComposerFocus={focusAfterPick}
 								target={draft?.target}
 								capabilities={capabilities.data}
-								busy={starting || Boolean(draft?.pending)}
+								busy={
+									starting || Boolean(draft?.pending || draft?.cloudPreparation)
+								}
 								deviceSlot={
 									<ChatDeviceSlot
 										sessionId={undefined}

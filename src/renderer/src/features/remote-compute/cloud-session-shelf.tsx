@@ -34,6 +34,7 @@ import {
 	isSleepLikeStatus,
 } from "./cloud-compute-model";
 import type { CloudRefusalActionId } from "./cloud-compute-model";
+import { CloudPrepareStatus } from "./cloud-prepare-dialog";
 import { CloudNextWakeHint, CloudRefusalCard } from "./cloud-refusal-card";
 import {
 	useCloudCapacity,
@@ -356,7 +357,9 @@ export const CloudSessionShelf: FC<{
 		return null;
 	return (
 		<div data-cloud-session-shelf="" className="flex flex-col gap-2 px-3 pb-2">
-			{draftMode ? (
+			{draftMode && draft?.cloudPreparation ? (
+				<CloudPrepareStatus paid={draft.cloudPreparation} />
+			) : draftMode ? (
 				<output
 					data-cloud-draft-rate=""
 					className="flex flex-wrap items-center gap-2 text-meta text-ink-muted"

@@ -1,0 +1,22 @@
+{
+	"ui.chat.cloud_prepare.account": "账户：{account}",
+	"ui.chat.cloud_prepare.confirm": "启动或复用付费草稿",
+	"ui.chat.cloud_prepare.hold": "Radient可能会暂时冻结你余额中的一笔款项，金额最多相当于2小时的算力费用。冻结不等于扣费。",
+	"ui.chat.cloud_prepare.idle": "未使用的草稿会在下载开始5分钟后过期。点击“发送”后，即使你没有进行任何操作，时长为{minutes}分钟的空闲计时器也可能重新计时。",
+	"ui.chat.cloud_prepare.lost": "无法验证此付费草稿，可能会产生费用。请先查看云会话，再重新开始。",
+	"ui.chat.cloud_prepare.menu": "准备云环境……",
+	"ui.chat.cloud_prepare.preparing": "正在准备云环境 · 现在就可以发送消息",
+	"ui.chat.cloud_prepare.rate": "{mode} · 每小时{rate} USD",
+	"ui.chat.cloud_prepare.ready": "云环境正在运行 · 请发送第一条消息",
+	"ui.chat.cloud_prepare.requirements": "请在Radient Pass中选定一个具体的文本模型，保留其默认设置。请使用新的纯文本草稿，不要关联代码仓库或添加附件。",
+	"ui.chat.cloud_prepare.reserve_unknown": "尚未确认是否已启动，可能会产生费用。请查看云会话，或重试同一请求。",
+	"ui.chat.cloud_prepare.reserving": "正在请求付费草稿……",
+	"ui.chat.cloud_prepare.send_unknown": "尚未确认是否已发送，可能会产生费用。请查看云会话，或重新发送完全相同的文本。",
+	"ui.chat.cloud_prepare.sending": "正在发送到付费草稿……",
+	"ui.chat.cloud_prepare.settlement": "最终费用取决于实际使用的算力池和结算时的费率。未请求切换到备用方案。",
+	"ui.chat.cloud_prepare.stale": "草稿已过期或请求不再匹配，仍可能产生费用。请先查看云会话，再重新开始。",
+	"ui.chat.cloud_prepare.terms": "从云端机器开始下载用于初始化的镜像起，到该机器停止运行为止，系统会持续计费，即使你从未发送消息。每次启动至少按1分钟计费。模型使用费另计。",
+	"ui.chat.cloud_prepare.text": "请仅使用纯文本，大小不超过32 KiB，并移除附件、回复和特殊命令。",
+	"ui.chat.cloud_prepare.title": "要在你撰写消息时准备Radient Cloud吗？",
+	"ui.chat.cloud_prepare.unavailable": "无法验证价格或模型。未请求创建草稿。请关闭对话框后重试。"
+}
