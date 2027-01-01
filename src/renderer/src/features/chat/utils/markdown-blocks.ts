@@ -222,6 +222,11 @@ export const scanMarkdownBlocks = (
 			scanner.blankRunStart = -1;
 		} else if (scanner.kind === "none") {
 			scanner.kind = classify(line);
+		} else if (scanner.kind === "other" && LIST_ITEM.test(line)) {
+			// A list can interrupt a paragraph without a blank line. Keep its
+			// hanging continuations in the same parse: splitting on the next
+			// blank would turn a nested code example into a top-level fence.
+			scanner.kind = "list";
 		} else if (scanner.kind === "other" && HTML_TABLE_START.test(line)) {
 			// CommonMark tables can interrupt prose/headings without a blank line.
 			// Keep the prefix in this parse, but let the table own later blank runs

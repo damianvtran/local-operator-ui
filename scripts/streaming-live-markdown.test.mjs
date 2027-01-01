@@ -717,6 +717,54 @@ test("a legacy assistant stream holds only top-level UI fences until the owner s
 		}
 	}));
 
+test("a list interrupting prose keeps its hanging UI example open and closed", () =>
+	withLiveRenderer(async ({ container, paint, full }) => {
+		for (const marker of ["-", "1.", "1)"]) {
+			const indent = " ".repeat(marker.length + 1);
+			const intro = `Examples:\n${marker} Record\n\n`;
+			const body = '{"type":"image_grid","items":[]}';
+			const open = `${intro}${indent}\`\`\`lop-ui\n${indent}${body}`;
+			const closed = `${open}\n${indent}\`\`\``;
+			const tail = `${closed}\n\nTail.`;
+			for (const part of [intro, open, closed, tail]) {
+				await paint(part);
+				if (part !== intro)
+					assert.equal(
+						container.querySelector("li pre")?.textContent.trim(),
+						body,
+					);
+			}
+			// An intervening hanging paragraph does not end the item either.
+			await paint(open.replace(intro, `${intro}${indent}Details.\n\n`));
+			assert.equal(container.querySelector("li pre")?.textContent.trim(), body);
+			await full(tail, { pendingInlineUi: true });
+			assert.equal(container.querySelector("li pre")?.textContent.trim(), body);
+			await paint(`${tail}\n\n\`\`\`lop-ui\n${body}`);
+			assert.equal(container.querySelectorAll("pre").length, 1);
+			assert.ok(container.querySelector("li pre"));
+		}
+	}));
+
+test("a split UI opener never paints an empty code well or delays ordinary code", () =>
+	withLiveRenderer(async ({ container, paint, full }) => {
+		for (const render of [paint, (part) => full(part, { streaming: true })]) {
+			for (const marker of ["```", "~~~"]) {
+				const lead = `Views to compare.\n\n${marker}`;
+				for (let n = 0; n <= "lop-ui".length; n++) {
+					await render(lead + "lop-ui".slice(0, n));
+					assert.equal(container.textContent, "Views to compare.");
+					assert.equal(container.querySelectorAll("pre").length, 0);
+				}
+				await render(`${lead}log`);
+				assert.ok(container.querySelector("pre"));
+				for (const lang of ["", "lo", "json"]) {
+					await render(`${lead}${lang}\nx`);
+					assert.equal(container.querySelector("pre")?.textContent.trim(), "x");
+				}
+			}
+		}
+	}));
+
 test("growing a direct fence updates its literal, not the Markdown lead", () =>
 	withLiveRenderer(async ({ container, paint }) => {
 		let source = "Stable **lead** before the code.\n```ts\nconst initial = 1;";

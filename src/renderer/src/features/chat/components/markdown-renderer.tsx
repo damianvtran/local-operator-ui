@@ -841,10 +841,25 @@ const MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS: Components = {
 // not nested examples or adjacent prose. Never parse its payload here: only
 // an owner placement can create UI, and the settled parse is unfiltered.
 const INLINE_UI_FENCE = "lop-ui";
+// An unfinished info string has no code to show yet. Reserving a <pre>
+// for it makes the transcript jump twice when the tag finishes arriving.
+function pendingFence(language: string, openingLine: boolean): boolean {
+	return (
+		language === INLINE_UI_FENCE ||
+		(openingLine && INLINE_UI_FENCE.startsWith(language))
+	);
+}
 function remarkPendingInlineUi() {
 	return (tree: ReturnType<typeof remark.parse>) => {
 		tree.children = tree.children.filter(
-			(node) => node.type !== "code" || node.lang !== INLINE_UI_FENCE,
+			(node) =>
+				node.type !== "code" ||
+				!pendingFence(
+					node.lang ?? "",
+					!node.meta &&
+						!node.value &&
+						node.position?.start.line === node.position?.end.line,
+				),
 		);
 	};
 }
@@ -1719,7 +1734,8 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 				: localImages
 					? LOCAL_REPLY_URL_TRANSFORM
 					: OTHER_REPLY_URL_TRANSFORM;
-		const holdFence = pendingInlineUi && trimmed.includes(INLINE_UI_FENCE);
+		const holdFence =
+			pendingInlineUi && (trimmed.includes("```") || trimmed.includes("~~~"));
 		const body =
 			!hasWidgets && !streaming && !holdFence ? (
 				renderCachedMarkdown(
@@ -2171,7 +2187,7 @@ ParsedBlock.displayName = "ParsedBlock";
 const OpenFenceBody = ({ info, body }: { info: string; body: string }) => {
 	const language = info.split(WHITESPACE_RUN)[0];
 	// A growing top-level fence takes this fast path instead of remark.
-	if (language === INLINE_UI_FENCE) return null;
+	if (pendingFence(language, body === "" && info === language)) return null;
 	/*
 	 * `dir="ltr"` on both, exactly as the closed fence carries them
 	 * (`rehypeBlockDirection` pins the parse's `pre`, `MARKDOWN_COMPONENTS.code`
