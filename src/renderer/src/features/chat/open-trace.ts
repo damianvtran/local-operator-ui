@@ -40,10 +40,21 @@
  *                passive-effect flush, a departing pane's cleanup).
  *   - `routed`   the transcript pane committed with the target session id.
  *                `store`..`routed` is React's render and commit for the switch:
- *                unmounting the transcript being left and mounting the one being
- *                opened. This is the stretch that grows with the conversation you
- *                are leaving, and on the operator's data it is where the seconds
- *                went.
+ *                unmounting the transcript being left and mounting the one
+ *                opened. This is the stretch that grows with the conversation
+ *                you are leaving, and on the operator's data it is where the
+ *                seconds went.
+ *                SINCE THE DEFERRED TRANSCRIPT MOUNT (architect job
+ *                2c7355d0a83d): a traced switch's click commit paints only the
+ *                lightweight placeholder frame (``deferred-transcript-mount.ts``),
+ *                so this stage is stamped when the REAL transcript pane mounts -
+ *                the commit that folds the first snapshot, or the ~80 ms deadline
+ *                for a cold switch. `content` and the `paint*` fields move with
+ *                it: they are claims about when transcript rows committed, and in
+ *                the deferred path that is the mount commit, not the click's
+ *                placeholder frame. When the snapshot is already in hand at mount
+ *                (a prewarmed snapshot seed) there is no placeholder and the
+ *                transcript - and this stage - commits in the first frame.
  *   - `request`  the target's stream subscription asked the transport for it - the
  *                `events` request the daemon's access log shows. `start`..`request`
  *                is therefore the whole stretch the renderer owns before any
