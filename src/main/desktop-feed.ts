@@ -295,8 +295,13 @@ export class DesktopFeedRelay {
 			this.presence = null;
 		}
 		this.subscriptionId = null;
+		// Abort the fetch and cancel any active body reader so both real undici
+		// sockets and test streams close immediately without pinning uvicorn drain.
+		const reader = this.reader;
+		this.reader = null;
 		this.controller?.abort();
 		this.controller = null;
+		void reader?.cancel().catch(() => undefined);
 	}
 
 	/** Read until the socket ends, then pace a reconnect. */

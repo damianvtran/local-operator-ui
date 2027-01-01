@@ -4067,6 +4067,12 @@ app
 			void publishViewerPresence();
 			computerHost?.onBackendConnected();
 		});
+		// Close Computer's resident session SSE stream and any active live voice
+		// WebSocket BEFORE `backendService.stop()` signals `lop serve`, so Desktop's
+		// own sockets do not pin uvicorn in `Waiting for connections to close`.
+		backendService.onBeforeStop(() => {
+			computerHost?.onBackendStopping();
+		});
 		backendService.observeStream((sessionId, data) =>
 			desktopNotifier.observeRaw(sessionId, data),
 		);

@@ -77,6 +77,8 @@ import { pythonChildEnv } from "./python-child-env.mjs";
  */
 const RE_ANSWERED_A_REQUEST = /answered a request/;
 const RE_REFUSING_SUCCESSOR_SIGNAL = /refusing to signal its pid/;
+const RE_SUCCESSOR_IDENTITY_UNPROVED =
+	/Owned successor exit is unconfirmed and its identity could not be re-proved; refusing replacement/;
 const RE_PROBE_EVIDENCE = /(no answer to probe|probe \d+ of \d+)/;
 /*
  * The sentence an UNIDENTIFIED occupant gets. The old form named the daemon it
@@ -2238,12 +2240,20 @@ const RE_OWNED_FIXTURE_SOURCES =
 const OWNED_DAEMON_FIXTURE = `
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
 const port = Number(process.env.FIXTURE_PORT);
 const runDir = join(process.env.FIXTURE_CONFIG_ROOT, "run", "serve");
+const eventLogPath = join(process.env.FIXTURE_CONFIG_ROOT, "fixture-events.log");
+const openSseSockets = new Set();
+let sigtermWaitingForSseDrain = false;
+const logEvent = (line) => {
+	try {
+		appendFileSync(eventLogPath, line + "\\n");
+	} catch {}
+};
 const role = process.env.FIXTURE_ROLE || "predecessor";
 const handoffFrom = process.env.FIXTURE_HANDOFF_FROM
 	? Number(process.env.FIXTURE_HANDOFF_FROM)
@@ -2318,7 +2328,68 @@ const server = createServer((req, res) => {
 		return;
 	}
 	if (path === "/v1/capabilities") {
-		json(res, 200, { status: 200, result: { desktop_available: true } });
+		json(res, 200, {
+			status: 200,
+			result: { desktop_available: true, features: { desktop_feed: 1 } },
+		});
+		return;
+	}
+	if (
+		path === "/v1/desktop/events" ||
+		(path.startsWith("/v1/desktop/sessions/") && path.endsWith("/events"))
+	) {
+		res.writeHead(200, {
+			"Content-Type": "text/event-stream",
+			"Cache-Control": "no-cache",
+			Connection: "keep-alive",
+		});
+		res.write(
+			'data: {"type":"open","payload":{"subscription_id":"sub-fixture","heartbeat_seconds":15}}\\n\\n',
+		);
+		openSseSockets.add(res);
+		logEvent("sse-open:" + path);
+		const onClose = () => {
+			if (!openSseSockets.delete(res)) return;
+			logEvent("sse-close:" + path);
+			if (sigtermWaitingForSseDrain && openSseSockets.size === 0) {
+				logEvent("sse-drain-exit");
+				process.exit(0);
+			}
+		};
+		req.on("close", onClose);
+		res.on("close", onClose);
+		return;
+	}
+	if (path === "/v1/desktop/sessions/presence") {
+		json(res, 200, { status: 200, result: { ok: true } });
+		return;
+	}
+	if (path === "/fixture/trap-sigterm-close-http") {
+		// Reproduce uvicorn's SIGTERM behavior: immediately stop accepting /health
+		// connections while remaining alive (stuck drain) until SIGKILL arrives.
+		process.on("SIGTERM", () => {
+			logEvent("sigterm-trapped-close-http");
+			server.close();
+			server.closeAllConnections?.();
+		});
+		setInterval(() => {}, 1000);
+		json(res, 200, { trapped: true });
+		return;
+	}
+	if (path === "/fixture/drain-sse-on-sigterm") {
+		// Reproduce uvicorn's "Waiting for connections to close": on SIGTERM,
+		// close the listener and only exit once all open SSE sockets close.
+		process.on("SIGTERM", () => {
+			logEvent("sigterm:openSse=" + openSseSockets.size);
+			server.close();
+			if (openSseSockets.size === 0) {
+				logEvent("sse-drain-exit");
+				process.exit(0);
+			} else {
+				sigtermWaitingForSseDrain = true;
+			}
+		});
+		json(res, 200, { armed: true, openSse: openSseSockets.size });
 		return;
 	}
 	if (path === "/v1/desktop/claim") {
@@ -2706,6 +2777,23 @@ async function ownedDaemonScene({
 		async answerAsNonDaemon() {
 			const response = await fetch(`${address}/fixture/not-a-daemon`);
 			return response.json();
+		},
+		/** Make the live process trap SIGTERM, close HTTP (killing /health), and stay alive until SIGKILL. */
+		async trapSigtermCloseHttp() {
+			const response = await fetch(
+				`${address}/fixture/trap-sigterm-close-http`,
+			);
+			return response.json();
+		},
+		/** Make the live process wait for open SSE sockets to close before exiting on SIGTERM. */
+		async drainSseOnSigterm() {
+			const response = await fetch(`${address}/fixture/drain-sse-on-sigterm`);
+			return response.json();
+		},
+		readEventLog() {
+			const logPath = join(root, "fixture-events.log");
+			if (!existsSync(logPath)) return [];
+			return readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean);
 		},
 		async dispose() {
 			await manager.stop(false).catch(() => {});
@@ -4073,5 +4161,231 @@ test("a Retry pressed while an attempt is running reads that attempt's result (d
 	} finally {
 		await manager.stop(false).catch(() => {});
 		await scene.dispose();
+	}
+});
+
+test("stop() disposes feedRelay and runs onBeforeStop hooks before SIGTERM so SSE drain exits cleanly (Phase 17B)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	const computerSseController = new AbortController();
+	let unregisterThrow = null;
+	let unregisterComputer = null;
+	try {
+		// 1. Open Desktop's own machine-wide feed relay (GET /v1/desktop/events).
+		const feedRelay = manager.getDesktopFeedRelay();
+		await feedRelay.start();
+		await waitFor(
+			() =>
+				feedRelay.isConnected &&
+				scene.readEventLog().includes("sse-open:/v1/desktop/events"),
+			"DesktopFeedRelay SSE connection to open",
+		);
+
+		// 2. Open a second main-process SSE connection (Computer's resident session stream)
+		//    and wire its teardown via onBeforeStop (plus a throwing hook to verify isolation).
+		const computerRes = await fetch(
+			`${scene.address}/v1/desktop/sessions/fixture-computer/events`,
+			{
+				headers: { Accept: "text/event-stream" },
+				signal: computerSseController.signal,
+			},
+		);
+		assert.equal(computerRes.status, 200);
+		await waitFor(
+			() =>
+				scene
+					.readEventLog()
+					.includes("sse-open:/v1/desktop/sessions/fixture-computer/events"),
+			"Computer session SSE connection to open",
+		);
+
+		const hookOrder = [];
+		unregisterThrow = manager.onBeforeStop(() => {
+			hookOrder.push("throwing-hook");
+			throw new Error("simulated hook error");
+		});
+		unregisterComputer = manager.onBeforeStop(() => {
+			hookOrder.push("computer-detach");
+			computerSseController.abort();
+			void computerRes.body?.cancel().catch(() => {});
+		});
+
+		// 3. Arm uvicorn-style SSE drain on SIGTERM: the server refuses to exit on
+		//    SIGTERM while any SSE socket remains open.
+		const armed = await scene.drainSseOnSigterm();
+		assert.equal(armed.openSse, 2);
+
+		const childPid = manager.getOwnedPid();
+		manager.shutdownTimeoutMs = { normal: 1500, restart: 1500, force: 1000 };
+		await manager.stop(true);
+
+		assert.deepEqual(hookOrder, ["throwing-hook", "computer-detach"]);
+		assert.equal(feedRelay.isConnected, false);
+		assert.equal(manager.feedRelay, null);
+		assert.equal(
+			processAlive(childPid),
+			false,
+			"backend must exit cleanly on SIGTERM once SSE sockets close",
+		);
+		const events = scene.readEventLog();
+		assert.ok(
+			events.includes("sse-close:/v1/desktop/events"),
+			`expected feed SSE to close: ${JSON.stringify(events)}`,
+		);
+		assert.ok(
+			events.includes("sse-close:/v1/desktop/sessions/fixture-computer/events"),
+			`expected Computer SSE to close: ${JSON.stringify(events)}`,
+		);
+		assert.ok(
+			events.includes("sse-drain-exit"),
+			`expected clean SIGTERM drain exit (not SIGKILL): ${JSON.stringify(events)}`,
+		);
+
+		// 4. After stop(true), getDesktopFeedRelay() builds a fresh relay cleanly.
+		const nextRelay = manager.getDesktopFeedRelay();
+		assert.notEqual(nextRelay, feedRelay);
+	} finally {
+		unregisterThrow?.();
+		unregisterComputer?.();
+		computerSseController.abort();
+		await scene.dispose();
+	}
+});
+
+test("stopSuccessorGeneration() escalates a stuck successor whose /health closes on SIGTERM to SIGKILL via matching birth stamp (Phase 17B)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"the owned generation to re-anchor onto the successor pid",
+		);
+		assert.equal(manager.ownedServe?.kind, "successor");
+		assert.equal(
+			typeof manager.ownedServe?.birthStamp,
+			"string",
+			"real kernel birth stamp (ps -o lstart=) must be captured on re-anchor",
+		);
+
+		// Trap SIGTERM and immediately close HTTP so /health becomes unreachable,
+		// reproducing uvicorn's shutdown Catch-22.
+		await scene.trapSigtermCloseHttp();
+		manager.shutdownTimeoutMs = { normal: 300, restart: 300, force: 2000 };
+
+		await manager.stop(false);
+		assert.equal(
+			processAlive(successorPid),
+			false,
+			"stuck successor must be terminated via SIGKILL escalation",
+		);
+		assert.equal(manager.holdsServingGeneration(), false);
+		assert.equal(manager.isOwnedCleanupComplete(), true);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("stopSuccessorGeneration() refuses SIGKILL (fail-closed) on birth-stamp mismatch and restores closing state on reversible stop (Phase 17B)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"the owned generation to re-anchor onto the successor pid",
+		);
+		await scene.trapSigtermCloseHttp();
+
+		// Simulate PID reuse between SIGTERM and SIGKILL escalation check.
+		let calls = 0;
+		manager.readProcessStartStamp = () => {
+			calls += 1;
+			return calls === 1
+				? "Mon Jan  1 10:00:00 2027"
+				: "Mon Jan  1 10:00:05 2027";
+		};
+		manager.shutdownTimeoutMs = { normal: 200, restart: 200, force: 500 };
+		assert.notEqual(
+			manager.healthCheckInterval,
+			null,
+			"health check must be armed before stop",
+		);
+
+		await assert.rejects(
+			() => manager.stop(false, { restoreClosingOnFailure: true }),
+			RE_SUCCESSOR_IDENTITY_UNPROVED,
+		);
+		assert.equal(
+			processAlive(successorPid),
+			true,
+			"fail-closed: a PID whose birth stamp changed must NEVER receive SIGKILL",
+		);
+		assert.equal(manager.holdsServingGeneration(), true);
+		assert.equal(
+			manager.isShuttingDown(),
+			false,
+			"reversible stop refusal must NOT leave isAppClosing stuck true",
+		);
+		assert.notEqual(
+			manager.healthCheckInterval,
+			null,
+			"reversible stop refusal must restore health check monitoring",
+		);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("stopSuccessorGeneration() refuses SIGKILL (fail-closed) when readProcessStartStamp returns null (Phase 17B)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"the owned generation to re-anchor onto the successor pid",
+		);
+		await scene.trapSigtermCloseHttp();
+
+		// Simulate Windows / unavailable ps returning null.
+		manager.readProcessStartStamp = () => null;
+		manager.shutdownTimeoutMs = { normal: 200, restart: 200, force: 500 };
+
+		await assert.rejects(
+			() => manager.stop(false, { restoreClosingOnFailure: true }),
+			RE_SUCCESSOR_IDENTITY_UNPROVED,
+		);
+		assert.equal(
+			processAlive(successorPid),
+			true,
+			"fail-closed: unreadable birth stamp must NEVER escalate to SIGKILL",
+		);
+		assert.equal(manager.holdsServingGeneration(), true);
+		assert.equal(manager.isShuttingDown(), false);
+		assert.notEqual(manager.healthCheckInterval, null);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
 	}
 });

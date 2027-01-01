@@ -15404,6 +15404,34 @@ test("Wave E-2: graceful 404/405 fallback on /resident for older Core daemons wi
 				2_000,
 				"upgraded daemon URL clears 404 cache and attaches resident SSE",
 			);
+
+			// 5. Phase 17B: onBackendStopping() closes resident SSE immediately ahead of
+			//    backend SIGTERM, and onBackendConnected() re-attaches cleanly afterward.
+			const sseCountBeforeStop = openSse.length;
+			assert.ok(sseCountBeforeStop >= 1);
+			const activeStreamRes = openSse.at(-1);
+			let sseClosedOnServer = false;
+			activeStreamRes.once("close", () => {
+				sseClosedOnServer = true;
+			});
+			manager.onBackendStopping();
+			assert.equal(manager.sessionStream.isConnected, false);
+			assert.equal(manager.sessionLease, null);
+			await waitUntil(
+				() => sseClosedOnServer,
+				2_000,
+				"onBackendStopping() must close open resident SSE socket on server",
+			);
+			const hitsBeforeReconnect = newResidentHits;
+			manager.onBackendConnected();
+			await waitUntil(
+				() =>
+					newResidentHits > hitsBeforeReconnect &&
+					manager.sessionLease?.sessionId === sidNew &&
+					manager.sessionStream.isConnectedForLease(manager.sessionLease),
+				2_000,
+				"onBackendConnected() must re-attach resident SSE after onBackendStopping()",
+			);
 		});
 	} finally {
 		for (const r of openSse) {
