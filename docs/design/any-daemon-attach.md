@@ -724,4 +724,11 @@ code against the design without re-deriving either.
    and pid, pairing is left to `recordTransportSuccess`, and no detach or
    compatibility banner is produced. S1 remains for a daemon this app did not
    spawn and for any succession the record cannot prove (the re-anchor is
-   fail-closed and falls through to the pre-existing exit handling).
+   fail-closed and falls through to the pre-existing exit handling). The
+   successor's identity is refreshed when it reloads in place (same pid, new
+   `instance_id`) so `stop()` and `emergencyStopOwned` keep re-proving against
+   what it answers with; a stop or quit that lands while the proof is in flight
+   or while the predecessor drains after ACK still ends the proven successor
+   rather than orphaning it. Known cost: a re-anchored successor carries no
+   private `idleUpdate` channel, so `overnightUpdateInstance()` is null and the
+   overnight cutover is unavailable until the next owned spawn.

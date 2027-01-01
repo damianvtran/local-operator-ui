@@ -843,6 +843,13 @@ interface StartOptions {
  * matching process name is not ownership (other tools run backends too).
  */
 interface OwnedServeBase {
+	/** Whether this generation's spawn opted into the PID-changing
+	 * ready-successor handoff (`LOCAL_OPERATOR_RELOAD_ALLOW_PID_CHANGE=1`).
+	 * Only an opted-in spawn can have produced a successor record, so only it
+	 * spends the bounded re-anchor probe on a clean exit; a gate-off spawn
+	 * retires immediately as it always did. Always true for a re-anchored
+	 * successor, which inherits the environment it was handed. */
+	handoffCapable: boolean;
 	idleUpdate: DesktopIdleUpdateChannel | null;
 	idleStopInFlight: Promise<IdleStopResult> | null;
 	exited: boolean;
@@ -4023,10 +4030,11 @@ export class BackendServiceManager {
 						verdict.usable ? verdict.version : null,
 					)
 				: resolveDistributionMarkers(this.venvPath).version;
+			const allowPidChangeHandoff = supportsReadySuccessorHandoff(
+				selectedBackendVersion,
+			);
 			const env = this.backendSpawnEnv(targetExecutable, {
-				allowPidChangeHandoff: supportsReadySuccessorHandoff(
-					selectedBackendVersion,
-				),
+				allowPidChangeHandoff,
 			});
 			/*
 			 * The interpreter to own, as CLAIMS rather than one path.
@@ -4107,7 +4115,11 @@ export class BackendServiceManager {
 			const idleUpdate = idleControl
 				? DesktopIdleUpdateChannel.from(child)
 				: null;
-			const generation = this.captureServe(child, idleUpdate);
+			const generation = this.captureServe(
+				child,
+				idleUpdate,
+				allowPidChangeHandoff,
+			);
 			captured = generation;
 			if (idleControl) {
 				// A failed spawn or early refusal can close stdin before Node flushes.
@@ -4511,8 +4523,9 @@ export class BackendServiceManager {
 	}
 
 	/**
-	 * Stop only the captured serve generation, including failed startups. A port
-	 * or process name is not ownership. Unconfirmed exit blocks replacement.
+	 * Stop the captured serve generation and any proven successor it hands the
+	 * listener to while this stop runs. A port or process name is not ownership.
+	 * Unconfirmed exit blocks replacement.
 	 */
 	async stop(
 		isRestart = false,
@@ -4522,32 +4535,50 @@ export class BackendServiceManager {
 		if (!isRestart) this.isAppClosing = true;
 		this.disposeStreamRelay();
 		this.stopHealthCheck();
-		const generation = this.ownedServe;
-		if (generation?.idleStopInFlight) {
+		const captured = this.ownedServe;
+		if (captured?.idleStopInFlight) {
 			// Let an in-flight private idle-stop handshake settle before deciding
 			// whether normal teardown is still needed: never signal mid-handshake,
 			// and never leave a live owned child unstopped once it settles.
-			await generation.idleStopInFlight.catch(() => {});
+			await captured.idleStopInFlight.catch(() => {});
 		}
 		/*
-		 * A bounded owned-successor re-anchor can be in flight when a quit or
-		 * restart lands right after the child exited cleanly (see `exited()`). Let
-		 * it settle first: it either installs the successor generation, which this
-		 * same stop must then end, or falls through and retires the predecessor.
+		 * Stop the generation captured at entry AND any proven successor it hands
+		 * the listener to while this stop runs. `exited()` starts the bounded
+		 * re-anchor for a clean exit 0 - including one this stop's own signal
+		 * lands on while a handoff is already retiring (see `handoffCapable`) -
+		 * and a successor that proves itself is a continuation of the captured
+		 * generation, never an unrelated replacement: it must be ended here rather
+		 * than orphaned holding this app's port.
 		 */
-		const pendingReanchor = this.reanchorAttempt;
-		if (pendingReanchor) await pendingReanchor.result.catch(() => {});
-		const active = this.ownedServe;
-		const capturedPid = generation ? this.generationPid(generation) : null;
-		if (
-			active &&
-			!active.exited &&
-			(active === generation ||
-				(capturedPid !== null &&
-					active.kind === "successor" &&
-					active.handoffFromPid === capturedPid))
-		)
-			await this.stopGeneration(active, isRestart, options.graceMs);
+		let current: OwnedServe | null = captured;
+		for (let pass = 0; pass < 8 && current; pass++) {
+			// A bounded re-anchor in flight decides on this pass: it either installs
+			// the successor that continues `current` or falls through and retires it.
+			if (this.reanchorAttempt)
+				await this.reanchorAttempt.result.catch(() => {});
+			const active = this.ownedServe;
+			if (!active) break;
+			if (active === current) {
+				if (active.exited) break;
+				await this.stopGeneration(active, isRestart, options.graceMs);
+				// A child's clean exit 0 may have started the successor re-anchor;
+				// the next pass awaits it and stops the continuation generation.
+				continue;
+			}
+			const currentPid = this.generationPid(current);
+			if (
+				active.kind === "successor" &&
+				currentPid !== null &&
+				active.handoffFromPid === currentPid
+			) {
+				current = active;
+				continue;
+			}
+			// A different generation that is not this stop's continuation (a
+			// concurrent replacement): not ours to touch, as before.
+			break;
+		}
 		// Resolver/readiness work must observe cancellation before an installer
 		// is allowed to replace files, even when stop arrived before spawn.
 		await this.startPromise;
@@ -4556,11 +4587,13 @@ export class BackendServiceManager {
 	private captureServe(
 		child: ChildProcess,
 		idleUpdate: DesktopIdleUpdateChannel | null = null,
+		handoffCapable = false,
 	): ChildOwnedServe {
 		let resolveExit = () => {};
 		const generation: ChildOwnedServe = {
 			kind: "child",
 			child,
+			handoffCapable,
 			idleUpdate,
 			idleStopInFlight: null,
 			exited: false,
@@ -4618,9 +4651,8 @@ export class BackendServiceManager {
 			if (
 				code === 0 &&
 				!signal &&
-				!generation.stop &&
-				!this.isAppClosing &&
-				predecessorPid !== null
+				predecessorPid !== null &&
+				generation.handoffCapable
 			) {
 				void this.reanchorOwnedSuccessor(predecessorPid).then((reanchored) => {
 					if (!reanchored && this.ownedServe === generation) {
@@ -4753,12 +4785,37 @@ export class BackendServiceManager {
 		try {
 			const successor = await this.proveHandedOffSuccessor(predecessorPid);
 			if (!successor) return false;
-			if (this.isAppClosing) return false;
 			const previous = this.ownedServe;
 			if (!previous || this.generationPid(previous) !== predecessorPid)
 				return false;
 			this.captureSuccessorGeneration(successor, predecessorPid);
 			this.isRunning = true;
+			/*
+			 * A QUIT/STOP LANDED WHILE THE PROOF WAS IN FLIGHT. Install the proven
+			 * generation anyway (no state push during shutdown) and start ending it
+			 * through the same proof-checked stop path - `stopGeneration` memoises
+			 * one promise per generation, so a `stop()` already awaiting this attempt
+			 * joins the same termination instead of orphaning the successor, and a
+			 * synchronous `emergencyStopOwned()` that could not await the proof still
+			 * gets the successor ended here.
+			 */
+			if (this.isAppClosing) {
+				const generation = this.ownedServe;
+				logger.info(
+					`Owned daemon handed off to ready successor pid ${successor.pid} during shutdown; stopping the proven successor.`,
+					LogFileType.BACKEND,
+				);
+				if (generation?.kind === "successor") {
+					void this.stopGeneration(generation, false).catch((error) => {
+						logger.error(
+							"Owned successor stop during shutdown failed",
+							LogFileType.BACKEND,
+							error,
+						);
+					});
+				}
+				return true;
+			}
 			/*
 			 * The `reanchored` arm adopts the answering identity and leaves `owned`
 			 * alone (still true: this app's daemon handed the listener over) and
@@ -4863,6 +4920,7 @@ export class BackendServiceManager {
 			prefix: successor.prefix,
 			url: successor.url,
 			handoffFromPid,
+			handoffCapable: true,
 			idleUpdate: null,
 			idleStopInFlight: null,
 			exited: false,
@@ -4885,7 +4943,15 @@ export class BackendServiceManager {
 		return generation;
 	}
 
-	/** A hint for planning; the stop path re-proves the same child and health. */
+	/**
+	 * A hint for planning; the stop path re-proves the same child and health.
+	 *
+	 * Only a spawned child has the private idle-update channel (`idleUpdate`), so
+	 * after a ready-successor handoff this returns null and the overnight
+	 * cutover is unavailable for the rest of the session, until the next owned
+	 * spawn. Documented cost of re-anchoring a pid-backed successor; the
+	 * ordinary overnight path still requires the nightly private stop channel.
+	 */
 	overnightUpdateInstance(): string | null {
 		const generation = this.ownedServe;
 		if (!generation || generation.kind !== "child") return null;
@@ -5036,12 +5102,21 @@ export class BackendServiceManager {
 
 	/**
 	 * Whether the successor still answers `/health` at its address as the exact
-	 * process this app re-anchored onto (same pid, same instance id).
+	 * process this app re-anchored onto, and refresh the identity it records.
 	 *
-	 * The one proof a pid-backed generation can offer before it is signalled: a
-	 * pid is recyclable and a responding port is anyone's, so neither alone is
-	 * ownership (`OwnedServe`'s note). Fail-closed: anything but an `identified`
-	 * answer with the recorded pid refuses the signal.
+	 * A pid-backed generation has no `ChildProcess` handle, so `/health` is its
+	 * only identity proof. Two accepted shapes, both requiring the recorded pid:
+	 *
+	 *  - `identified` under the recorded `instance_id`: this app's successor as
+	 *    it was re-anchored;
+	 *  - `identity-mismatch` on the SAME pid: an in-place reload of that process
+	 *    (`os.execve` reload / loop_watchdog re-exec) mints a new `instance_id`
+	 *    while keeping pid and listener - the same rule `probeAttachedDaemon`
+	 *    re-anchors on (`holdsOwnedSuccessor`). Adopting the minted id keeps the
+	 *    generation stoppable instead of frozen on an id the process replaced.
+	 *
+	 * Fail-closed: a different pid, an unreachable socket or a non-daemon answer
+	 * is not proof and refuses the signal.
 	 */
 	private async successorAnswersAsOurs(
 		generation: SuccessorOwnedServe,
@@ -5049,9 +5124,42 @@ export class BackendServiceManager {
 		const probe = await probeIdentity(generation.url, generation.instanceId, {
 			timeoutMs: PROBE_TIMEOUT_MS,
 		});
-		return (
-			probe.outcome === "identified" && probe.identity.pid === generation.pid
-		);
+		if (
+			(probe.outcome === "identified" ||
+				probe.outcome === "identity-mismatch") &&
+			probe.identity.pid === generation.pid
+		) {
+			this.refreshSuccessorGeneration(generation, probe.identity);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Adopt the identity a probe just proved for `generation` (an in-place reload
+	 * re-mints `instanceId`; `prefix` follows if it moved). */
+	private refreshSuccessorGeneration(
+		generation: SuccessorOwnedServe,
+		identity: Pick<HealthIdentity, "instanceId" | "prefix">,
+	): void {
+		generation.instanceId = identity.instanceId;
+		if (identity.prefix) generation.prefix = identity.prefix;
+	}
+
+	/**
+	 * Apply a re-anchor proved by `probeAttachedDaemon` to the owned successor
+	 * generation with that pid, so `stop()` and `emergencyStopOwned()` re-prove
+	 * against the identity the process answers with NOW rather than the one it
+	 * was first re-anchored under (MAJOR-1: a successor that reloads in place
+	 * keeps its pid and mints a new `instance_id`).
+	 */
+	private adoptOwnedSuccessorIdentity(
+		pid: number,
+		identity: Pick<HealthIdentity, "instanceId" | "prefix">,
+	): void {
+		const generation = this.ownedServe;
+		if (generation?.kind !== "successor" || generation.pid !== pid) return;
+		this.refreshSuccessorGeneration(generation, identity);
 	}
 
 	/** Send one signal to a proven successor pid; `false` when it is already gone. */
@@ -5826,6 +5934,11 @@ export class BackendServiceManager {
 					// type's `undefined` instead of the answering value.
 					{ ...probe.identity, url: this.backendUrl }
 				: null;
+		// An owned successor that reloaded in place keeps the pid this app
+		// re-anchored onto and mints a new instance id: adopt it so ownership
+		// proofs (`stop`, `emergencyStopOwned`) use the identity it answers with.
+		if (reanchored)
+			this.adoptOwnedSuccessorIdentity(reanchored.pid, reanchored);
 		const answersThisApp =
 			reanchored !== null ||
 			(probe.outcome === "identified" &&
@@ -6072,6 +6185,16 @@ export class BackendServiceManager {
 	/** The tick's own work, without the overlap guard `checkBackendHealth` holds. */
 	private async runHealthCheck(): Promise<void> {
 		if (this.isAppClosing) return;
+		/*
+		 * A bounded re-anchor is in flight after an owned process exited cleanly:
+		 * the tick's pid is the DEAD predecessor while the proven successor may be
+		 * answering under its own pid and instance id. Sampling either as a
+		 * pid-dead or a contradiction publishes a detach/successor-pairing banner
+		 * over a handoff that is about to be adopted (MINOR-1). The window is
+		 * bounded (~2 s), so skipping the tick costs nothing a later tick or
+		 * `recoverFromDetachment` does not answer again.
+		 */
+		if (this.reanchorAttempt) return;
 
 		// A child of ours whose pid is gone is EVIDENCE, not a timeout to
 		// interpret: no probe is needed to learn something we already know.
@@ -6799,12 +6922,12 @@ export class BackendServiceManager {
 	 * returned first unconditionally, so a manager that had adopted a daemon and then
 	 * spawned its own would read every drift reading off the OLDER process's record -
 	 * a phantom skew against a process that is not serving, and the successor re-read
-	 * from the same document afterwards. A pid is only ever read for a generation this
-	 * process holds (`this.process`), which is the same invariant `stop()` acts on, so
-	 * the two arms cannot be confused: while a generation is held, its own record is
-	 * the answer even when that read fails or is not written yet - an absence the
-	 * decision reports as `no-boot-reading` rather than papering over with another
-	 * process's numbers.
+	 * from the same document afterwards. The record read is always the CURRENT owned
+	 * generation's pid (`getOwnedPid()` - the spawned child or the re-anchored
+	 * successor), which is the same invariant `stop()` acts on, so the two arms cannot
+	 * be confused: while a generation is held, its own record is the answer even when
+	 * that read fails or is not written yet - an absence the decision reports as
+	 * `no-boot-reading` rather than papering over with another process's numbers.
 	 */
 	private servingRecord(): ServeRecord | null {
 		const pid = this.getOwnedPid();
