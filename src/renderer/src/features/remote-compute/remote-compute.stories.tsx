@@ -793,7 +793,7 @@ export const CloudRowReadyFaster: Story = {
 };
 
 export const CloudRowChecking: Story = {
-	name: "Radient Cloud row — Checking… (optimistic pickable)",
+	name: "Radient Cloud row — Checking… (awaiting price)",
 	render: () => (
 		<CloudRowFrame
 			view={cloudRowState({

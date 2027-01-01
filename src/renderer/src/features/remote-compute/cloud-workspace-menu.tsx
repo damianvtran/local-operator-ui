@@ -360,13 +360,11 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 		}
 		if (resolvedDraftKey) {
 			const branch = branchInput.trim();
+			// Cloning attaches a repo, never a new paid destination or speed.
+			if (!draft?.computeTarget) return;
 			useCanonicalSessionsStore.getState().updateDraft(resolvedDraftKey, {
 				cloudRepoUrl: url,
 				cloudRepoBranch: branch || undefined,
-				computeTarget: draft?.computeTarget ?? {
-					kind: "cloud",
-					mode: useCanonicalSessionsStore.getState().preferredCloudMode,
-				},
 			});
 		}
 		setCloneOpen(false);

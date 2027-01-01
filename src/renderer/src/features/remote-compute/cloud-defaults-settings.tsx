@@ -28,7 +28,7 @@ export const CloudDefaultsSettings: FC = () => {
 		(s) => s.setPreferredCloudMode,
 	);
 	const capacityQuery = useCloudCapacity(true, { pollMs: 60_000 });
-	const capacity = capacityQuery.data ?? null;
+	const capacity = capacityQuery.quote;
 
 	const rateLine = (mode: CloudComputeMode): string | null => {
 		// Never quote fallback rates before the vendor's capacity rates answer:
@@ -62,7 +62,7 @@ export const CloudDefaultsSettings: FC = () => {
 					{t("ui.chat.cloud_session.settings.compute_label")}
 				</legend>
 				<RadioGroup
-					value={preferredMode}
+					value={preferredMode ?? ""}
 					onValueChange={(next) => {
 						if (next === "cheap" || next === "fast") {
 							setPreferredMode(next);

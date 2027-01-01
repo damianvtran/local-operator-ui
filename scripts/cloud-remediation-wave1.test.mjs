@@ -36,9 +36,9 @@ const bundle = await build({
 			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { seedPendingSends, discardPendingSends, pendingSendForView } from "./src/renderer/src/shared/hooks/use-canonical-session";',
 			'export { resynthesisePendingSend } from "./src/renderer/src/shared/store/canonical-sessions-store";',
-			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
+			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudCapacity, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
 			'export { cloudRefusalView, cloudSessionBannerModel, uploadFailureBody, uploadItemStatusLabel, normalizePublicRepoUrl } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
-			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { admitChatDraft, resetCloudAccess, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
 			'export { useCloudCatalogueSync, cloudKeys, useCloudSessionDetail, useCloudSessionFiles, useCloudSwitchComputeMode, useCloudSessionPatch, useCloudSessionWake, useCloudSessionUpload, useCloudSessionStop } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
@@ -223,7 +223,7 @@ async function eventually(check) {
 }
 
 for (const legacy of [null, "cheap", "fast", "invalid"]) {
-	test(`Cloud preference: migrate ${legacy} once, isolate accounts and restore on reauthentication`, async (t) => {
+	test(`Cloud preference: unowned ${legacy} cannot silently select a tier for any account`, async (t) => {
 		const key = "lop.preferredCloudMode";
 		if (legacy !== null) localStorage.setItem(key, legacy);
 		t.after(() => {
@@ -234,13 +234,10 @@ for (const legacy of [null, "cheap", "fast", "invalid"]) {
 			body: { sessions: [] },
 		}));
 		const preferred = () => store.getState().preferredCloudMode;
-		assert.equal(preferred(), legacy === "cheap" ? "cheap" : "fast");
-		if (legacy === "cheap" || legacy === "fast") {
-			assert.equal(localStorage.getItem(key), null);
-			assert.equal(localStorage.getItem(`${key}:a`), legacy);
-		} else {
-			assert.equal(localStorage.getItem(`${key}:a`), null);
-		}
+		const initial = legacy === "cheap" || legacy === "fast" ? null : "fast";
+		assert.equal(preferred(), initial);
+		assert.equal(localStorage.getItem(key), legacy);
+		assert.equal(localStorage.getItem(`${key}:a`), null);
 		store.getState().setPreferredCloudMode("cheap");
 		const draft = "draft:test-once";
 		seedCloudDraft(draft);
@@ -253,11 +250,11 @@ for (const legacy of [null, "cheap", "fast", "invalid"]) {
 			"a one-off target is not a preference edit",
 		);
 		m.beginRadientAuthorityTransition(client);
-		assert.equal(preferred(), "fast");
+		assert.equal(preferred(), null);
 		store.getState().setPreferredCloudMode("cheap");
-		assert.equal(preferred(), "fast", "unresolved identity cannot save");
+		assert.equal(preferred(), null, "unresolved identity cannot save");
 		signIn("b");
-		assert.equal(preferred(), "fast");
+		assert.equal(preferred(), initial);
 		store.getState().setPreferredCloudMode("fast");
 		signIn("a");
 		assert.equal(preferred(), "cheap");
@@ -267,24 +264,33 @@ for (const legacy of [null, "cheap", "fast", "invalid"]) {
 	});
 }
 
-test("an upgrade with read-only storage keeps Cheap without handing it to the next account", async (t) => {
+test("a failed preference write and later recovery never attribute the old device key", async (t) => {
 	const key = "lop.preferredCloudMode";
 	localStorage.setItem(key, "cheap");
-	t.after(() => localStorage.removeItem(key));
+	t.after(() => {
+		localStorage.removeItem(key);
+		localStorage.removeItem(`${key}:a`);
+	});
 	const proto = Object.getPrototypeOf(localStorage);
 	const set = proto.setItem;
-	t.mock.method(proto, "setItem", function (name, value) {
+	const blocked = t.mock.method(proto, "setItem", function (name, value) {
 		if (name.startsWith(`${key}:`)) throw new Error("quota");
 		return set.call(this, name, value);
 	});
 	const { store, signIn } = await mountCatalogue(t, () => ({
 		body: { sessions: [] },
 	}));
+	assert.equal(store.getState().preferredCloudMode, null);
+	store.getState().setPreferredCloudMode("cheap");
 	assert.equal(store.getState().preferredCloudMode, "cheap");
+	assert.equal(localStorage.getItem(`${key}:a`), null);
+	blocked.mock.restore();
+	store.getState().setPreferredCloudMode("fast");
 	signIn("b");
-	assert.equal(store.getState().preferredCloudMode, "fast");
+	assert.equal(store.getState().preferredCloudMode, null);
 	signIn("a");
-	assert.equal(store.getState().preferredCloudMode, "cheap");
+	assert.equal(store.getState().preferredCloudMode, "fast");
+	assert.equal(localStorage.getItem(key), "cheap");
 });
 
 test("catalogue follows creation cursors for old active rows without duplicating local or peer rows", async (t) => {
@@ -836,8 +842,13 @@ test("a write during the network walk outranks its older complete answer", async
 	assert.ok(rows["cloud:old"].pinned && rows["cloud:created"]);
 });
 
+const quoted = m.normalizeCloudCapacity({
+	funded: true,
+	prices: { cheap: "0.04", fast: "0.19" },
+});
 function seedCloudDraft(key, extra = {}) {
 	m.useCanonicalSessionsStore.setState((s) => ({
+		cloudCreateCapacity: quoted,
 		drafts: {
 			...s.drafts,
 			[key]: {
@@ -1110,9 +1121,108 @@ async function admitWithOpeningEcho(key, text) {
 	}
 }
 
-test("first use sends Fast explicitly and does not switch tiers or retry a billing refusal", async () => {
+test("a real terminal steer refusal offers the live tier, never the opposite default", async (t) => {
+	const store = m.useCanonicalSessionsStore;
+	const original = store.getState();
+	t.after(() => store.setState(original));
+	for (const [mode, preference, label] of [
+		["cheap", "fast", "Cheaper"],
+		["fast", "cheap", "Faster"],
+	]) {
+		const bare = `terminal_${mode}`;
+		const id = `cloud:${bare}`;
+		const writes = [];
+		store.setState({ preferredCloudMode: preference });
+		store.getState().settleCloudCatalogue([
+			m.normalizeCloudSession({
+				...summaryWire(bare, "running"),
+				compute_mode: mode,
+			}),
+		]);
+		currentHandler = async (req) => {
+			if (req.method === "POST") writes.push(req.url);
+			return { status: 409, body: { error: { code: "session_terminal" } } };
+		};
+		await m.admitChatDraft(`send:${id}`, sendInput("Terminal fixture"), id);
+		const view = store.getState().cloudRefusals[m.cloudRefusalKey(id)];
+		assert.deepEqual(
+			view.actions.map((a) => [a.id, a.label]),
+			[["new-chat", `Start new chat with ${label}`]],
+		);
+		assert.deepEqual(writes, [`/v1/desktop/cloud-sessions/${bare}/steer`]);
+		assert.equal(store.getState().preferredCloudMode, preference);
+		m.discardPendingSends(id);
+	}
+});
+
+test("missing, pending or refused Fast quotes block a paid create without a delayed replay", async (t) => {
+	const store = m.useCanonicalSessionsStore;
+	const initial = store.getState();
+	t.after(() => store.setState(initial));
+	const requests = [];
+	currentHandler = async ({ method, url }) => {
+		requests.push([method, url]);
+		return { status: 503 };
+	};
+	for (const [i, capacity] of [
+		null,
+		m.normalizeCloudCapacity({}),
+		m.normalizeCloudCapacity({ prices: { cheap: "0.04" } }),
+		m.normalizeCloudCapacity({
+			compute_modes: [
+				{ id: "fast", price_usd_per_hour: null, display_price: null },
+			],
+		}),
+	].entries()) {
+		const key = `draft:quote-${i}`;
+		seedCloudDraft(key, { computeTarget: { kind: "cloud", mode: "fast" } });
+		store.setState({ cloudCreateCapacity: capacity });
+		assert.equal(
+			await m.admitChatDraft(key, sendInput("Test blocked create")),
+			null,
+		);
+		assert.equal(store.getState().drafts[key].computeTarget.mode, "fast");
+		assert.equal(store.getState().drafts[key].submittedText, undefined);
+		assert.equal(store.getState().drafts[key].pending, false);
+		assert.equal(m.pendingSendForView(key), null);
+		store.setState({ cloudCreateCapacity: quoted });
+		assert.deepEqual(requests, []);
+	}
+});
+
+test("capacity refresh immediately revokes the old quote until a successful account-scoped result", async (t) => {
+	const { client, store, signIn } = await mountCatalogue(t, () => ({
+		body: { sessions: [] },
+	}));
+	await eventually(() => store.getState().cloudCreateCapacity);
+	const release = Promise.withResolvers();
+	t.after(() => release.resolve());
+	currentHandler = async () => {
+		await release.promise;
+		return { status: 503, body: { error: { code: "unavailable" } } };
+	};
+	const refresh = client.refetchQueries({ queryKey: m.cloudKeys.capacity });
+	assert.equal(store.getState().cloudCreateCapacity, null);
+	release.resolve();
+	await refresh;
+	assert.equal(store.getState().cloudCreateCapacity, null);
+	currentHandler = async () => ({ body: { prices: { fast: "0.19" } } });
+	await client.refetchQueries({ queryKey: m.cloudKeys.capacity });
+	await eventually(
+		() =>
+			store.getState().cloudCreateCapacity?.modes.fast?.priceUsdPerHour ===
+			"0.19",
+	);
+	signIn("b");
+	assert.equal(store.getState().cloudCreateCapacity, null);
+});
+
+test("first use sends Fast explicitly and does not switch tiers or retry a billing refusal", async (t) => {
 	const key = "draft:first-cloud-choice";
 	const store = m.useCanonicalSessionsStore;
+	const initial = store.getState();
+	t.after(() => store.setState(initial));
+	m.resetCloudAccess("test:first", true, "test:first");
 	seedCloudDraft(key, { computeTarget: null });
 	const state = store.getState();
 	assert.equal(state.preferredCloudMode, "fast");
