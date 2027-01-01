@@ -23,6 +23,7 @@ import {
 	getOrgSkill,
 	getPublicSkill,
 	hubSourceAddress,
+	listArchivedPublicSkills,
 	listOrgSkills,
 	listPublicSkills,
 } from "@shared/api/radient/skills-api";
@@ -82,6 +83,7 @@ export function useRemoteSkills(
 	scope: HubSkillScope,
 	page: number,
 	enabled: boolean,
+	archived = false,
 ) {
 	const client = useQueryClient();
 	const capabilities = useDesktopCapabilities();
@@ -92,6 +94,7 @@ export function useRemoteSkills(
 			scope.visibility,
 			scope.tenantId,
 			page,
+			...(archived ? ["archived"] : []),
 		],
 		enabled:
 			enabled &&
@@ -100,7 +103,7 @@ export function useRemoteSkills(
 		queryFn: async () => {
 			requireSkillsAdapter(client);
 			if (scope.visibility === "org") {
-				const result = (await listOrgSkills(scope.tenantId)).result;
+				const result = (await listOrgSkills(scope.tenantId, archived)).result;
 				return {
 					rows: result.skills,
 					pages: 1,
@@ -111,7 +114,9 @@ export function useRemoteSkills(
 				};
 			}
 			const result = (
-				await listPublicSkills(apiConfig.radientBaseUrl, page, 20)
+				archived
+					? await listArchivedPublicSkills(page, 20)
+					: await listPublicSkills(apiConfig.radientBaseUrl, page, 20)
 			).result;
 			return {
 				rows: result.records,

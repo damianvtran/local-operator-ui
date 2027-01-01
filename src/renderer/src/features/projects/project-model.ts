@@ -634,11 +634,16 @@ export function listRowMeta(
 		| "live_sessions"
 	>,
 	locale?: string,
+	now: Date = new Date(),
 ): { key: string; text: string }[] {
 	const rows: { key: string; text: string }[] = [];
 	const day = formatProjectDay(
 		project.completed_at ?? project.target_date,
 		locale,
+		// The reader's clock, read once by the caller (`now`, like every other
+		// day label in this file): the year is printed only outside the reader's
+		// current year, so a caller/test that pins `now` gets a stable label.
+		now,
 	);
 	if (day) {
 		rows.push({

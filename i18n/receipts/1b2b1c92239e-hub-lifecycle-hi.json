@@ -1,0 +1,24 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "1b2b1c92239e-hub-lifecycle-hi",
+  "namespace": "ui.hub.lifecycle",
+  "locale": "hi",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+    "hi": "1549fd4a5234c36b8a9ce016b49b09381b639b846bedb3266442a2ba98bacb38"
+  },
+  "findings": [
+    {
+      "severity": "minor",
+      "id": "HI-LC-1",
+      "key": "ui.hub.lifecycle.unsupported",
+      "current": "Local Operator का यह संस्करण संस्करण इतिहास या संग्रहित आइटम का समर्थन नहीं करता। इन्हें उपयोग करने के लिए Local Operator अपडेट करें।",
+      "proposed": "Local Operator के इस संस्करण में संस्करण इतिहास या संग्रहित आइटम समर्थित नहीं हैं। इन्हें उपयोग करने के लिए Local Operator अपडेट करें।",
+      "reason": "यह संस्करण संस्करण इतिहास repeats संस्करण twice in a row. The के इस संस्करण में frame separates the words while keeping the established संस्करण इतिहास term."
+    }
+  ]
+}

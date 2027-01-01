@@ -1,0 +1,24 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "1b2b1c92239e-hub-lifecycle-ur",
+  "namespace": "ui.hub.lifecycle",
+  "locale": "ur",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+    "ur": "f6548f2fe3df8f6b218c0260359c9cccee49ec544220ba917698fe8ac90c4034"
+  },
+  "findings": [
+    {
+      "severity": "minor",
+      "id": "UR-LC-1",
+      "key": "ui.hub.lifecycle.unsupported",
+      "current": "Local Operator کا یہ ورژن ورژن کی تاریخچہ یا آرکائیو شدہ آئٹمز کو سپورٹ نہیں کرتا۔ انہیں استعمال کرنے کے لیے Local Operator کو اپ ڈیٹ کریں۔",
+      "proposed": "Local Operator کے اس ورژن میں ورژن کی تاریخچہ یا آرکائیو شدہ آئٹمز سپورٹ نہیں ہیں۔ انہیں استعمال کرنے کے لیے Local Operator کو اپ ڈیٹ کریں۔",
+      "reason": "یہ ورژن ورژن کی تاریخچہ stutters the same word twice in a row. The کے اس ورژن میں frame separates the two words and keeps the established ورژن کی تاریخچہ term intact."
+    }
+  ]
+}

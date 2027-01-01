@@ -107,6 +107,7 @@ export async function stopAppTree({
 	userData,
 	isExited,
 	deadlineMs = STOP_DEADLINE_MS,
+	settleMs = 500,
 	wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
 	const killGroup = (signal) => {
@@ -127,11 +128,11 @@ export async function stopAppTree({
 	if (!isExited()) {
 		escalated = true;
 		killGroup("SIGKILL");
-		await wait(500);
+		await wait(settleMs);
 	}
 	const groupExited = isExited();
 
-	await wait(500);
+	await wait(settleMs);
 	// No profile to scan for: a server (Storybook, via `with-storybook.mjs`) carries
 	// no `--user-data-dir`, so the group signal is the whole mechanism and the pid
 	// answering is the whole verdict. The caller checks its port separately.
@@ -171,7 +172,7 @@ export async function stopAppTree({
 		}
 		reaped.push({ ...entry, killed });
 	}
-	if (found.length > 0) await wait(500);
+	if (found.length > 0) await wait(settleMs);
 	const survivors = thisRunProfile(userData) ?? [];
 	return {
 		groupSignalled,

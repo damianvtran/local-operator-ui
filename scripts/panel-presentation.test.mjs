@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
+import { build } from "esbuild";
 
 /*
  * The panels that need no conversation, and the ONE predicate that says so.
@@ -78,44 +80,165 @@ test("the three machine panels are declared as one kind on the table", () => {
 	);
 });
 
-test("destinationNeedsSession is defined once, on the table", () => {
-	const registry = code(REGISTRY);
-	assert.match(
-		registry,
-		/export function destinationNeedsSession\(\s*destination: string \| undefined,?\s*\): boolean/,
-		"the predicate must be exported from the destination table",
+async function loadPickerRegistry() {
+	const stubIds = new Set([
+		"./destination-pickers",
+		"./mcp-picker",
+		"../move-session",
+		"../components/slash-argument-rows",
+		"../../../shared/api/local-operator/desktop-hooks",
+	]);
+	const bundle = await build({
+		entryPoints: [REGISTRY],
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		packages: "external",
+		jsx: "automatic",
+		write: false,
+		plugins: [
+			{
+				name: "picker-registry-stubs",
+				setup(b) {
+					b.onResolve({ filter: /.*/ }, (args) => {
+						if (stubIds.has(args.path)) {
+							return { path: args.path, namespace: "stub" };
+						}
+						return null;
+					});
+					b.onLoad({ filter: /.*/, namespace: "stub" }, (args) => {
+						if (args.path === "./destination-pickers") {
+							return {
+								contents: [
+									"AnalyticsView",
+									"ApprovalsPicker",
+									"ContextView",
+									"CopyPicker",
+									"CredentialPicker",
+									"EffortPicker",
+									"FailoversView",
+									"FastPicker",
+									"ForkPicker",
+									"GoalPicker",
+									"HelpPalette",
+									"InfoView",
+									"LoginPicker",
+									"LogoutPicker",
+									"LoopPicker",
+									"ModelPicker",
+									"NewSessionPicker",
+									"ProfilePicker",
+									"ReloadPicker",
+									"RenamePicker",
+									"ResumePicker",
+									"SessionView",
+									"SkillsPicker",
+									"StopPicker",
+									"ThemePicker",
+									"UsageView",
+								]
+									.map((name) => `export const ${name} = () => null;`)
+									.join("\n"),
+								loader: "js",
+							};
+						}
+						if (args.path === "./mcp-picker") {
+							return {
+								contents: "export const McpPicker = () => null;",
+								loader: "js",
+							};
+						}
+						if (args.path === "../move-session") {
+							return {
+								contents:
+									"export const runMoveSessionFromDispatch = async () => {};",
+								loader: "js",
+							};
+						}
+						if (args.path === "../components/slash-argument-rows") {
+							return {
+								contents: 'export const TAG_INLINE_ARGUMENT = "tag";',
+								loader: "js",
+							};
+						}
+						return {
+							contents: "export const desktopFeatureEnabled = () => true;",
+							loader: "js",
+						};
+					});
+				},
+			},
+		],
+	});
+	const outPath = new URL(
+		`./_picker-registry-${process.pid}-${Math.random().toString(36).slice(2)}.mjs`,
+		import.meta.url,
 	);
-	/*
-	 * The definition itself, not only its name: it answers `true` for a destination
-	 * the table has no row for, which is the same answer the dispatcher's gate gives
-	 * an unknown destination. A body that returned `false` there would let an
-	 * unrouted command through the gate.
-	 */
-	assert.match(
-		registry,
-		/const entry = DESTINATIONS\[destination\];/,
-		"the entry is read off the table, so a destination the table has no row for reads `undefined` rather than a name list",
-	);
-	assert.match(
-		registry,
-		/if \(!entry\) return true;/,
-		"a destination the table has no row for answers `true`: the same refusal the dispatcher's gate gives it",
-	);
-	assert.match(
-		registry,
-		/if \(entry\.kind === "machine-panel" \|\| entry\.kind === "aida"\) return false;/,
-		"the two KINDS that address no conversation stay exempt - a machine panel describes the machine, and `/aida` OPENS her conversation",
-	);
-	assert.match(
-		registry,
-		/if \(entry\.kind === "navigate"\) return entry\.sessionless !== true;/,
-		"a navigate row is exempt only with its own `sessionless` opt-in (`/notifications`, contract section 8): a page that addresses no conversation must run on a draft pane",
-	);
-	assert.match(
-		registry,
-		/return !\(entry\.kind === "picker" && entry\.sessionless === true\);/,
-		"and the picker side has its own per-row exemption (issue #625): only a row carrying the measured `sessionless` opt-in is presentable on a pane with none",
-	);
+	await writeFile(outPath, bundle.outputFiles[0].text);
+	try {
+		return await import(outPath.href);
+	} finally {
+		await unlink(outPath).catch(() => {});
+	}
+}
+
+test("destinationNeedsSession and machinePanelFor classify real destinations behaviorally", async () => {
+	const { destinationNeedsSession, machinePanelFor } =
+		await loadPickerRegistry();
+
+	// Unknown / undefined destinations fail closed (require a session).
+	assert.equal(destinationNeedsSession(undefined), true);
+	assert.equal(destinationNeedsSession("nonexistent.destination"), true);
+
+	// The three machine panels resolve through machinePanelFor and need no session.
+	for (const destination of ["info", "usage", "analytics"]) {
+		assert.equal(
+			destinationNeedsSession(destination),
+			false,
+			`machine panel \`${destination}\` must run without a session`,
+		);
+		assert.equal(
+			typeof machinePanelFor(destination),
+			"function",
+			`machinePanelFor(\`${destination}\`) must return a component`,
+		);
+	}
+
+	// `/aida` opens Aida's conversation without requiring an open session.
+	assert.equal(destinationNeedsSession("aida.open"), false);
+	assert.equal(machinePanelFor("aida.open"), undefined);
+
+	// The five sessionless pickers + `/notifications` navigate row need no session.
+	for (const destination of [
+		"commands",
+		"sessions.resume",
+		"appearance",
+		"auth.login",
+		"auth.logout",
+		"notifications",
+	]) {
+		assert.equal(
+			destinationNeedsSession(destination),
+			false,
+			`sessionless destination \`${destination}\` must not require a session`,
+		);
+		assert.equal(machinePanelFor(destination), undefined);
+	}
+
+	// Session-scoped destinations keep requiring an active session.
+	for (const destination of [
+		"skills",
+		"mcp",
+		"sessions.reload",
+		"session.diagnostics",
+	]) {
+		assert.equal(
+			destinationNeedsSession(destination),
+			true,
+			`session-scoped destination \`${destination}\` must require a session`,
+		);
+		assert.equal(machinePanelFor(destination), undefined);
+	}
 });
 
 test("the five sessionless pickers carry the opt-in, and only they do", () => {

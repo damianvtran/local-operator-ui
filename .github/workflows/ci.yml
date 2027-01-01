@@ -243,20 +243,37 @@ jobs:
           pnpm check-types
           pnpm check-edit-diffs
 
-      # Path-scoped behind `release_contracts` (~60s): only runs when workflows,
+      # Path-scoped behind `release_contracts`: only runs when workflows,
       # manifests, build config, or release/CI scripts change (fail-open).
+      # All contract test files run in a single `node --test` invocation so Node
+      # executes them concurrently across all runner vCPUs (~25s vs ~182s).
+      # `scripts/computer-host.test.mjs` is a 23K-line feature suite already
+      # covered by `full-suite.yml` and `affected-tests`, so it is kept out of
+      # this contract lane.
       - name: Check release contracts
         id: check_release_contracts
         if: steps.classify.outputs.release_contracts != 'false'
         run: |
           node scripts/test-validate-release.mjs
-          node --test scripts/test-release-safety.mjs scripts/test-publish-workflow.mjs scripts/test-version-bump-guard.mjs scripts/ci-scope.test.mjs scripts/native-bytecode-artifact.test.mjs
-          node --test scripts/mac-build-arch.test.mjs
-          node --test scripts/appimage-update-info.test.mjs
-          node --test scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs
-          node --test scripts/upload-release.test.mjs
-          node --test scripts/computer-pack.test.mjs scripts/computer-sign.test.mjs scripts/computer-companion.test.mjs scripts/computer-host.test.mjs
+          node --test scripts/test-release-safety.mjs scripts/test-publish-workflow.mjs scripts/test-version-bump-guard.mjs scripts/ci-scope.test.mjs scripts/native-bytecode-artifact.test.mjs scripts/mac-build-arch.test.mjs scripts/appimage-update-info.test.mjs scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs scripts/upload-release.test.mjs scripts/computer-pack.test.mjs scripts/computer-sign.test.mjs scripts/computer-companion.test.mjs
           bash scripts/require-report.sh "Build environment contracts" node scripts/check-build-env.mjs
+
+      - name: Restore Cargo cache for Rust companion
+        if: steps.classify.outputs.rust_companion != 'false'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/computer/rust/target
+          key: cargo-computer-v1-${{ runner.os }}-${{ hashFiles('native/computer/rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-computer-v1-${{ runner.os }}-
+
+      - name: Test Rust computer companion
+        id: check_rust_companion
+        if: steps.classify.outputs.rust_companion != 'false'
+        run: |
           if command -v cargo >/dev/null 2>&1; then
             cargo test --locked --manifest-path native/computer/rust/Cargo.toml
           fi

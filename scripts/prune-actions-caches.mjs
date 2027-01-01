@@ -7,12 +7,14 @@
  *     stale PR/branch caches (>48h), and superseded `refs/heads/main`
  *     generations (>2 per family) with a soft quota safety valve so shared
  *     `main` caches never hit GitHub's 10 GB eviction cliff.
- *   - `--check-release-caches`: computes the exact 9 shared `refs/heads/main`
- *     release cache keys (LF hashes for macOS/Linux, CRLF hashes for Windows)
+ *   - `--check-release-caches`: computes the exact 12 shared `refs/heads/main`
+ *     release cache keys (LF hashes for macOS/Linux, CRLF hashes for Windows,
+ *     and OS-independent Git tree hashes for native companion sources)
  *     and checks them against the live Actions Cache API so `warm-macos`,
  *     `warm-windows`, and `warm-linux` only boot when a key is truly missing.
  */
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -60,7 +62,38 @@ export const RELEASE_CACHE_INPUTS = {
 		"src/shared/bundled-runtime-layout.json",
 	],
 	pnpmLock: ["pnpm-lock.yaml"],
+	macosComputerCompanionDir: "native/computer/macos",
+	rustComputerCompanionDir: "native/computer/rust",
 };
+
+/**
+ * Resolve the immutable Git tree SHA for a tracked directory (e.g.
+ * `native/computer/macos` or `native/computer/rust`).
+ *
+ * Why a Git tree hash instead of `hashFiles('<dir>/**')`: GitHub Actions'
+ * `hashFiles` iterates `@actions/glob`'s `globGenerator()`, which streams
+ * unsorted `fs.promises.readdir()` results (non-deterministic on Linux ext4
+ * and DFS-ordered differently across NTFS/APFS/ext4, plus CRLF differences on
+ * Windows). `git rev-parse HEAD:<dir>` is 100% identical across macOS,
+ * Windows, Linux, and `check-release-caches`, and ignores untracked build
+ * artifacts (`target/`, `.build/`).
+ *
+ * @param {string} relDir
+ * @param {string} [root]
+ * @returns {string}
+ */
+export function resolveGitTreeHash(relDir, root = process.cwd()) {
+	const out = execFileSync("git", ["rev-parse", `HEAD:${relDir}`], {
+		cwd: root,
+		encoding: "utf8",
+	}).trim();
+	if (!/^[0-9a-f]{40}$/i.test(out)) {
+		throw new Error(
+			`Could not resolve Git tree hash for HEAD:${relDir} (got ${JSON.stringify(out)})`,
+		);
+	}
+	return out;
+}
 
 /**
  * Reproduce GitHub Actions `hashFiles(...)` SHA-256 hex digest over sorted
@@ -111,7 +144,7 @@ export function resolveElectronVersion(root = process.cwd()) {
 }
 
 /**
- * Compute all 9 exact shared `refs/heads/main` release cache keys grouped by OS.
+ * Compute all 12 exact shared `refs/heads/main` release cache keys grouped by OS.
  *
  * @param {string} [root]
  */
@@ -125,21 +158,32 @@ export function expectedReleaseCacheKeys(root = process.cwd()) {
 		root,
 		crlf: true,
 	});
+	const macosCompanionTree = resolveGitTreeHash(
+		RELEASE_CACHE_INPUTS.macosComputerCompanionDir,
+		root,
+	);
+	const rustCompanionTree = resolveGitTreeHash(
+		RELEASE_CACHE_INPUTS.rustComputerCompanionDir,
+		root,
+	);
 	return {
 		macos: [
 			`macos-bundled-runtime-v1-${computeGitHubHashFiles(RELEASE_CACHE_INPUTS.macosBundledRuntime, { root, crlf: false })}`,
 			`electron-runtime-macOS-ARM64-${electronVer}-dual-arch`,
 			`pnpm-store-v1-macOS-ARM64-${lfLock}`,
+			`macos-computer-companion-v1-${macosCompanionTree}`,
 		],
 		windows: [
 			`windows-bundled-uv-v1-${computeGitHubHashFiles(RELEASE_CACHE_INPUTS.windowsBundledUv, { root, crlf: true })}`,
-			`electron-runtime-Windows-X64-${electronVer}`,
+			`electron-runtime-Windows-X64-${electronVer}-dual-arch`,
 			`pnpm-store-v1-Windows-X64-${crlfLock}`,
+			`windows-computer-companion-v1-${rustCompanionTree}`,
 		],
 		linux: [
 			`linux-bundled-uv-v1-${computeGitHubHashFiles(RELEASE_CACHE_INPUTS.linuxBundledUv, { root, crlf: false })}`,
 			`electron-runtime-Linux-X64-${electronVer}`,
 			`pnpm-store-v1-Linux-X64-${lfLock}`,
+			`linux-computer-companion-v1-${rustCompanionTree}`,
 		],
 	};
 }

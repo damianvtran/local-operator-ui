@@ -20,6 +20,7 @@ import { readFile, unlink, writeFile } from "node:fs/promises";
 import { after, afterEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { enOnlyCataloguesPlugin } from "./test-bundle-plugins.mjs";
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 	url: "http://localhost/",
@@ -197,8 +198,11 @@ const bundled = await build({
 		"@features": "./src/renderer/src/features",
 		"@shared": "./src/renderer/src/shared",
 	},
-	// One React for the component and this file's renderer.
+	// Keep React external (one React instance); `@uiw/react-codemirror` ships
+	// extensionless ESM that Node refuses under `packages: "external"`, so
+	// bundle npm packages while still stripping non-English i18n catalogues.
 	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	plugins: [enOnlyCataloguesPlugin()],
 });
 // A file beside this one, not a data: URL: the externals above must resolve
 // from `node_modules` (the `canvas-goals.test.mjs` idiom).

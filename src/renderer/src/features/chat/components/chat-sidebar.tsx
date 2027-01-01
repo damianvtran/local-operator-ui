@@ -6101,8 +6101,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 								.join(" "),
 						}
 					: {})}
-				onPointerEnter={() => {
-					scheduleHoverPrewarm(row.session_id);
+				onPointerEnter={(event) => {
+					// A touch contact fires pointerenter just before its tap; the tap's
+					// own pointerdown/click prewarm covers it (agent review round 1,
+					// MAJOR 3).
+					if (event.pointerType !== "touch")
+						scheduleHoverPrewarm(row.session_id);
 				}}
 				onPointerLeave={() => {
 					cancelHoverPrewarm(row.session_id);

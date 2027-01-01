@@ -28,6 +28,8 @@ export type PublicAgentFilters = {
 	description?: string;
 	sort: PublicAgentSort;
 	order: "asc" | "desc";
+	/** Read the caller's archived rows instead of the active catalogue. */
+	archived?: boolean;
 };
 
 export type PublicAgentSort =
@@ -66,6 +68,7 @@ export const publicAgentKeys = {
 				description: filters.description ?? undefined,
 				sort: filters.sort,
 				order: filters.order,
+				archived: filters.archived === true ? true : undefined,
 			},
 		] as const,
 };
@@ -96,6 +99,7 @@ export const orgAgentKeys = {
 				description: filters.description ?? undefined,
 				sort: filters.sort,
 				order: filters.order,
+				archived: filters.archived === true ? true : undefined,
 			},
 		] as const,
 };
@@ -116,6 +120,20 @@ export const agentListScopeOfKey = (
 	if (!key) return null;
 	if (key[0] === orgAgentKeys.all[0]) return String(key[2] ?? "");
 	return null;
+};
+
+/**
+ * Whether an agent-list cache key belongs to the archived view. The archived
+ * filter is carried in the key's trailing filters object, so the placeholder
+ * guard can keep active rows from flashing under the archived heading (and
+ * vice versa) while the other mode loads.
+ */
+export const agentListArchivedOfKey = (
+	key: readonly unknown[] | undefined,
+): boolean => {
+	if (!key) return false;
+	const filters = key[key.length - 1] as { archived?: unknown } | undefined;
+	return !!filters && typeof filters === "object" && filters.archived === true;
 };
 
 /**
@@ -193,6 +211,7 @@ export const usePublicAgentsQuery = ({
 	description,
 	sort = DEFAULT_PUBLIC_AGENT_SORT,
 	order = "desc",
+	archived = false,
 	tenantId,
 }: UsePublicAgentsQueryParams = {}) => {
 	const filters: PublicAgentFilters = {
@@ -203,6 +222,7 @@ export const usePublicAgentsQuery = ({
 		description,
 		sort,
 		order,
+		...(archived ? { archived: true } : {}),
 	};
 
 	/*
@@ -231,6 +251,7 @@ export const usePublicAgentsQuery = ({
 			if (description) params.description = description;
 			params.sort = sort;
 			params.order = order;
+			if (archived) params.archived = "true";
 
 			const response = tenantId
 				? await listOrgAgents(tenantId, page, perPage, params)
@@ -260,10 +281,13 @@ export const usePublicAgentsQuery = ({
 		 * loading state, which is honest about having nothing yet; a page or filter
 		 * change within one scope keeps the placeholder it was written for.
 		 */
-		placeholderData: (previousData, previousQuery) =>
-			agentListScopeOfKey(previousQuery?.queryKey) === (tenantId ?? null)
+		placeholderData: (previousData, previousQuery) => {
+			const previousKey = previousQuery?.queryKey;
+			return agentListScopeOfKey(previousKey) === (tenantId ?? null) &&
+				agentListArchivedOfKey(previousKey) === archived
 				? previousData
-				: undefined,
+				: undefined;
+		},
 	});
 
 	return {

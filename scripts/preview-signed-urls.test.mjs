@@ -4,6 +4,7 @@ import { after, afterEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import { enOnlyCataloguesPlugin } from "./test-bundle-plugins.mjs";
 
 /*
  * The previews' signed static URLs (file-serving RFC § 4, Phase A adoption).
@@ -126,6 +127,7 @@ const bundle = await build({
 	 */
 	define: { "import.meta.env": "{}" },
 	external: ["react", "react-dom", "react/jsx-runtime"],
+	plugins: [enOnlyCataloguesPlugin()],
 });
 /*
  * A real file beside this one, not a data: URL: the bundle keeps `react`
@@ -433,7 +435,33 @@ test("video: a version change re-signs and loads the new URL", async () => {
 	await view.unmount();
 });
 
-test("video: a transport that never answers falls back within the bound", async () => {
+test("video: a transport that never answers falls back within the bound", async (t) => {
+	// Virtualise the 3 s SIGNED_URL_WAIT_MS timeout without touching React's
+	// microtask/immediate flushing inside act().
+	let capturedFallback = null;
+	let capturedDelay = null;
+	const origSetTimeout = globalThis.setTimeout;
+	const origClearTimeout = globalThis.clearTimeout;
+	const fakeHandle = { __previewFallback: true };
+	globalThis.setTimeout = (fn, delay, ...args) => {
+		if (delay === 3000) {
+			capturedFallback = () => fn(...args);
+			capturedDelay = delay;
+			return fakeHandle;
+		}
+		return origSetTimeout(fn, delay, ...args);
+	};
+	globalThis.clearTimeout = (id) => {
+		if (id === fakeHandle) {
+			capturedFallback = null;
+			return;
+		}
+		return origClearTimeout(id);
+	};
+	t.after(() => {
+		globalThis.setTimeout = origSetTimeout;
+		globalThis.clearTimeout = origClearTimeout;
+	});
 	let release;
 	const pending = new Promise((resolve) => {
 		release = resolve;
@@ -446,12 +474,11 @@ test("video: a transport that never answers falls back within the bound", async 
 	// Nothing is mounted against a guess: the element is absent while the
 	// attempt is in flight, so an enforcing core never sees a tokenless GET.
 	assert.equal(view.videoSrc(), undefined);
-	/*
-	 * The bound is 3000 ms inside the hook; wait past it in one act so the
-	 * fallback state write happens inside act's scope.
-	 */
+	assert.equal(capturedDelay, 3000, "the hook arms the 3000 ms bound");
+	assert.equal(typeof capturedFallback, "function");
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 3_200));
+		capturedFallback();
+		await Promise.resolve();
 	});
 	assert.equal(
 		view.videoSrc(),

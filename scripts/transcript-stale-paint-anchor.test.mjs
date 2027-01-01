@@ -402,6 +402,98 @@ test("only the latest local followup gets room, including across promotion and s
 	);
 });
 
+test("a retracted busy echo gets room again on same-id retry, not on replay from another client", (t) => {
+	const initial = { ...reducer.EMPTY_TRANSCRIPT, ...transcriptOf(SHORT) };
+	const pane = mount(initial.records, { transcript: initial, waiting: true });
+	t.after(pane.unmount);
+	const content = column(pane.container);
+	const press = (state) =>
+		reducer.appendPendingUser(
+			state,
+			"retry",
+			"Check again",
+			[],
+			TS + 1,
+			[],
+			true,
+		);
+	let state = press(initial);
+	pane.confirm({ transcript: state });
+	assert.ok(content.style.minHeight.includes("75%"));
+	// Edit after a known refusal removes the bubble, but an unchanged
+	// resubmission reuses the original admission id.
+	state = reducer.removeLocalRecord(state, "retry");
+	pane.confirm({ transcript: state });
+	assert.equal(content.style.minHeight, "");
+	state = press(state);
+	pane.confirm({ transcript: state });
+	assert.ok(content.style.minHeight.includes("75%"), "same-id retry");
+	state = reducer.applyEvent(state, {
+		type: "subagent_end",
+		job_id: "job",
+		status: "completed",
+	});
+	pane.confirm({ transcript: state });
+	assert.ok(content.style.minHeight.includes("75%"));
+	const removed = reducer.removeLocalRecord(state, "retry");
+	pane.confirm({ transcript: removed });
+	pane.confirm({
+		transcript: reducer.applyEvent(removed, {
+			type: "message_start",
+			message: {
+				id: "retry",
+				role: "user",
+				content: [{ type: "text", text: "Check again" }],
+			},
+		}),
+	});
+	assert.equal(content.style.minHeight, "");
+});
+
+for (const coalesced of [false, true]) {
+	test(`a busy send before a known process tail gets room without replaying motion (ack: ${coalesced})`, (t) => {
+		const initial = reducer.applyEvent(
+			{ ...reducer.EMPTY_TRANSCRIPT, ...transcriptOf(SHORT) },
+			{ type: "subagent_end", job_id: "job", status: "completed" },
+		);
+		const pane = mount(initial.records, { transcript: initial, waiting: true });
+		t.after(pane.unmount);
+		const content = column(pane.container);
+		assert.equal(content.style.minHeight, "");
+		let state = reducer.appendPendingUser(
+			initial,
+			"busy",
+			"Continue",
+			[],
+			TS + 1,
+			[],
+			true,
+		);
+		if (coalesced)
+			state = reducer.applyEvent(state, {
+				type: "message_start",
+				message: {
+					id: "busy",
+					role: "user",
+					content: [{ type: "text", text: "Continue" }],
+				},
+			});
+		// Journal ordering can put the press before a process row that has
+		// already painted. This is not a new suffix for arrival animations.
+		const records = [
+			...SHORT,
+			state.records[state.index.get("busy")],
+			initial.records.at(-1),
+		];
+		const transcript = { ...state, ...transcriptOf(records) };
+		pane.confirm({ transcript });
+		assert.ok(content.style.minHeight.includes("75%"));
+		assert.equal(content.querySelector(".lo-transcript-arrival-rise"), null);
+		pane.confirm({ transcript: { ...transcript, viewEpoch: 1 } });
+		assert.equal(content.style.minHeight, "");
+	});
+}
+
 for (const plan of [false, true]) {
 	test(`settled local turn to next echo: no intermediate clamp or reverse frame (plan: ${plan})`, (t) => {
 		const container = document.createElement("div");

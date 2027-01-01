@@ -8,6 +8,10 @@ inputs:
     description: optional suffix appended to the cache key (e.g. -dual-arch for macOS arm64+x64 release jobs)
     required: false
     default: ''
+  read-only:
+    description: force read-only cache restore even on refs/heads/main (prevents single-arch release/dispatch jobs from poisoning dual-arch caches)
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -49,11 +53,11 @@ runs:
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "Electron runtime the download cache is keyed on: $version"
 
-    # Save only on `refs/heads/main` so every PR and every release tag shares
-    # the exact same default-branch archive without writing private 115-234 MB
-    # tag/PR copies that cannot be read by subsequent runs.
+    # Save only on `refs/heads/main` (unless read-only is explicitly requested)
+    # so every PR, release tag, and single-arch dispatch shares the exact same
+    # default-branch archive without writing partial or tag-scoped copies.
     - name: Restore and save the Electron runtime download cache (main)
-      if: inputs.phase == 'prepare' && github.ref == 'refs/heads/main'
+      if: inputs.phase == 'prepare' && github.ref == 'refs/heads/main' && inputs.read-only != 'true'
       uses: actions/cache@v4
       with:
         # Outside the checkout so archive restoration never dirties the tree.
@@ -62,7 +66,7 @@ runs:
         key: electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}
 
     - name: Restore the Electron runtime download cache (read-only)
-      if: inputs.phase == 'prepare' && github.ref != 'refs/heads/main'
+      if: inputs.phase == 'prepare' && (github.ref != 'refs/heads/main' || inputs.read-only == 'true')
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/electron-runtime-downloads

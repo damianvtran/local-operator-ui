@@ -324,6 +324,14 @@ test("unknown subagent and todo counts render nothing, never zero", () => {
 /* ------------------------------------------------------------ list meta -- */
 
 test("the list's meta tokens follow the row's own facts", () => {
+	// Pin the reader's clock to the fixture's own year: `listRowMeta` prints the
+	// year only outside the reader's current year (`formatProjectDay`), so a
+	// bare `new Date()` here made the expectation depend on the wall clock and
+	// started failing the moment the calendar left 2026. The explicit `now`
+	// (same optional clock `formatProjectDay`/`updateDayLabel` take) keeps this
+	// test wall-clock independent; main's dynamic-year form still raced the
+	// calendar across the new-year boundary.
+	const inYear = new Date(2026, 9, 20); // 2026-10-20, local
 	const base = {
 		target_date: "2026-10-15",
 		completed_at: null,
@@ -333,7 +341,7 @@ test("the list's meta tokens follow the row's own facts", () => {
 		milestones_total: 5,
 		live_sessions: 1,
 	};
-	assert.deepEqual(listRowMeta(base, "en-US"), [
+	assert.deepEqual(listRowMeta(base, "en-US", inYear), [
 		{ key: "target", text: "due Oct 15" },
 		{ key: "estimate", text: "13 pt" },
 		{ key: "milestones", text: "milestones 2/5" },
@@ -341,9 +349,14 @@ test("the list's meta tokens follow the row's own facts", () => {
 	]);
 	// A completed project dates itself from completion, not the target.
 	assert.deepEqual(
-		listRowMeta({ ...base, completed_at: "2026-10-01" }, "en-US")[0],
+		listRowMeta({ ...base, completed_at: "2026-10-01" }, "en-US", inYear)[0],
 		{ key: "completed", text: "completed Oct 1" },
 	);
+	// Outside that year the year is named, on the same rule as `formatProjectDay`.
+	assert.deepEqual(listRowMeta(base, "en-US", new Date(2027, 0, 2))[0], {
+		key: "target",
+		text: "due Oct 15, 2026",
+	});
 	// Everything absent: no tokens rather than empty ones.
 	assert.deepEqual(
 		listRowMeta(
@@ -357,6 +370,7 @@ test("the list's meta tokens follow the row's own facts", () => {
 				live_sessions: 0,
 			},
 			"en-US",
+			inYear,
 		),
 		[],
 	);

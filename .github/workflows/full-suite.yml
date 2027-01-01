@@ -11,11 +11,11 @@ name: Full Test Suite
 #    * PRs touching `BROAD` files (manifest, lockfile, tsconfig, vite config,
 #      desktop runner/sharding scripts) or carrying the `run-full-suite` label
 #      (evaluated inside `changes`'s script, never in a workflow `if:`) run the
-#      full 6-shard desktop suite.
+#      full 10-shard desktop suite.
 #  - Nightly (`schedule`):
 #    * Checks whether `main`'s HEAD SHA already has a green `schedule` run; if
 #      unchanged, exits cleanly in ~15s (`mode=unchanged`).
-#    * Otherwise runs the complete 6-shard desktop suite + Linux renderer build
+#    * Otherwise runs the complete 10-shard desktop suite + Linux renderer build
 #      + cached macOS `Native App Proofs (macOS)` + macOS `npx` smoke test.
 #  - No `push: main` trigger: every PR passes `CI Gate`, `Bytecode Build Check`,
 #    and `Merge gate (full suite)` with zero ruleset bypasses before merge, and
@@ -167,7 +167,7 @@ jobs:
               elif [ "${selected_count:-999}" -gt 210 ]; then
                 # Single-VM memory safety: keep `affected-tests` at or below
                 # SHARD_FILE_CEILING (210 files); large cross-cutting diffs
-                # safely fan out across the 6 balanced shards.
+                # safely fan out across the 10 balanced shards.
                 echo "mode=full" >> "$GITHUB_OUTPUT"
                 echo "Selected ${selected_count} files (>210 single-VM ceiling) -> mode=full"
               else
@@ -397,7 +397,8 @@ jobs:
 
   # Full sharded desktop suite: runs on nightly `schedule` (when `main` moved),
   # `BROAD` / `run-full-suite` PRs, and `workflow_dispatch` (`full_suite=true`).
-  # Uses SHARD_COUNT=6 (eliminating the 209/210 shard-3 cliff), restores the
+  # Uses SHARD_COUNT=10 (~109 files/shard, separating the heaviest suites across
+  # distinct runners), restores the
   # cached Electron runtime archive (~4s on cache hit), and skips duplicate QA
   # bundle compilation.
   test:

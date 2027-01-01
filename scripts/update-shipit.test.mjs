@@ -1337,8 +1337,8 @@ test(
 				jobProbe: join(binDir, "launchctl"),
 				plistReader: join(binDir, "plutil"),
 			},
-			timeoutSeconds: 3,
-			hardTimeoutSeconds: 6,
+			timeoutSeconds: 1,
+			hardTimeoutSeconds: 3,
 			intervalSeconds: 1,
 			settleSeconds: 1,
 			appearSeconds: 1,
@@ -1366,7 +1366,7 @@ test(
 			// Past the soft bound with the job NOT loaded and the installer alive:
 			// a registered-or-not job is not what this install's liveness is, so the
 			// script must still be holding. Nothing may be relaunched.
-			await new Promise((resolve) => setTimeout(resolve, 4_500));
+			await new Promise((resolve) => setTimeout(resolve, 1_800));
 			assert.equal(
 				existsSync(launchLog),
 				false,
@@ -2954,6 +2954,7 @@ test(
 
 		await withUpdateService(async ({ updateService, userData }) => {
 			updateService.runningBundleProbe = () => runningBundle;
+			updateService.installSucceededFallbackMs = 50;
 			globalThis.__loSent = [];
 			install.writePendingInstallMarker(userData, {
 				// The version the app is RUNNING, which is the install having landed.
@@ -2967,8 +2968,8 @@ test(
 			updateService.recoverPendingInstall();
 			assert.equal(install.readPendingInstallMarker(userData), null);
 
-			// The delivery waits for the window (`did-finish-load`, with a 5 s
-			// fallback), so the notice is waited for rather than read immediately.
+			// The delivery waits for the window (`did-finish-load`, with a short
+			// test fallback), so the notice is waited for rather than read immediately.
 			const deadline = Date.now() + 7_000;
 			let succeeded = null;
 			while (succeeded === null && Date.now() < deadline) {
@@ -2977,7 +2978,7 @@ test(
 						(entry) => entry.channel === "update-install-succeeded",
 					) ?? null;
 				if (succeeded === null) {
-					await new Promise((resolve) => setTimeout(resolve, 50));
+					await new Promise((resolve) => setTimeout(resolve, 20));
 				}
 			}
 			assert.deepEqual(succeeded?.payload, { version: "0.0.0-test" });
@@ -2986,7 +2987,7 @@ test(
 			// nothing left to report, because the marker it read is gone.
 			globalThis.__loSent = [];
 			updateService.recoverPendingInstall();
-			await new Promise((resolve) => setTimeout(resolve, 5_200));
+			await new Promise((resolve) => setTimeout(resolve, 150));
 			assert.deepEqual(
 				globalThis.__loSent.filter(
 					(entry) => entry.channel === "update-install-succeeded",

@@ -1135,6 +1135,8 @@ function workflowInvokedScripts() {
 const NO_ENTRY_POINT_COMPARISON = {
 	"check-edit-diffs.mjs":
 		"`pnpm check-edit-diffs`; runs at import, and exits on its own result",
+	"check-types.mjs":
+		"`pnpm check-types`; runs at import, and exits on the combined tsc result",
 	"npx-smoke-test.mjs": "`ci.yml`'s npx smoke test; runs at import",
 	"check-named-test.mjs":
 		"`ci.yml`'s owner-finish check; runs at import, and its exit code is the verdict",

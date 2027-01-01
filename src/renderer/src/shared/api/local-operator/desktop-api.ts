@@ -45,7 +45,11 @@ import {
 	recordStreamCapabilityFlags,
 	recordedStreamCapabilityFlags,
 } from "./desktop-stream-capabilities";
-import { registerPrewarmSessionStream } from "./stream-prewarm-seam";
+import {
+	type PrewarmedSnapshotPeek,
+	registerPrewarmSessionStream,
+	registerPrewarmedSnapshotReader,
+} from "./stream-prewarm-seam";
 
 export type {
 	AuthOperation,
@@ -1662,6 +1666,70 @@ export function prewarmSessionStream(
 // after `sessions.create` without adding a named export requirement to node
 // test stubs of `@shared/api/local-operator/desktop-api`.
 registerPrewarmSessionStream(prewarmSessionStream);
+
+/**
+ * The snapshot frame a held prewarm already buffered for `sessionId`, without
+ * consuming or disturbing the prewarm.
+ *
+ * WHY A PEEK BESIDE THE ADOPTION. The click's pane can mount with the answer
+ * already in hand: a prewarm opened on hover (or at the click) usually receives
+ * its `open` + `snapshot` before React commits the switch, and the buffered
+ * snapshot is replayed a microtask + rAF AFTER that commit - the second render
+ * and paint the open trace measures as the switch's tail
+ * (`use-canonical-session`: the snapshot fold lands one commit after the seed).
+ * Reading the frame at mount lets the pane's FIRST commit be the snapshot's
+ * state; the replay then sees a snapshot its cursor already covers and folds
+ * nothing (no second setState).
+ *
+ * WHAT IT REFUSES, DELIBERATELY:
+ *  - a record that ended, or was already adopted (`live !== null`);
+ *  - a buffer carrying anything state-bearing BEFORE the snapshot (a replayed
+ *    `event` would have to be folded first, so the pane falls back to the
+ *    replay path rather than seeding an incomplete state);
+ *  - a delta-resume prewarm (`deltaResume === true`): a zero-snapshot resume is
+ *    a different contract (the cached frontend promotion owns it), and seeding
+ *    a snapshot from it would change the negotiation the adopter sends.
+ */
+function peekPrewarmedSnapshotFor(
+	sessionId: string,
+): PrewarmedSnapshotPeek | null {
+	if (!sessionId) return null;
+	const record =
+		prewarmed?.sessionId === sessionId
+			? prewarmed
+			: (hoverPrewarms.get(sessionId) ?? null);
+	if (!record || record.ended || record.live !== null) return null;
+	if (record.deltaResume === true) return null;
+	let snapshotData: string | null = null;
+	for (const event of record.buffered) {
+		// Only `open` then `snapshot`, all as data frames: an error, an end, or a
+		// non-string payload refuses the peek outright (agent review round 1).
+		if (event.kind !== "data" || typeof event.data !== "string") return null;
+		let type: unknown;
+		try {
+			type = (JSON.parse(event.data) as { type?: unknown }).type;
+		} catch {
+			return null;
+		}
+		if (type === "snapshot") {
+			snapshotData = event.data;
+			break;
+		}
+		// Only the opening `open` frame(s) may precede the snapshot; a replayed
+		// event (or any other state-bearing frame) means there is state to fold
+		// before it, which is the replay path's job rather than a seed's.
+		if (type !== "open") return null;
+	}
+	if (snapshotData === null) return null;
+	return {
+		data: snapshotData,
+		negotiation: { ...record.negotiation },
+		...(record.epoch !== undefined ? { epoch: record.epoch } : {}),
+		...(record.afterSeq !== undefined ? { afterSeq: record.afterSeq } : {}),
+	};
+}
+
+registerPrewarmedSnapshotReader(peekPrewarmedSnapshotFor);
 
 /**
  * Why a prewarm could not serve `args`.

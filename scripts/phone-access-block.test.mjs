@@ -4,6 +4,7 @@ import { after, afterEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 /*
  * PHONE ACCESS BLOCK - what the user is shown for each backend answer, and what
@@ -103,13 +104,8 @@ const bundle = await build({
 		"@features": "./src/renderer/src/features",
 		"@assets": "./src/renderer/src/assets",
 	},
-	external: [
-		"react",
-		"react-dom",
-		"react/jsx-runtime",
-		"@tanstack/react-query",
-	],
 	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	loader: {
 		".css": "empty",
 		".png": "empty",
@@ -687,10 +683,10 @@ test("a sign-in blocker offers NO second sign-in button in the provider panel mo
 	await view.unmount();
 });
 
-/** A real wait: the hook's poll cadence is a product constant, not a test knob. */
-const waitPoll = async () => {
+/** Advance QueryObserver's virtual `refetchInterval` past the 3 s poll cadence. */
+const waitPoll = async (t) => {
 	await act(async () => {
-		await new Promise((resolve) => setTimeout(resolve, 3300));
+		t.mock.timers.tick(3300);
 	});
 	await settle();
 };
@@ -705,7 +701,8 @@ const running = (progress) =>
 		active_credential_id: 17,
 	});
 
-test("M1: a run THIS window started shows the backend's progress while the run POST is still pending", async () => {
+test("M1: a run THIS window started shows the backend's progress while the run POST is still pending", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
 	let release;
 	const gate = new Promise((resolve) => {
 		release = resolve;
@@ -743,7 +740,7 @@ test("M1: a run THIS window started shows the backend's progress while the run P
 		"own run keeps its masked account before the first poll",
 	);
 	try {
-		await waitPoll();
+		await waitPoll(t);
 		assert.ok(
 			reads > before,
 			"the local read is asked again while the run POST is pending",
@@ -762,7 +759,8 @@ test("M1: a run THIS window started shows the backend's progress while the run P
 	assert.ok(view.has("[data-phone-verified]"), "the run's own answer lands");
 });
 
-test("M1b: the poll seeing the run END before the run POST resolves does not re-plan over the run's own receipts", async () => {
+test("M1b: the poll seeing the run END before the run POST resolves does not re-plan over the run's own receipts", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
 	let release;
 	const gate = new Promise((resolve) => {
 		release = resolve;
@@ -794,9 +792,9 @@ test("M1b: the poll seeing the run END before the run POST resolves does not re-
 		},
 	);
 	await press(view.button("Set up phone access"));
-	await waitPoll(); // poll sees it live
+	await waitPoll(t); // poll sees it live
 	phase = "idle"; // backend finishes; the POST answer has NOT reached us yet
-	await waitPoll(); // poll sees live -> idle while the run is still pending
+	await waitPoll(t); // poll sees live -> idle while the run is still pending
 	release();
 	await settle();
 	await settle();
@@ -888,7 +886,8 @@ for (const [name, reply] of [
 		},
 	],
 ]) {
-	test(`m3: a run that ends without the backend's answer (${name}) is unconfirmed: no failure, no second run, then re-planned`, async () => {
+	test(`m3: a run that ends without the backend's answer (${name}) is unconfirmed: no failure, no second run, then re-planned`, async (t) => {
+		t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
 		let ended = false;
 		let pressed = false;
 		let plans = 0;
@@ -916,7 +915,7 @@ for (const [name, reply] of [
 		assert.ok(!view.text().includes("raw "), "no raw transport text");
 		assert.ok(view.text().includes("Setting up"));
 		ended = true;
-		await waitPoll();
+		await waitPoll(t);
 		const runs = setupOps().filter((r) => r.op === "tunnel.setup.run").length;
 		assert.equal(runs, 1, "exactly one run was ever sent");
 		assert.ok(
@@ -941,7 +940,8 @@ test("n2: another owner's mere plan (one fixed line, no run steps) is not labell
 // U2/Q1: import the REAL app policy, including mutations.retry=1. Only GC time is
 // shortened by mount() for teardown; never replace retry with a hand-written default.
 for (const scenario of ["409", "deadline", "transport"]) {
-	test(`production policy: ONE gesture ONE run after ${scenario}, both while writer active and after it finishes`, async () => {
+	test(`production policy: ONE gesture ONE run after ${scenario}, both while writer active and after it finishes`, async (t) => {
+		t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
 		assert.equal(
 			defaultQueryOptions.mutations.retry,
 			1,
@@ -988,7 +988,7 @@ for (const scenario of ["409", "deadline", "transport"]) {
 			"no automatic replay while writer active",
 		);
 		phase = "finished";
-		await waitPoll();
+		await waitPoll(t);
 		await settle();
 		assert.equal(
 			setupOps().filter((r) => r.op === "tunnel.setup.run").length,

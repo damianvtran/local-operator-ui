@@ -6,6 +6,7 @@ import { beforeEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 // Shared, non-global matchers keep this touched test file lint-ratchet clean.
 const BOUND_ATTACHMENT_ID = /batt_a/;
@@ -181,8 +182,8 @@ const bundle = await build({
 	bundle: true,
 	format: "cjs",
 	platform: "node",
-	external: ["@tanstack/react-query", "react", "react-dom"],
-	plugins: [sidebarStub],
+	packages: "external",
+	plugins: [sidebarStub, ...fastTestBundlePlugins()],
 	// Vite's `import.meta.env` is read at IMPORT time by the app's config loader,
 	// which the shared composer's chain pulls in (`load-config.ts`): bundling for
 	// node leaves it undefined and the module throws before a single assertion runs
@@ -690,7 +691,10 @@ async function mountHook(props) {
 	// with the page tests; a reader must not "fix" the hook toward a live lookup
 	// on the strength of this wrapper.
 	const client = new m.QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	const render = async (next) =>
 		act(async () =>
@@ -707,6 +711,7 @@ async function mountHook(props) {
 		render,
 		close: async () => {
 			await act(async () => root.unmount());
+			client.clear();
 			element.remove();
 		},
 	};
@@ -1470,7 +1475,10 @@ async function mountPage(props) {
 	// The Scheduled quick view reads through react-query. The provider comes
 	// from the SAME bundle as the page, so the context instance matches.
 	const client = new m.QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	const draw = (next) =>
 		act(async () =>
@@ -1489,6 +1497,7 @@ async function mountPage(props) {
 		render: draw,
 		close: async () => {
 			await act(async () => root.unmount());
+			client.clear();
 			element.remove();
 		},
 	};
@@ -3253,11 +3262,17 @@ test("audit attachment presence: zero blank bodies keep fallback; descriptors/co
 		agent_verdict_at: null,
 		...item,
 	}));
+	const auditClient1 = new m.QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
 	await act(async () =>
 		root.render(
 			React.createElement(
 				m.QueryClientProvider,
-				{ client: new m.QueryClient() },
+				{ client: auditClient1 },
 				React.createElement(m.OwnerAuditPanelView, {
 					conversation,
 					messages: rows,
@@ -3316,6 +3331,7 @@ test("audit attachment presence: zero blank bodies keep fallback; descriptors/co
 		0,
 	);
 	await act(async () => root.unmount());
+	auditClient1.clear();
 	element.remove();
 });
 
@@ -3713,11 +3729,17 @@ test("S3b files: owner audit without a captured scope renders file cards with no
 			file_count: 4,
 		}),
 	];
+	const auditClient2 = new m.QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
 	await act(async () =>
 		root.render(
 			React.createElement(
 				m.QueryClientProvider,
-				{ client: new m.QueryClient() },
+				{ client: auditClient2 },
 				React.createElement(m.OwnerAuditPanelView, {
 					conversation,
 					messages: rows,
@@ -3759,6 +3781,7 @@ test("S3b files: owner audit without a captured scope renders file cards with no
 	);
 	assert.equal(mediaCalls.length, 0);
 	await act(async () => root.unmount());
+	auditClient2.clear();
 	element.remove();
 });
 
