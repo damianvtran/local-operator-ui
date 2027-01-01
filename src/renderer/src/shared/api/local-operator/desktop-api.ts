@@ -1702,8 +1702,9 @@ function peekPrewarmedSnapshotFor(
 	if (record.deltaResume === true) return null;
 	let snapshotData: string | null = null;
 	for (const event of record.buffered) {
-		if (event.kind === "error" || event.kind === "end") return null;
-		if (event.kind !== "data" || typeof event.data !== "string") continue;
+		// Only `open` then `snapshot`, all as data frames: an error, an end, or a
+		// non-string payload refuses the peek outright (agent review round 1).
+		if (event.kind !== "data" || typeof event.data !== "string") return null;
 		let type: unknown;
 		try {
 			type = (JSON.parse(event.data) as { type?: unknown }).type;

@@ -62,7 +62,6 @@ import {
 import {
 	type OpenFrameFacts,
 	entryRecordKey,
-	openFrameCoversHeld,
 	openFrameFacts,
 } from "@features/chat/canonical/open-frame";
 import {
@@ -242,7 +241,6 @@ import type {
 	DesktopHistoryPage,
 	DesktopHistorySpanPage,
 	DesktopSessionFrame,
-	DesktopSnapshot,
 	DesktopStreamCursor,
 } from "../../../../shared/desktop-session-contract";
 import {
@@ -269,6 +267,8 @@ import {
 	buildPrewarmedSnapshotSeed,
 	parsePrewarmedSnapshotFrame,
 	prewarmedSnapshotCovered,
+	reusedPrewarmedSnapshotFrame,
+	snapshotPageIsPaintedTail,
 } from "./prewarmed-snapshot-seed";
 import { applySubagentPulse, seedSubagentPulses } from "./subagent-pulse";
 
@@ -2920,58 +2920,6 @@ function paintSeed(
 	};
 }
 
-/**
- * Whether a snapshot's page is, BY CONTRACT, the journal's durable tail - so a
- * `/history` read on the same open would fetch the same rows a second time.
- *
- * THE DUPLICATE (backend load diagnosis, B-F9). Every open paid two copies of one
- * 100-row page: the snapshot's own (~237 KB) and the `/history` reconcile that
- * `needsReconcile` fired right after it (~229 KB), serially, on the path to the
- * first paint. The reconcile exists for pages that can stop short of the tail,
- * and before `local-operator` b25ee8b4 (v0.54.39) that was every page: the
- * snapshot was cut at the owner's frontend `history_cursor`, a refresh
- * watermark that lags durable rows (the steer-drain case), so only a read the
- * renderer issued itself could find what the cut dropped. That is what
- * `pageIsPaintedTail`'s cursor test below still guards against.
- *
- * Since that change the page is read from the journal's tail, "the same
- * unbounded read `/history` serves" (`docs/DESKTOP_API.md`, the snapshot
- * section), and it can no longer be short of the tail. The renderer cannot ask
- * the backend's version, so it asks the FRAME: `cold_reason` arrived in
- * 93542f91 (v0.56.6), which descends from b25ee8b4, so a snapshot that carries
- * the token was necessarily built by a backend whose page is the tail. A frame
- * without it keeps today's read-back, which is the conservative direction: an
- * older backend costs the duplicate, never a missing row.
- *
- * NOT covered, deliberately, and each still reads: an EMPTY page (the contract's
- * "reconcile through `/history`" signal - today every cold facade, whose state
- * has no `history_cursor`), `cursor_missing`, and the label-gap retry, which is
- * decided separately (`missingLabels`) and does not go through this test.
- */
-function pageIsJournalTail(snapshot: DesktopSnapshot): boolean {
-	return (
-		/*
-		 * PRESENCE, not string-ness (agent review round 1, F2). The backend merges
-		 * `_cold_fields()` into every snapshot, and for a LIVE owner that is
-		 * `cold_reason: null` - which is exactly the case whose page is non-empty
-		 * and therefore the only one that paid the duplicate. Testing
-		 * `typeof === "string"` rejected it. An older backend sends no key at all,
-		 * so the key's presence still discriminates versions.
-		 */
-		"cold_reason" in snapshot &&
-		!snapshot.history.cursor_missing &&
-		(snapshot.history.entries.length > 0 ||
-			// A cold run can spend the entire window on one collapsed span. It
-			// still owns the journal tail: read BEFORE it, not a second, differently
-			// sized suffix of the same work while the index is building.
-			(snapshot.history.condensed === true &&
-				(snapshot.history.condensed_state === "streaming" ||
-					snapshot.history.condensed_state === "indexed") &&
-				!snapshot.history.reconcile &&
-				(snapshot.history.collapsed_segments?.length ?? 0) > 0))
-	);
-}
-
 /** An unresolved cut, an off-tail page, and a collapsed range are not emptiness. */
 function pageIsCompleteEmpty(page: DesktopHistoryPage): boolean {
 	return (
@@ -3486,6 +3434,7 @@ export function useCanonicalSessionStream(
 				frame,
 				projection: currentProjection(),
 				baseTranscript: seedPaintRef.current?.transcript ?? EMPTY_TRANSCRIPT,
+				peerSource: wanted.peerJournalSource === true,
 			});
 		},
 		[condensedQueryArgs, currentProjection, peerDeclarable],
@@ -3497,8 +3446,21 @@ export function useCanonicalSessionStream(
 		prewarmSnapshotSeedRef.current =
 			enabled && sessionId ? readPrewarmSnapshotSeed(sessionId) : null;
 	}
-	/** The mount whose initial state already IS the prewarmed snapshot. */
-	const seededSnapshotMountRef = useRef(prewarmSnapshotSeedRef.current != null);
+	/**
+	 * The mount whose initial state already IS the prewarmed snapshot: the
+	 * session and projection it was seeded for. Skipped while those stay equal
+	 * (so the skip is idempotent across a StrictMode effect re-invocation); a real
+	 * session or projection change clears it and runs the ordinary reset
+	 * (agent review round 1, minor).
+	 */
+	const seededSnapshotMountRef = useRef<{
+		sessionId: string;
+		projection: string;
+	} | null>(
+		enabled && sessionId && prewarmSnapshotSeedRef.current != null
+			? { sessionId, projection: currentProjection() }
+			: null,
+	);
 	// Undefined precedes any journal page; null means a mix we cannot attest to.
 	const paintProjectionRef = useRef<HistoryProjection | null | undefined>(
 		seedPaintRef.current?.projection,
@@ -5683,50 +5645,10 @@ export function useCanonicalSessionStream(
 			const pageIsPaintedTail = (
 				frame: Extract<DesktopSessionFrame, { type: "snapshot" }>,
 			) => {
-				const { ids: heldIds, instants: heldInstants } = getHeld();
-				const history = frame.payload.history;
-				const entries = history.entries;
-				const segments = history.collapsed_segments ?? [];
-				const isCondensed =
-					history.condensed === true &&
-					history.condensed_state !== "unsupported";
-				const newest = entries.at(-1);
-				if (!newest && !(isCondensed && segments.length > 0)) return false;
-				if (pageIsJournalTail(frame.payload)) {
-					if (heldIds.size === 0) return true;
-					const carried = new Set<string>();
-					for (const entry of entries) carried.add(entryRecordKey(entry));
-					for (const seg of segments) carried.add(seg.id);
-					if (
-						entries.some((entry) => heldIds.has(entryRecordKey(entry))) ||
-						segments.some((seg) => heldIds.has(seg.id))
-					)
-						return true;
-					// The generation can still be building. Timestamp proximity is
-					// not continuity, and a later order install cannot prove overlap.
-					if (
-						history.has_more &&
-						!history.reconcile &&
-						(history.journal_generation ||
-							(history.journal_order_state &&
-								history.journal_order_state !== "unsupported"))
-					) {
-						bridgePage = history;
-						return false;
-					}
-					// A segment-only page with no shared id must still repair a held
-					// seam. Timestamp proximity alone cannot connect two sparse cuts.
-					return (
-						!!newest && openFrameCoversHeld(history, heldInstants, carried)
-					);
-				}
-				if (!newest) {
-					const newestSeg = segments.at(-1);
-					return newestSeg !== undefined && heldIds.has(newestSeg.id);
-				}
-				if (newest.id === frame.payload.frontend.snapshot.history_cursor)
-					return false;
-				return heldIds.has(entryRecordKey(newest));
+				// ONE rule with the seed fold (`prewarmed-snapshot-seed.ts`).
+				const claim = snapshotPageIsPaintedTail(frame.payload, getHeld());
+				if (claim.bridgeTail) bridgePage = frame.payload.history;
+				return claim.paintedTail;
 			};
 			const paintedAnchor = (anchor: string | null | undefined) =>
 				anchor != null && paintedIds.current.has(anchor);
@@ -6179,63 +6101,84 @@ export function useCanonicalSessionStream(
 							historyReadPending: false,
 						};
 						if (frame.payload.gap) {
-							// The same hold as the `gap` arm above, for the same reason:
-							// an `open{gap}` is the reopen AFTER a broken receipt, and the
-							// readings it must not blank are the ones on screen right now.
-							const held = next.frontend ?? next.heldFrontend;
-							next = {
-								...next,
-								verifiedSessionId: null,
-								frontend: null,
-								heldFrontend: held,
-								history: null,
-								attaching: false,
-								transcript: markLiveRecordsTruncated(next.transcript),
-							};
 							/*
-							 * AND THE PAINT SAYS IT IS NOT LIVE, WHICH IS THE HALF THAT
-							 * MAKES THE HOLD HONEST.
-							 *
-							 * A `gap` FRAME does this itself (the arm above), because the
-							 * server sends one before it closes. This arm had no such write,
-							 * and with the hold in place that becomes a lie rather than a
-							 * blank: a reconnect the renderer asks for ITSELF (the resync
-							 * after another surface changed something, `reopen`) reaches an
-							 * `open{gap}` with `status` still `live`, so four held readings
-							 * would be painted as current over a stream that has not
-							 * replayed anything yet.
-							 *
-							 * FROM `live` ONLY, AND THAT IS A CORRECTION RATHER THAN A
-							 * TIDY-UP (agent review round 1, MAJOR 1). The write is about the
-							 * resync from a live pane. `unavailable` is a TERMINAL state the
-							 * app has already given up on, and the pane gates BOTH the
-							 * failure notice and its Reconnect control on
-							 * `status === "unavailable" && failure`
-							 * (`canonical-transcript.tsx`). Overwriting it here left
-							 * `failure` standing while the status said `reconnecting`, so the
-							 * diagnosis and the only control that can act disappeared behind
-							 * a line claiming progress. Two doors reach that state with a
-							 * non-null hold: the `HISTORY_UNREADABLE` arm below, and the
-							 * retry arm, which deliberately PRESERVES `unavailable` +
-							 * `failure` across its own `connect()`.
-							 *
-							 * The road not taken, recorded: clearing `failure` in this same
-							 * write. The failure is a true statement the app has already
-							 * made, and the retry arm keeps it ON PURPOSE; a status write is
-							 * not the place to retract a diagnosis.
-							 *
-							 * Keyed on there being something TO hold, which is also what
-							 * makes the FIRST open of a fresh mount correct: it answers
-							 * `gap: true` too (there is no earlier epoch for the bridge to
-							 * match against), and calling that pane "reconnecting" would
-							 * replace its honest "connecting" - a pane that has never
-							 * connected - with a claim that it once was.
+							 * THE SEEDED VIEW STANDS FOR THE GAP REPLAY (agent review round 1,
+							 * BLOCKER 1). A cursor-less prewarm answers `open{gap: true}` (the
+							 * bridge has no earlier epoch to match against), and its buffered
+							 * snapshot is the frame this mount ALREADY applied as the seed. Blanking
+							 * `frontend`/`history` and truncating the rows here would leave the
+							 * adopted pane with no live state: the covered snapshot arm keeps only
+							 * bookkeeping and never folds that snapshot back in. So for the adopted
+							 * connection whose epoch is the seed's, the gap answer costs nothing -
+							 * `snapshotted = false` still lets a snapshot the seed does not cover (or
+							 * replay events) fold through the ordinary replay path below.
 							 */
-							if (held && next.status === "live")
-								next = { ...next, status: "reconnecting" };
-							nextHydratedFromCold = false;
-							warmedFromCold = false;
-							snapshotted = false;
+							if (
+								adoptedSeedCursor !== null &&
+								frame.epoch === adoptedSeedCursor.epoch
+							) {
+								nextHydratedFromCold = false;
+								warmedFromCold = false;
+								snapshotted = false;
+							} else {
+								// The same hold as the `gap` arm above, for the same reason:
+								// an `open{gap}` is the reopen AFTER a broken receipt, and the
+								// readings it must not blank are the ones on screen right now.
+								const held = next.frontend ?? next.heldFrontend;
+								next = {
+									...next,
+									verifiedSessionId: null,
+									frontend: null,
+									heldFrontend: held,
+									history: null,
+									attaching: false,
+									transcript: markLiveRecordsTruncated(next.transcript),
+								};
+								/*
+								 * AND THE PAINT SAYS IT IS NOT LIVE, WHICH IS THE HALF THAT
+								 * MAKES THE HOLD HONEST.
+								 *
+								 * A `gap` FRAME does this itself (the arm above), because the
+								 * server sends one before it closes. This arm had no such write,
+								 * and with the hold in place that becomes a lie rather than a
+								 * blank: a reconnect the renderer asks for ITSELF (the resync
+								 * after another surface changed something, `reopen`) reaches an
+								 * `open{gap}` with `status` still `live`, so four held readings
+								 * would be painted as current over a stream that has not
+								 * replayed anything yet.
+								 *
+								 * FROM `live` ONLY, AND THAT IS A CORRECTION RATHER THAN A
+								 * TIDY-UP (agent review round 1, MAJOR 1). The write is about the
+								 * resync from a live pane. `unavailable` is a TERMINAL state the
+								 * app has already given up on, and the pane gates BOTH the
+								 * failure notice and its Reconnect control on
+								 * `status === "unavailable" && failure`
+								 * (`canonical-transcript.tsx`). Overwriting it here left
+								 * `failure` standing while the status said `reconnecting`, so the
+								 * diagnosis and the only control that can act disappeared behind
+								 * a line claiming progress. Two doors reach that state with a
+								 * non-null hold: the `HISTORY_UNREADABLE` arm below, and the
+								 * retry arm, which deliberately PRESERVES `unavailable` +
+								 * `failure` across its own `connect()`.
+								 *
+								 * The road not taken, recorded: clearing `failure` in this same
+								 * write. The failure is a true statement the app has already
+								 * made, and the retry arm keeps it ON PURPOSE; a status write is
+								 * not the place to retract a diagnosis.
+								 *
+								 * Keyed on there being something TO hold, which is also what
+								 * makes the FIRST open of a fresh mount correct: it answers
+								 * `gap: true` too (there is no earlier epoch for the bridge to
+								 * match against), and calling that pane "reconnecting" would
+								 * replace its honest "connecting" - a pane that has never
+								 * connected - with a claim that it once was.
+								 */
+								if (held && next.status === "live")
+									next = { ...next, status: "reconnecting" };
+								nextHydratedFromCold = false;
+								warmedFromCold = false;
+								snapshotted = false;
+							}
 						} else if (liveResumed) {
 							verifiedLiveOpen = undefined;
 							next = { ...next, status: "live", failure: null };
@@ -7677,7 +7620,7 @@ export function useCanonicalSessionStream(
 			 * seed cursor the replay's snapshot is recognised by. Both are spent here;
 			 * a later reconnect is an ordinary subscription.
 			 */
-			const prewarmSeedForConnect = prewarmSnapshotSeedRef.current;
+			const prewarmSeedForConnect = prewarmSnapshotSeedRef.current ?? null;
 			adoptedSeedCursor = null;
 			/*
 			 * EVERY NEW CONNECTION ASKS THE OWNER AGAIN, whoever opened it (Try again,
@@ -8195,7 +8138,12 @@ export function useCanonicalSessionStream(
 						const markParse =
 							raw.length >= OPEN_PARSE_MARK_MIN_BYTES && perfHudActive();
 						if (markParse) performance.mark("lop:open:parse:start");
-						let frame = JSON.parse(raw) as DesktopSessionFrame;
+						// The mount's peek may already have parsed this exact string
+						// (`prewarmed-snapshot-seed.ts`); reuse it instead of paying a
+						// second JSON.parse over the same ~200 KB snapshot.
+						let frame =
+							reusedPrewarmedSnapshotFrame(sessionId, raw) ??
+							(JSON.parse(raw) as DesktopSessionFrame);
 						// No foreign payload may advance a receipt or settle an echo. A
 						// failed live handshake still has to retire the old baseline.
 						if (
@@ -8448,6 +8396,29 @@ export function useCanonicalSessionStream(
 						openTrace.note(sessionId, "request", openTraceToken);
 					else if (prewarmSeedForConnect !== null)
 						adoptedSeedCursor = prewarmSeedForConnect.cursor;
+					/*
+					 * THE SEEDED CLAIM IS WITHDRAWN (agent review round 1, MAJOR 1). The
+					 * prewarm this mount seeded from was REFUSED, so the seeded state
+					 * cannot stand as the live view: the rows drop back to held paint
+					 * (`frontend: null`, verified id gone, stale) so the fresh
+					 * connection's authoritative snapshot folds through the ordinary
+					 * replay arm. Left standing, `frontend !== null` makes the view
+					 * `snapshotted`, and a gap:false fresh open's snapshot would hit none
+					 * of the snapshot arms and be silently dropped.
+					 */
+					if (decision === "requested" && prewarmSeedForConnect !== null)
+						commitView((current) =>
+							current.frontend === null
+								? current
+								: {
+										...current,
+										frontend: null,
+										heldFrontend: current.frontend,
+										verifiedSessionId: null,
+										status: "connecting",
+										stale: true,
+									},
+						);
 				},
 			);
 			if (
@@ -8790,10 +8761,14 @@ export function useCanonicalSessionStream(
 		 * seed makes destructive. Every later run (a real session change) resets as
 		 * before.
 		 */
-		if (seededSnapshotMountRef.current) {
-			seededSnapshotMountRef.current = false;
+		const seededMount = seededSnapshotMountRef.current;
+		if (
+			seededMount !== null &&
+			seededMount.sessionId === sessionId &&
+			seededMount.projection === currentProjection()
+		)
 			return;
-		}
+		seededSnapshotMountRef.current = null;
 		/*
 		 * A warmed draft adopted in place (`streamId` unchanged, `isSession`
 		 * flipping `false -> true`) keeps its live SSE stream, `frontend`,

@@ -556,3 +556,94 @@ test("C5 a peek whose negotiation or cursor does not match the pane is refused",
 	assert.equal(second.latest().status, "connecting");
 	second.runtime.unmount();
 });
+
+test("C6 an adopted prewarm's open{gap:true} keeps the seeded state and its covered snapshot is a no-op", async () => {
+	resetHarness();
+	const frame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello"), makeDurableEntry("e2", "world")],
+	});
+	registerPrewarmedSnapshotReader(() => peekOf(frame));
+	const { runtime, views, latest } = mountStream();
+	const seededFrontend = latest().frontend;
+	const seededTranscript = latest().transcript;
+	const seededHistory = latest().history;
+
+	// A cursor-less prewarm answers open{gap:true}: the bridge has no earlier
+	// epoch to match. The seeded view already holds the snapshot the replay ends
+	// at, so the gap reset must not blank it (agent review round 1, BLOCKER 1).
+	deliver(openFrame(12, { gap: true }));
+	await pump();
+	const afterOpen = latest();
+	assert.equal(
+		afterOpen.frontend,
+		seededFrontend,
+		"gap-open keeps the seeded frontend",
+	);
+	assert.equal(
+		afterOpen.transcript,
+		seededTranscript,
+		"gap-open keeps the seeded rows",
+	);
+	assert.equal(afterOpen.history, seededHistory);
+	assert.equal(afterOpen.status, "live");
+	assert.equal(afterOpen.verifiedSessionId, SESSION);
+	const rendersAfterOpen = views.length;
+
+	deliver(frame);
+	await pump();
+	const settled = latest();
+	assert.equal(
+		views.length,
+		rendersAfterOpen,
+		"the covered snapshot after a gap-open must not setState again",
+	);
+	assert.equal(settled.frontend, seededFrontend);
+	assert.equal(settled.transcript, seededTranscript);
+	assert.equal(settled.status, "live");
+	assert.equal(settled.verifiedSessionId, SESSION);
+	runtime.unmount();
+});
+
+test("C7 a refused prewarm (decision requested) withdraws the seed so a gap:false snapshot still applies", async () => {
+	resetHarness();
+	const seedFrame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello")],
+	});
+	registerPrewarmedSnapshotReader(() => peekOf(seedFrame));
+	globalThis.__psDecision = (_args, onDecision) => onDecision?.("requested");
+	const { runtime, latest } = mountStream();
+	// The seeded view mounted live, then the fresh connection was REFUSED: the
+	// claim is withdrawn to held paint (frontend null, stale) while rows stay.
+	const withdrawn = latest();
+	assert.equal(withdrawn.frontend, null);
+	assert.equal(withdrawn.heldFrontend?.session_id, SESSION);
+	assert.equal(withdrawn.stale, true);
+	assert.equal(withdrawn.status, "connecting");
+	assert.equal(withdrawn.verifiedSessionId, null);
+	assert.ok(withdrawn.transcript.records.some((r) => r.id === "e1"));
+	assert.equal(globalThis.__psDecision !== null, true);
+	globalThis.__psDecision = null;
+
+	deliver(openFrame(13));
+	await pump();
+	deliver(
+		snapshotFrame(13, {
+			entries: [
+				makeDurableEntry("e1", "hello"),
+				makeDurableEntry("e9", "fresh from the owner"),
+			],
+		}),
+	);
+	await pump();
+	const settled = latest();
+	assert.equal(
+		settled.frontend?.session_id,
+		SESSION,
+		"the fresh snapshot is applied",
+	);
+	assert.equal(settled.status, "live");
+	assert.equal(settled.stale, false);
+	assert.equal(settled.verifiedSessionId, SESSION);
+	assert.ok(settled.transcript.records.some((r) => r.id === "e9"));
+	runtime.unmount();
+});

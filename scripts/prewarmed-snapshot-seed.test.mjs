@@ -56,7 +56,7 @@ const coreBundle = await build({
 			export { prewarmSessionStream, discardPrewarmedStream, subscribeDesktopStream } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 			export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";
 			export { peekPrewarmedSnapshot } from "./src/renderer/src/shared/api/local-operator/stream-prewarm-seam";
-			export { parsePrewarmedSnapshotFrame, buildPrewarmedSnapshotSeed, prewarmedSnapshotCovered } from "./src/renderer/src/shared/hooks/prewarmed-snapshot-seed";
+			export { parsePrewarmedSnapshotFrame, buildPrewarmedSnapshotSeed, prewarmedSnapshotCovered, seedHeldFromTranscript, snapshotPageIsPaintedTail } from "./src/renderer/src/shared/hooks/prewarmed-snapshot-seed";
 			export { EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
 		`,
 		resolveDir: process.cwd(),
@@ -96,6 +96,8 @@ const {
 	parsePrewarmedSnapshotFrame,
 	buildPrewarmedSnapshotSeed,
 	prewarmedSnapshotCovered,
+	seedHeldFromTranscript,
+	snapshotPageIsPaintedTail,
 	EMPTY_TRANSCRIPT,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(coreBundle.outputFiles[0].text).toString("base64")}`
@@ -208,6 +210,7 @@ function snapshotFrame(
 		cursorMissing = false,
 		entries = [makeDurableEntry("e1", "hello")],
 		hasMore = false,
+		journalGeneration,
 		frontendOverrides = {},
 		epoch = "bridge-1",
 	} = {},
@@ -230,6 +233,9 @@ function snapshotFrame(
 				entries,
 				has_more: hasMore,
 				cursor_missing: cursorMissing,
+				...(journalGeneration !== undefined
+					? { journal_generation: journalGeneration }
+					: {}),
 			},
 			cold,
 			cold_reason: null,
@@ -372,6 +378,7 @@ test("B3 build refuses cold, attaching, empty and cursor-missing snapshots", () 
 			frame,
 			projection: "raw",
 			baseTranscript: EMPTY_TRANSCRIPT,
+			peerSource: false,
 		});
 	assert.equal(buildSeed(snapshotFrame(12, { cold: true })), null);
 	assert.equal(buildSeed(snapshotFrame(12, { attaching: true })), null);
@@ -389,6 +396,7 @@ test("B4 build folds the snapshot into the snapshot-applied seed", () => {
 		frame,
 		projection: "raw",
 		baseTranscript: EMPTY_TRANSCRIPT,
+		peerSource: false,
 	});
 	assert.ok(seed);
 	assert.deepEqual(seed.cursor, { epoch: "bridge-1", seq: 12 });
@@ -404,6 +412,56 @@ test("B4 build folds the snapshot into the snapshot-applied seed", () => {
 	assert.ok(seed.transcript.records.some((r) => r.id === "e1"));
 	assert.ok(seed.transcript.records.some((r) => r.id === "e2"));
 	assert.deepEqual(seed.subagentPulses, {});
+});
+
+test("B5 the seed fold mirrors the snapshot arm's flags: peerSource rides the pane's declaration", () => {
+	const frame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello")],
+	});
+	const local = buildPrewarmedSnapshotSeed({
+		sessionId: SESSION,
+		frame,
+		projection: "raw",
+		baseTranscript: EMPTY_TRANSCRIPT,
+		peerSource: false,
+	});
+	const peer = buildPrewarmedSnapshotSeed({
+		sessionId: SESSION,
+		frame,
+		projection: "raw",
+		baseTranscript: EMPTY_TRANSCRIPT,
+		peerSource: true,
+	});
+	assert.ok(local && peer);
+	assert.notEqual(local.transcript.journalPeerSource, true);
+	assert.equal(peer.transcript.journalPeerSource, true);
+});
+
+test("B6 the seed page flags match the flush's pageIsPaintedTail rule (shared helper)", () => {
+	const frame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello")],
+	});
+	const held = seedHeldFromTranscript(EMPTY_TRANSCRIPT);
+	assert.equal(held.ids.size, 0);
+	// Over held rows the page is the painted tail; over an empty base the
+	// journal-tail arm also answers painted (heldIds.size === 0).
+	const claim = snapshotPageIsPaintedTail(frame.payload, held);
+	assert.equal(claim.paintedTail, true);
+	assert.equal(claim.bridgeTail, false);
+	// Someone else's held rows + has_more + a journal generation: a disjoint
+	// journal tail is a BRIDGE page, not a painted tail.
+	const disjoint = {
+		ids: new Set(["other-row"]),
+		instants: new Map([["other-row", null]]),
+	};
+	const bridgeFrame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello")],
+		hasMore: true,
+		journalGeneration: "gen-1",
+	});
+	const bridgeClaim = snapshotPageIsPaintedTail(bridgeFrame.payload, disjoint);
+	assert.equal(bridgeClaim.paintedTail, false);
+	assert.equal(bridgeClaim.bridgeTail, true);
 });
 
 /* ------------------------------------------------------------------ */
@@ -508,44 +566,125 @@ const { scheduleHoverPrewarm, cancelHoverPrewarm, prewarmConversationNow } =
 		`data:text/javascript;base64,${Buffer.from(openConversationBundle.outputFiles[0].text).toString("base64")}`
 	);
 
-test("D1 pointerenter prewarms immediately (no dwell timer) and cancels on leave", () => {
+test("D1 pointerenter arms the hover prewarm for the next frame; a leave cancels it before it opens", async () => {
 	globalThis.__ocPrewarms = [];
 	globalThis.__ocDiscarded = [];
 	globalThis.__ocActive = null;
 
-	const scheduled = [];
-	const realSetTimeout = globalThis.setTimeout;
-	globalThis.setTimeout = (...args) => {
-		scheduled.push(args[1]);
-		return realSetTimeout(...args);
+	// The frame clock, when the host has one: the arm is a rAF callback, so a
+	// pointer sweeping across rows leaves before the frame and opens nothing.
+	const queue = new Map();
+	let nextFrame = 1;
+	const hadRaf = Object.hasOwn(globalThis, "requestAnimationFrame");
+	const hadCancel = Object.hasOwn(globalThis, "cancelAnimationFrame");
+	const realRaf = globalThis.requestAnimationFrame;
+	const realCancel = globalThis.cancelAnimationFrame;
+	globalThis.requestAnimationFrame = (fn) => {
+		const id = nextFrame++;
+		queue.set(id, fn);
+		return id;
+	};
+	globalThis.cancelAnimationFrame = (id) => {
+		queue.delete(id);
+	};
+	const frame = () => {
+		const pending = [...queue.values()];
+		queue.clear();
+		for (const fn of pending) fn();
 	};
 	try {
 		scheduleHoverPrewarm(SESSION);
 		assert.equal(
 			globalThis.__ocPrewarms.length,
-			1,
-			"the hover prewarm starts synchronously on pointerenter",
+			0,
+			"nothing opens synchronously on pointerenter",
 		);
+		assert.equal(queue.size, 1, "one frame callback is armed");
+		// A sweep: the pointer leaves before the frame -> cancelled, nothing opens.
+		cancelHoverPrewarm(SESSION);
+		assert.equal(queue.size, 0, "leave cancels the armed frame");
+		frame();
+		assert.equal(
+			globalThis.__ocPrewarms.length,
+			0,
+			"a leave before the frame opens nothing",
+		);
+		assert.deepEqual(globalThis.__ocDiscarded, [SESSION]);
+
+		// A resting hover: the next frame opens the hover-slot prewarm.
+		scheduleHoverPrewarm(SESSION);
+		frame();
+		assert.equal(globalThis.__ocPrewarms.length, 1);
 		assert.equal(globalThis.__ocPrewarms[0].sessionId, SESSION);
 		assert.equal(globalThis.__ocPrewarms[0].options.slot, "hover");
-		assert.deepEqual(scheduled, [], "no dwell timer is armed");
+
+		// A sweep across two rows before the frame opens only the row it rests on:
+		// the first row's arm is replaced, not queued behind it.
+		globalThis.__ocPrewarms = [];
+		scheduleHoverPrewarm("aabbccddeeff");
+		scheduleHoverPrewarm(SESSION);
+		assert.equal(queue.size, 1);
+		frame();
+		assert.deepEqual(
+			globalThis.__ocPrewarms.map((p) => p.sessionId),
+			[SESSION],
+		);
+
+		// Re-entering the same row does not arm a second callback.
+		scheduleHoverPrewarm(SESSION);
+		scheduleHoverPrewarm(SESSION);
+		assert.equal(queue.size, 1);
+		cancelHoverPrewarm(SESSION);
+		assert.equal(queue.size, 0);
+
+		// pointerdown opens at once AND supersedes an armed hover for the row.
+		globalThis.__ocPrewarms = [];
+		scheduleHoverPrewarm(SESSION);
+		prewarmConversationNow(SESSION);
+		assert.equal(
+			globalThis.__ocPrewarms.length,
+			1,
+			"pointerdown opens at once",
+		);
+		assert.equal(globalThis.__ocPrewarms[0].options.slot, "hover");
+		assert.equal(queue.size, 0, "the armed frame was superseded");
+		frame();
+		assert.equal(globalThis.__ocPrewarms.length, 1);
+
+		// The conversation already on screen is never prewarmed speculatively.
+		globalThis.__ocPrewarms = [];
+		globalThis.__ocActive = SESSION;
+		scheduleHoverPrewarm(SESSION);
+		assert.equal(queue.size, 0);
+		prewarmConversationNow(SESSION);
+		assert.equal(globalThis.__ocPrewarms.length, 0);
+		globalThis.__ocActive = null;
+
+		// Cloud conversations stream from the cloud plane, not the desktop prewarm.
+		globalThis.__ocPrewarms = [];
+		scheduleHoverPrewarm("cloud:abc");
+		frame();
+		assert.equal(globalThis.__ocPrewarms.length, 0);
 	} finally {
-		globalThis.setTimeout = realSetTimeout;
+		if (hadRaf) globalThis.requestAnimationFrame = realRaf;
+		else globalThis.requestAnimationFrame = undefined;
+		if (hadCancel) globalThis.cancelAnimationFrame = realCancel;
+		else globalThis.cancelAnimationFrame = undefined;
 	}
 
-	cancelHoverPrewarm(SESSION);
-	assert.deepEqual(globalThis.__ocDiscarded, [SESSION]);
-
-	// The conversation already on screen is never prewarmed speculatively.
-	globalThis.__ocActive = SESSION;
+	// Without a frame clock the arm is a 0 ms macrotask, not an immediate open.
+	globalThis.__ocPrewarms = [];
+	globalThis.__ocDiscarded = [];
 	scheduleHoverPrewarm(SESSION);
-	prewarmConversationNow(SESSION);
+	assert.equal(
+		globalThis.__ocPrewarms.length,
+		0,
+		"no synchronous open without a frame clock either",
+	);
+	await new Promise((resolve) => setTimeout(resolve, 10));
 	assert.equal(globalThis.__ocPrewarms.length, 1);
-	globalThis.__ocActive = null;
-
-	// Cloud conversations stream from the cloud plane, not the desktop prewarm.
-	scheduleHoverPrewarm("cloud:abc");
-	assert.equal(globalThis.__ocPrewarms.length, 1);
+	assert.equal(globalThis.__ocPrewarms[0].sessionId, SESSION);
+	assert.equal(globalThis.__ocPrewarms[0].options.slot, "hover");
 });
 
 test("D2 the sidebar row wires pointerenter to the hover prewarm and pointerleave to its cancel", () => {
@@ -555,7 +694,7 @@ test("D2 the sidebar row wires pointerenter to the hover prewarm and pointerleav
 	);
 	assert.match(
 		sidebar,
-		/onPointerEnter=\{\(\) => \{\s*scheduleHoverPrewarm\(row\.session_id\);\s*\}\}/,
+		/onPointerEnter=\{\(event\) => \{[\s\S]{0,260}?event\.pointerType !== "touch"[\s\S]{0,120}?scheduleHoverPrewarm\(row\.session_id\);/,
 	);
 	assert.match(
 		sidebar,
@@ -568,7 +707,19 @@ test("D2 the sidebar row wires pointerenter to the hover prewarm and pointerleav
 	const start = openConversation.indexOf(
 		"export function scheduleHoverPrewarm",
 	);
-	const body = openConversation.slice(start, start + 400);
+	const body = openConversation.slice(start, start + 1200);
 	assert.match(body, /prewarmConversationNow\(sessionId\)/);
-	assert.doesNotMatch(body, /setTimeout/);
+	assert.match(
+		body,
+		/requestAnimationFrame\(run\)/,
+		"armed for the next frame",
+	);
+	assert.match(body, /cancelAnimationFrame\(id\)/, "and cancellable on leave");
+	assert.match(
+		body,
+		/setTimeout\(run, 0\)/,
+		"macrotask fallback without a frame clock",
+	);
+	// The old dwell is gone: no millisecond timer between pointerenter and the prewarm.
+	assert.doesNotMatch(body, /setTimeout\(run, [1-9]/);
 });
