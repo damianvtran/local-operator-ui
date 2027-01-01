@@ -460,7 +460,9 @@ test("catalogue falls back to a same-account merged page on a legacy daemon", as
 		pathname === "/v1/desktop/sessions"
 			? {
 					body: {
-						sessions: [{ id: "cloud:legacy", name: "Legacy", mtime: 1 }],
+						sessions: [
+							{ id: "cloud:legacy", name: "Legacy", mtime: 1_780_000_000_000 },
+						],
 					},
 				}
 			: { status: 404 },
@@ -475,6 +477,7 @@ test("catalogue falls back to a same-account merged page on a legacy daemon", as
 	await store.getState().fetchSessions();
 	assert.ok(!requests.some((r) => r.includes("include_cloud")));
 	assert.equal(store.getState().sessions[0]?.session_id, "cloud:legacy");
+	assert.equal(store.getState().sessions[0]?.updated_at, 1_780_000_000);
 	m.beginRadientAuthoritySignOut(client);
 	await store.getState().fetchSessions();
 	assert.deepEqual(store.getState().sessions, []);

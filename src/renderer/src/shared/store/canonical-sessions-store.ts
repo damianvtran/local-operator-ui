@@ -180,6 +180,7 @@ import {
 	PREFERRED_CLOUD_MODE_STORAGE_KEY,
 	cloudCanonicalSessionId,
 	cloudModeDisplayRate,
+	cloudSessionTimes,
 	cloudUpstreamSessionId,
 	isCloudSessionRow,
 	normalizeCloudSession,
@@ -7787,12 +7788,27 @@ export function mergeCloudCatalogueRows(
 		// A just-created or waking session can lack metadata for a few reads.
 		// Preserve the last real title, but let an explicit rename replace it.
 		const idx = positions.get(id);
-		const priorTitle =
-			summaries[id]?.title || (idx === undefined ? "" : merged[idx].title);
-		const summary =
-			!wire.title && priorTitle ? { ...wire, title: priorTitle } : wire;
+		const prior = summaries[id];
+		const listed = idx === undefined ? undefined : merged[idx];
+		// Status-only stream frames must not erase a known same-account date.
+		// A real server correction can move the row backwards, so don't take max.
+		const createdAt =
+			wire.createdAt || prior?.createdAt || listed?.created_at || 0;
+		const knownActivity = prior?.activityFallback
+			? 0
+			: prior?.updatedAt || listed?.updated_at;
+		const summary = {
+			...wire,
+			title: wire.title || prior?.title || listed?.title || "",
+			createdAt,
+			...(wire.activityFallback && {
+				updatedAt:
+					knownActivity || createdAt || prior?.updatedAt || wire.updatedAt,
+				activityFallback: !knownActivity,
+			}),
+		};
 		// Polling returns VM metadata only; it cannot settle an open request.
-		const priorAttention = summaries[id]?.requestAttention;
+		const priorAttention = prior?.requestAttention;
 		const mergedSummary =
 			wire.status === "running" && !wire.requestAttention && priorAttention
 				? { ...summary, requestAttention: priorAttention }
@@ -8413,11 +8429,13 @@ function projectRows(
 			computeMode,
 			busy,
 		});
+		const times = cloudSessionTimes({ ...r, mtime });
 		return {
 			...rest,
 			session_id: sessionId,
 			title: name || t("ui.chat.cloud_session.row.name"),
-			updated_at: mtime,
+			created_at: times.createdAt,
+			updated_at: times.updatedAt,
 			id: sessionId,
 			locality: "cloud",
 			host_kind: CLOUD_HOST_KIND,
