@@ -478,6 +478,7 @@ const openConversationBundle = await build({
 		contents: `
 			export {
 				HOVER_PREWARM_DWELL_MS,
+				openConversation,
 				scheduleHoverPrewarm,
 				cancelHoverPrewarm,
 				prewarmConversationNow,
@@ -569,6 +570,7 @@ const openConversationBundle = await build({
 
 const {
 	HOVER_PREWARM_DWELL_MS,
+	openConversation,
 	scheduleHoverPrewarm,
 	cancelHoverPrewarm,
 	prewarmConversationNow,
@@ -686,6 +688,37 @@ test("D1 pointerenter arms a 45 ms hover dwell; transient leaves open nothing, s
 			globalThis.__ocPrewarms.length,
 			1,
 			"cancelled dwell timer does not fire a second prewarm",
+		);
+
+		// 5b. pointerdown on row B cancels row A's pending hover dwell timer.
+		globalThis.__ocPrewarms = [];
+		scheduleHoverPrewarm("111111111111");
+		advance(10);
+		prewarmConversationNow(SESSION);
+		assert.deepEqual(
+			globalThis.__ocPrewarms.map((p) => p.sessionId),
+			[SESSION],
+			"pointerdown on B prewarms B immediately",
+		);
+		assert.equal(timers.size, 0, "A's pending hover timer was cancelled");
+		advance(HOVER_PREWARM_DWELL_MS * 2);
+		assert.deepEqual(
+			globalThis.__ocPrewarms.map((p) => p.sessionId),
+			[SESSION],
+			"A never prewarms after pointerdown on B",
+		);
+
+		// 5c. openConversation on a Cloud target cancels any pending local hover timer.
+		globalThis.__ocPrewarms = [];
+		scheduleHoverPrewarm("111111111111");
+		advance(10);
+		await openConversation(() => {}, "cloud:abc");
+		assert.equal(timers.size, 0, "openConversation(cloud) cancels local hover");
+		advance(HOVER_PREWARM_DWELL_MS * 2);
+		assert.equal(
+			globalThis.__ocPrewarms.length,
+			0,
+			"cancelled local hover timer never fires after opening a cloud chat",
 		);
 
 		// 6. The conversation already on screen is never prewarmed speculatively.

@@ -54,6 +54,7 @@ const bundle = await build({
 				askAttestSocketPath,
 			} from "./src/main/ask-attest";
 			export { FAST_SNAPSHOT_PARSE_BYTES } from "./src/main/stream-frame-scan";
+			export { DesktopStreamRelay } from "./src/main/desktop-stream";
 			export { registerDesktopIPC } from "./src/main/desktop-ipc";
 		`,
 		resolveDir: process.cwd(),
@@ -107,6 +108,7 @@ try {
 const {
 	ASK_INPUT_WINDOW_MS,
 	AskListenerWarmer,
+	DesktopStreamRelay,
 	FAST_SNAPSHOT_PARSE_BYTES,
 	MESSAGE_ATTEST_BOUND_MS,
 	MESSAGE_ATTEST_FRAME_OP,
@@ -1328,4 +1330,225 @@ test("OpenAskTracker reacts immediately to live desktop feed and per-session SSE
 	assert.equal(tracker.shouldAttest(SID), true);
 	clockMs += 100;
 	assert.equal(tracker.shouldAttest(OTHER), true);
+});
+
+test("OpenAskTracker handles pending_gates-only SSE frames, timed_out asks, and sideConversation streams", async (t) => {
+	const OTHER = "fedcba987654";
+	let clockMs = 10_000;
+	const tracker = new OpenAskTracker({ now: () => clockMs });
+
+	const establishCleanBaseline = () => {
+		tracker.setFeedConnected(true);
+		tracker.observeAsksListResponse({
+			status: 200,
+			body: { result: { asks: [] } },
+		});
+		assert.equal(tracker.shouldAttest(SID), false);
+		assert.equal(tracker.shouldAttest(OTHER), false);
+	};
+
+	// MAJOR-1: `pending_gates`-only frames (no `"pending_gate"` key) must not be
+	// short-circuited by `rawMentionsAskFields`.
+	establishCleanBaseline();
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 10,
+				changes: {
+					pending_gates: [{ kind: "approval", request_id: "pg-app" }],
+				},
+			},
+		}),
+	);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		false,
+		"pending_gates approval-only update keeps gating off",
+	);
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 11,
+				changes: {
+					pending_gates: [{ kind: "ask", request_id: "pg-ask" }],
+				},
+			},
+		}),
+	);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"pending_gates-only frontend.update with ask marks session attestable",
+	);
+
+	// Large >32 KiB snapshot with `pending_gates`-only (no `"pending_gate"` key).
+	establishCleanBaseline();
+	const hugeHistory = "y".repeat(FAST_SNAPSHOT_PARSE_BYTES + 4_096);
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "snapshot",
+			payload: {
+				frontend: {
+					epoch: "e1",
+					snapshot: {
+						pending_gates: [{ kind: "ask", request_id: "pg-big" }],
+					},
+				},
+				history: { entries: [{ text: hugeHistory }] },
+			},
+		}),
+	);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"large snapshot carrying only pending_gates ask marks session attestable",
+	);
+
+	// Large >32 KiB frame with escaped top-level type falling through to raw guard.
+	establishCleanBaseline();
+	const escapedLarge = `{"\\u0074ype":"snapshot","payload":{"frontend":{"snapshot":{"pending_gates":[{"kind":"ask"}]}},"history":"${hugeHistory}"}}`;
+	tracker.observeStreamRaw(SID, escapedLarge);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"escaped >32 KiB frame with pending_gates fails safe to attestable",
+	);
+
+	// MAJOR-2: `timed_out` asks stay attestable (core Decision D10 admits them
+	// for `ask_withdraw(answered_in_chat)`), while settled statuses clear gating.
+	establishCleanBaseline();
+	tracker.observeAsksListResponse({
+		status: 200,
+		body: {
+			result: {
+				asks: [
+					{ ask_id: "a-to", session_id: SID, status: "timed_out" },
+					{ ask_id: "a-ans", session_id: OTHER, status: "answered" },
+				],
+			},
+		},
+	});
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"timed_out ask in asks.list keeps session attestable",
+	);
+	assert.equal(
+		tracker.shouldAttest(OTHER),
+		false,
+		"answered ask clears gating",
+	);
+	for (const settled of [
+		"answered",
+		"declined",
+		"dismissed",
+		"withdrawn",
+		"expired",
+	]) {
+		tracker.observeAsksListResponse({
+			status: 200,
+			body: {
+				result: { asks: [{ ask_id: "a-s", session_id: SID, status: settled }] },
+			},
+		});
+		assert.equal(
+			tracker.shouldAttest(SID),
+			false,
+			`settled status ${settled} clears gating`,
+		);
+	}
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 12,
+				changes: { asks: [{ ask_id: "a-to-sse", status: "timed_out" }] },
+			},
+		}),
+	);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"timed_out ask on SSE frontend.update marks session attestable",
+	);
+
+	// MINOR-2: sideConversation local streams feed `observeLocalFrames` -> OpenAskTracker
+	// without invoking `observe` (DesktopNotifier), and cloud streams are skipped.
+	establishCleanBaseline();
+	const askFrame = {
+		type: "frontend.update",
+		session_id: SID,
+		payload: { epoch: "e1", sequence: 13, changes: { asks_open: 1 } },
+	};
+	const encoder = new TextEncoder();
+	t.mock.method(globalThis, "fetch", async () => {
+		const body = new ReadableStream({
+			start(controller) {
+				controller.enqueue(
+					encoder.encode(`data: ${JSON.stringify(askFrame)}\n\n`),
+				);
+				controller.close();
+			},
+		});
+		return new Response(body, {
+			status: 200,
+			headers: { "content-type": "text/event-stream" },
+		});
+	});
+	const relay = new DesktopStreamRelay("http://127.0.0.1:9/", "token");
+	t.after(() => relay.dispose());
+	const notifierCalls = [];
+	const localObserverCalls = [];
+	relay.observe((sessionId, data) => {
+		notifierCalls.push([sessionId, data]);
+	});
+	relay.observeLocalFrames((sessionId, data) => {
+		localObserverCalls.push(sessionId);
+		tracker.observeStreamRaw(sessionId, data);
+	});
+
+	const sideDone = Promise.withResolvers();
+	relay.subscribe({ sessionId: SID, sideConversation: true }, (event) => {
+		if (event.kind === "end") sideDone.resolve();
+		else if (event.kind === "error") sideDone.reject(new Error(event.detail));
+	});
+	await sideDone.promise;
+	assert.deepEqual(
+		notifierCalls,
+		[],
+		"sideConversation stream still suppresses DesktopNotifier observer",
+	);
+	assert.deepEqual(localObserverCalls, [SID]);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"sideConversation ask frame marks session attestable via observeLocalFrames",
+	);
+
+	// Cloud stream must never invoke observeLocalFrames.
+	const cloudDone = Promise.withResolvers();
+	relay.subscribe(
+		{ sessionId: "cloud:cs_abc", sideConversation: true },
+		(event) => {
+			if (event.kind === "end") cloudDone.resolve();
+			else if (event.kind === "error")
+				cloudDone.reject(new Error(event.detail));
+		},
+	);
+	await cloudDone.promise;
+	assert.deepEqual(
+		localObserverCalls,
+		[SID],
+		"cloud stream does not enter observeLocalFrames",
+	);
+	clockMs += 10;
 });

@@ -4104,9 +4104,11 @@ app
 		backendService.onBeforeStop(() => {
 			computerHost?.onBackendStopping();
 		});
-		backendService.observeStream((sessionId, data) => {
+		backendService.observeStream((sessionId, data) =>
+			desktopNotifier.observeRaw(sessionId, data),
+		);
+		backendService.observeLocalStream((sessionId, data) => {
 			openAskTracker.observeStreamRaw(sessionId, data);
-			return desktopNotifier.observeRaw(sessionId, data);
 		});
 		// The ONE trusted renderer URL: the dev server while developing, the packaged
 		// document otherwise. Named rather than inlined because a second consumer

@@ -953,14 +953,25 @@ export type OpenAskTrackerOptions = {
 	onSessionOpenAsk?: (sessionId: string) => void;
 };
 
-/** Whether a frontend snapshot or partial `changes` object carries an open ask. */
+/**
+ * Ask statuses that core admits for `ask_withdraw(reason="answered_in_chat")`
+ * and upgrades with `operator_message_attest` (core `asks/queue.py`, Decision
+ * D10): active `"open"` asks and `"timed_out"` asks. Settled statuses
+ * (`"answered"`, `"declined"`, `"dismissed"`, `"withdrawn"`, `"expired"`) do
+ * not consume chat-message attestations.
+ */
+function isChatAttestableAskStatus(status: unknown): boolean {
+	return status === "open" || status === "timed_out";
+}
+
+/** Whether a frontend snapshot or partial `changes` object carries an attestable ask. */
 function frontendHasOpenAsk(state: unknown): boolean {
 	const obj = record(state);
 	if (!obj) return false;
 	if (typeof obj.asks_open === "number" && obj.asks_open > 0) return true;
 	if (Array.isArray(obj.asks)) {
 		for (const raw of obj.asks) {
-			if (record(raw)?.status === "open") return true;
+			if (isChatAttestableAskStatus(record(raw)?.status)) return true;
 		}
 	}
 	if (record(obj.pending_gate)?.kind === "ask") return true;
@@ -977,7 +988,8 @@ function rawMentionsAskFields(data: string): boolean {
 	return (
 		data.includes('"asks_open"') ||
 		data.includes('"asks"') ||
-		data.includes('"pending_gate"')
+		data.includes('"pending_gate"') ||
+		data.includes('"pending_gates"')
 	);
 }
 
@@ -1094,7 +1106,8 @@ export class OpenAskTracker {
 		for (const raw of asks) {
 			const row = record(raw);
 			const sessionId = str(row?.session_id);
-			if (row?.status === "open" && sessionId) nextOpen.add(sessionId);
+			if (isChatAttestableAskStatus(row?.status) && sessionId)
+				nextOpen.add(sessionId);
 		}
 		const matchesVersion =
 			startedVersion === undefined || startedVersion === this.version;

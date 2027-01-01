@@ -166,6 +166,9 @@ export function openConversation(
 	replyToken?: string,
 	callout?: SidebarCallout,
 ): Promise<boolean> {
+	// Any explicit navigation to a conversation (including Cloud rows or the
+	// already-active row) supersedes any pending sidebar hover dwell timer.
+	cancelPendingHoverPrewarm();
 	// Cloud conversations stream from Radient Cloud, not the local desktop stream
 	// plane: a desktop prewarm for them would open a connection nothing adopts.
 	// Resolve this before the trace block so the trace's pinned click -> request ->
@@ -215,9 +218,6 @@ export function openConversation(
 		 * round 1, MINOR 1).
 		 */
 		if (!isCloudTarget) {
-			// The click's own prewarm supersedes any pending hover dwell timer
-			// (it promotes an already-held hover record instead).
-			cancelPendingHoverPrewarm();
 			try {
 				prewarmSessionStream(sessionId, {
 					...buildPrewarmOptions(sessionId, "click"),
@@ -338,8 +338,9 @@ function cancelPendingHoverPrewarm(sessionId?: string): void {
 /** Immediately start a speculative hover-slot prewarm on primary `pointerdown`. */
 export function prewarmConversationNow(sessionId: string): void {
 	if (!sessionId) return;
-	// This ask supersedes any hover dwell timer still waiting to fire.
-	cancelPendingHoverPrewarm(sessionId);
+	// Primary pointerdown on ANY row supersedes any pending hover dwell timer
+	// (including a timer armed on another row the pointer just left).
+	cancelPendingHoverPrewarm();
 	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
 		return;
 	try {
