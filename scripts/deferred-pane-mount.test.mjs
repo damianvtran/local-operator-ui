@@ -650,3 +650,96 @@ test("(M1) the scroll-to-bottom controller re-arms on the scroller the gate moun
 		"the ResizeObserver is bound to the scroller the gate mounted",
 	);
 });
+
+test("(M1b) a caller-supplied sealed ref (non-configurable current) works unchanged", (t) => {
+	openTrace.begin(SID, "sidebar");
+	// `React.createRef()` returns a sealed object: `current` is writable but
+	// non-configurable, so redefining it throws (review round 1 CI failure).
+	const containerRef = Object.seal({ current: null });
+	assert.equal(
+		Object.getOwnPropertyDescriptor(containerRef, "current").configurable,
+		false,
+		"the fixture's `current` is non-configurable, as a sealed ref's is",
+	);
+	let controller = null;
+	function Harness({ frontend }) {
+		controller = useScrollToBottomController(containerRef, {
+			contentKey: SID,
+		});
+		return h(
+			QueryClientProvider,
+			{ client: queryClient },
+			h(CanonicalTranscript, {
+				frontend,
+				transcript: SEEDED,
+				conversationId: SID,
+				pagingSessionId: SID,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => false,
+				containerRef,
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				hydrationProven: true,
+				onReconnect: () => {},
+				restoredScroll: null,
+			}),
+		);
+	}
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(() => {
+		rafQueue.length = 0;
+		act(() => root.unmount());
+		container.remove();
+		openTrace.fail(SID, "left");
+	});
+	const flushFrames = () => {
+		for (let round = 0; round < 4 && rafQueue.length > 0; round += 1) {
+			const batch = rafQueue.splice(0);
+			act(() => {
+				for (const entry of batch) entry.callback(0);
+			});
+		}
+	};
+	act(() => root.render(h(Harness, { frontend: null })));
+	assert.ok(
+		container.querySelector("[data-lo-transcript-placeholder-scroller]"),
+		"the placeholder scroller is mounted",
+	);
+	act(() => root.render(h(Harness, { frontend: snapshotFrontend })));
+	const scroller = container
+		.querySelector("[data-lo-transcript-content]")
+		.closest("[data-lo-canonical-transcript]");
+	assert.ok(scroller, "the real pane scroller is mounted");
+	assert.equal(containerRef.current, scroller);
+	assert.equal(
+		Object.getOwnPropertyDescriptor(containerRef, "current").configurable,
+		false,
+		"the hook left the caller's ref untouched",
+	);
+	Object.defineProperties(scroller, {
+		clientHeight: { configurable: true, value: 500 },
+		scrollHeight: { configurable: true, value: 2000 },
+	});
+	act(() => {
+		scroller.scrollTop = 1500;
+		scroller.dispatchEvent(new window.Event("scroll"));
+	});
+	flushFrames();
+	assert.equal(controller.store.getSnapshot().isFarFromBottom, false);
+	act(() => {
+		scroller.scrollTop = 0;
+		scroller.dispatchEvent(new window.Event("scroll"));
+	});
+	flushFrames();
+	assert.equal(
+		controller.store.getSnapshot().isFarFromBottom,
+		true,
+		"scroll-to-top on the mounted scroller flips isFarFromBottom through a sealed ref",
+	);
+});

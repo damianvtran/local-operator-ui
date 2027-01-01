@@ -98,45 +98,39 @@ export const useScrollToBottomController = (
 	 * (`contentKey`). The deferred transcript mount (perf/deferred-pane-mount)
 	 * replaces the scroll box: the click commit paints a lightweight placeholder
 	 * scroller, and the commit that opens the gate (a snapshot fold or the ~80 ms
-	 * deadline) swaps in the real pane's scroller. That swap does not necessarily
-	 * render this hook's owner - the deadline opens the gate from the transcript's
-	 * own state - so a binding that only reacted to `contentKey` stayed attached
-	 * to the detached placeholder node: scroll events went unheard and the
-	 * observer never fired on the new content, leaving `isFarFromBottom` stuck
+	 * deadline) swaps in the real pane's scroller. That swap does not change the
+	 * binding effects' deps, so a binding that only reacted to `contentKey` stayed
+	 * attached to the detached placeholder node: scroll events went unheard and
+	 * the observer never fired on the new content, leaving `isFarFromBottom` stuck
 	 * false on a cold switch.
 	 *
-	 * `containerRef.current` is therefore given an accessor that bumps
-	 * `containerEpoch` whenever the attached element changes, and the two
-	 * bindings list it among their deps: they re-read the current element, tear
-	 * the old binding down and attach to the new one. The FIRST attach is armed
-	 * away: React attaches the element in the mount commit before any layout
-	 * effect runs, and the bindings' own first run already reads it, so mounting
-	 * costs no extra render.
+	 * Detection is NON-INVASIVE: the caller's ref object is never instrumented or
+	 * mutated (a caller may pass a sealed/`createRef` object whose `current` is
+	 * non-configurable - redefining it throws). Instead, each commit compares
+	 * `containerRef.current` with the element last seen; when it differs,
+	 * `containerEpoch` bumps and the two binding effects re-read the current
+	 * element, tear the old binding down and attach to the new one. The first
+	 * commit seeds the seen element without a bump: React attaches the element
+	 * before layout effects, and the bindings' own first run reads it, so mounting
+	 * costs no extra render (the click commit stays light).
 	 */
 	const [containerEpoch, bumpContainerEpoch] = useReducer(
 		(n: number) => n + 1,
 		0,
 	);
-	const containerArmed = useRef(false);
+	const observedContainerRef = useRef<HTMLDivElement | null | undefined>(
+		undefined,
+	);
 	useLayoutEffect(() => {
-		containerArmed.current = true;
-	}, []);
-	const instrumentedContainerRef =
-		useRef<React.RefObject<HTMLDivElement> | null>(null);
-	if (instrumentedContainerRef.current !== containerRef) {
-		instrumentedContainerRef.current = containerRef;
-		let value = containerRef.current;
-		Object.defineProperty(containerRef, "current", {
-			configurable: true,
-			enumerable: true,
-			get: () => value,
-			set: (next: HTMLDivElement | null) => {
-				if (next === value) return;
-				value = next;
-				if (containerArmed.current) bumpContainerEpoch();
-			},
-		});
-	}
+		const current = containerRef.current;
+		if (observedContainerRef.current === undefined) {
+			observedContainerRef.current = current;
+			return;
+		}
+		if (observedContainerRef.current === current) return;
+		observedContainerRef.current = current;
+		bumpContainerEpoch();
+	});
 
 	const snapshotRef = useRef<ScrollToBottomSnapshot>(
 		EMPTY_SCROLL_TO_BOTTOM_SNAPSHOT,
