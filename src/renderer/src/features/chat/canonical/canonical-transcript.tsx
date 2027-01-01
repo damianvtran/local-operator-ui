@@ -2458,8 +2458,8 @@ const AssistantRow = memo(function AssistantRow({
 	]);
 	/*
 	 * NO RELEASE POLICY BETWEEN THE RECORD AND THE RENDERER. The streaming
-	 * renderer is handed `bodyContent` as received: every received character is in
-	 * the DOM in the commit the delta arrives in (the session store already
+	 * renderer is handed `bodyContent` as received: prose is in the DOM in the
+	 * commit the delta arrives in (the session store already
 	 * coalesces frames to one commit per animation frame), and the smoothness of
 	 * a burst comes from how that text FADES IN (`utils/streaming-ink.ts`:
 	 * staggered, opacity only), never from holding it back. A paced reveal used
@@ -2678,6 +2678,9 @@ const AssistantRow = memo(function AssistantRow({
 						// before completion. Once it exists, the one authoritative parse
 						// owns its slot through end and durable refresh; no DOM handoff.
 						streaming={record.streaming}
+						pendingInlineUi={
+							record.streaming || record.inferredTurnEnd !== undefined
+						}
 						localImages={localImages && !record.streaming}
 						bridgeMentions={localImages && !record.truncated}
 						linkify={!record.streaming}

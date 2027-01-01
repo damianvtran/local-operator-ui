@@ -61,7 +61,7 @@ mkdirSync(CACHE, { recursive: true });
 const bundle = await build({
 	stdin: {
 		contents: `
-			export { StreamingMarkdown, streamingRenderStats } from "./src/renderer/src/features/chat/components/markdown-renderer";
+			export { MarkdownRenderer, StreamingMarkdown, streamingRenderStats } from "./src/renderer/src/features/chat/components/markdown-renderer";
 			export { closeOpenMarkdown } from "./src/renderer/src/features/chat/utils/markdown-remend";
 			export { remarkStreamingProse } from "./src/renderer/src/features/chat/utils/remark-streaming-prose";
 		`,
@@ -99,6 +99,7 @@ const bundle = await build({
 const bundlePath = resolve(CACHE, "streaming-live-markdown.mjs");
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
 const {
+	MarkdownRenderer,
 	StreamingMarkdown,
 	streamingRenderStats,
 	closeOpenMarkdown,
@@ -298,7 +299,11 @@ async function withLiveRenderer(probe) {
 			),
 		);
 	try {
-		await probe({ container, document: dom.window.document, paint });
+		const full = (content, props = {}) =>
+			act(async () =>
+				root.render(createElement(MarkdownRenderer, { content, ...props })),
+			);
+		await probe({ container, document: dom.window.document, paint, full });
 	} finally {
 		await act(async () => root.unmount());
 		dom.restore();
@@ -668,6 +673,48 @@ test("descendant blur keeps the local drag hold; window blur releases it", (t) =
 		await paint(source);
 		assert.equal(inkCount(), 1, "window blur releases the hold");
 		assert.equal(container.textContent, source);
+	}));
+
+test("a legacy assistant stream holds only top-level UI fences until the owner settles", () =>
+	withLiveRenderer(async ({ container, paint, full }) => {
+		const lead = "The **three** views.\n\n";
+		const payload = '{"type":"image_grid","columns":3,"items":[';
+		const source = `${lead}\`\`\`lop-ui\n${payload}`;
+		const closed = `${source}]}\n\`\`\`\n\nNext check.`;
+		for (const part of [source.slice(0, -12), source, closed]) {
+			await paint(part);
+			assert.equal(container.querySelector("strong")?.textContent, "three");
+			assert.ok(!container.textContent.includes("image_grid"));
+			assert.equal(container.querySelector("pre"), null);
+		}
+		assert.ok(container.textContent.includes("Next check."));
+		// A seed, and the rich path after a prior placement, have no ink.
+		await paint(closed, { animateInk: false });
+		assert.equal(container.querySelector("pre"), null);
+		await full(closed, {
+			streaming: true,
+			inserts: [
+				{ offset: 0, node: createElement("span", null, "Earlier chart") },
+			],
+		});
+		assert.ok(container.textContent.includes("Earlier chart"));
+		assert.equal(container.querySelector("pre"), null);
+		await full(closed, { pendingInlineUi: true });
+		assert.equal(container.querySelector("pre"), null);
+		// No placement on settle: literal examples and malformed output return.
+		await full(closed);
+		assert.ok(container.querySelector("pre")?.textContent.includes(payload));
+		await paint(closed, { animateInk: false });
+		assert.equal(container.querySelector("pre"), null);
+		for (const example of [
+			closed.replace("lop-ui", "json"),
+			closed.replace("lop-ui", "lop-ui-example"),
+			`\`\`\`\`md\n${closed}\n\`\`\`\``,
+			`> ~~~lop-ui\n> ${payload}\n> ~~~`,
+		]) {
+			await paint(example);
+			assert.ok(container.querySelector("pre")?.textContent.includes(payload));
+		}
 	}));
 
 test("growing a direct fence updates its literal, not the Markdown lead", () =>

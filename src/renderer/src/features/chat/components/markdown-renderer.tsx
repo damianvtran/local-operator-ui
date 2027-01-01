@@ -32,6 +32,7 @@ import ReactMarkdown, {
 	defaultUrlTransform,
 } from "react-markdown";
 import rehypeKatex from "rehype-katex";
+import type { remark } from "remark";
 import { type CanvasPane, useCanvasPane } from "../utils/canvas-pane";
 import { fileKind } from "../utils/file-kind";
 import {
@@ -166,6 +167,8 @@ type MarkdownRendererProps = {
 	bridgeMentions?: boolean;
 	inserts?: readonly MarkdownInsert[];
 	streaming?: boolean;
+	/** A detached stream is not live, but still lacks its final placement. */
+	pendingInlineUi?: boolean;
 	content: string;
 	styleProps?: MarkdownStyleProps;
 	className?: string;
@@ -832,6 +835,19 @@ const MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS: Components = {
 		>,
 	),
 };
+
+// An older owner can stream the source of a widget before its placement
+// arrives. Hold only a top-level protocol fence for that provisional paint,
+// not nested examples or adjacent prose. Never parse its payload here: only
+// an owner placement can create UI, and the settled parse is unfiltered.
+const INLINE_UI_FENCE = "lop-ui";
+function remarkPendingInlineUi() {
+	return (tree: ReturnType<typeof remark.parse>) => {
+		tree.children = tree.children.filter(
+			(node) => node.type !== "code" || node.lang !== INLINE_UI_FENCE,
+		);
+	};
+}
 
 const GFM_ONLY = [remarkGfm, remarkTableHtml];
 const GFM_AND_MATH = [remarkGfm, remarkTableHtml, remarkGuardedMath];
@@ -1598,6 +1614,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		documentId,
 		inserts,
 		streaming = false,
+		pendingInlineUi = streaming,
 	}) => {
 		const trimmed = useMemo(
 			() =>
@@ -1702,8 +1719,9 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 				: localImages
 					? LOCAL_REPLY_URL_TRANSFORM
 					: OTHER_REPLY_URL_TRANSFORM;
+		const holdFence = pendingInlineUi && trimmed.includes(INLINE_UI_FENCE);
 		const body =
-			!hasWidgets && !streaming ? (
+			!hasWidgets && !streaming && !holdFence ? (
 				renderCachedMarkdown(
 					`${pipelineKey}\u0000${linkify ? 1 : 0}${credentialCitations ? 1 : 0}${localImages ?? ""}\u0000${evidenceKey}\u0000${trimmed}`,
 					trimmed,
@@ -1716,7 +1734,11 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 				)
 			) : (
 				<ReactMarkdown
-					remarkPlugins={remarkPlugins}
+					remarkPlugins={
+						holdFence
+							? [...remarkPlugins, remarkPendingInlineUi]
+							: remarkPlugins
+					}
 					rehypePlugins={inline}
 					urlTransform={urlTransform}
 					components={baseComponents}
@@ -1977,7 +1999,10 @@ const StreamingBlockBody = memo(
 						],
 			[rehypePlugins, source, ink],
 		);
-		if (closed && ink === undefined) {
+		// Closing a Markdown block does not settle its message. Don't share the
+		// filtered element with the settled renderer's literal Markdown cache.
+		const pendingUi = display.includes(INLINE_UI_FENCE);
+		if (closed && ink === undefined && !pendingUi) {
 			return (
 				<TaskLines.Provider value={tasks}>
 					{renderCachedMarkdown(
@@ -1996,9 +2021,11 @@ const StreamingBlockBody = memo(
 			<TaskLines.Provider value={tasks}>
 				<ReactMarkdown
 					remarkPlugins={
-						!closed && remarkPlugins === GFM_ONLY
-							? OPEN_PROSE_PLUGINS
-							: remarkPlugins
+						pendingUi
+							? [...remarkPlugins, remarkPendingInlineUi]
+							: !closed && remarkPlugins === GFM_ONLY
+								? OPEN_PROSE_PLUGINS
+								: remarkPlugins
 					}
 					rehypePlugins={plugins}
 					urlTransform={LINK_URL_TRANSFORM}
@@ -2143,6 +2170,8 @@ ParsedBlock.displayName = "ParsedBlock";
  */
 const OpenFenceBody = ({ info, body }: { info: string; body: string }) => {
 	const language = info.split(WHITESPACE_RUN)[0];
+	// A growing top-level fence takes this fast path instead of remark.
+	if (language === INLINE_UI_FENCE) return null;
 	/*
 	 * `dir="ltr"` on both, exactly as the closed fence carries them
 	 * (`rehypeBlockDirection` pins the parse's `pre`, `MARKDOWN_COMPONENTS.code`
