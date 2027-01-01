@@ -546,6 +546,8 @@ export type CanonicalSessionRow = {
 	/** Upstream cloud session id for `/v1/desktop/cloud-sessions/<id>` BFF calls. */
 	cloud_session_id?: string;
 	cloud_status?: string;
+	/** A fallback date on a mixed page is not a verified activity stamp. */
+	cloud_activity_fallback?: boolean;
 	cloud_compute_mode?: CloudComputeMode;
 	cloud_restore_state?: string | null;
 	cloud_reason_code?: string | null;
@@ -7705,6 +7707,30 @@ export function confirmCloudEcho(
 	store.finishDraft(key, sessionId);
 }
 
+// Apply only after the account/generation fence. A sparse page or status
+// update can omit either clock. Accept genuine corrections in both directions.
+function reconcileCloudTimes(
+	wire: Pick<
+		CloudSessionSummary,
+		"createdAt" | "updatedAt" | "activityFallback"
+	>,
+	listed?: CanonicalSessionRow,
+	prior?: CloudSessionSummary,
+) {
+	const createdAt =
+		wire.createdAt || listed?.created_at || prior?.createdAt || 0;
+	const previous = listed?.updated_at || prior?.updatedAt || 0;
+	const known =
+		(listed?.cloud_activity_fallback ?? prior?.activityFallback) ? 0 : previous;
+	return {
+		createdAt,
+		updatedAt: wire.activityFallback
+			? known || createdAt || previous || wire.updatedAt
+			: wire.updatedAt,
+		activityFallback: !!wire.activityFallback && !known,
+	};
+}
+
 /** Project a server cloud summary into the canonical sidebar row shape (§7.2). */
 export function cloudSummaryToCanonicalRow(
 	summary: CloudSessionSummary,
@@ -7726,6 +7752,7 @@ export function cloudSummaryToCanonicalRow(
 		status,
 		background_work: backgroundWork,
 		cloud_status: summary.status,
+		cloud_activity_fallback: summary.activityFallback,
 		cloud_compute_mode: summary.computeMode,
 		cloud_restore_state: summary.restoreState,
 		cloud_reason_code: summary.reasonCode,
@@ -7790,22 +7817,10 @@ export function mergeCloudCatalogueRows(
 		const idx = positions.get(id);
 		const prior = summaries[id];
 		const listed = idx === undefined ? undefined : merged[idx];
-		// Status-only stream frames must not erase a known same-account date.
-		// A real server correction can move the row backwards, so don't take max.
-		const createdAt =
-			wire.createdAt || prior?.createdAt || listed?.created_at || 0;
-		const knownActivity = prior?.activityFallback
-			? 0
-			: prior?.updatedAt || listed?.updated_at;
 		const summary = {
 			...wire,
 			title: wire.title || prior?.title || listed?.title || "",
-			createdAt,
-			...(wire.activityFallback && {
-				updatedAt:
-					knownActivity || createdAt || prior?.updatedAt || wire.updatedAt,
-				activityFallback: !knownActivity,
-			}),
+			...reconcileCloudTimes(wire, listed, prior),
 		};
 		// Polling returns VM metadata only; it cannot settle an open request.
 		const priorAttention = prior?.requestAttention;
@@ -8429,13 +8444,18 @@ function projectRows(
 			computeMode,
 			busy,
 		});
-		const times = cloudSessionTimes({ ...r, mtime });
+		const times = reconcileCloudTimes(
+			cloudSessionTimes({ ...r, mtime }),
+			current.sessionsById[sessionId],
+			current.cloudSummaries[sessionId],
+		);
 		return {
 			...rest,
 			session_id: sessionId,
 			title: name || t("ui.chat.cloud_session.row.name"),
 			created_at: times.createdAt,
 			updated_at: times.updatedAt,
+			cloud_activity_fallback: times.activityFallback,
 			id: sessionId,
 			locality: "cloud",
 			host_kind: CLOUD_HOST_KIND,

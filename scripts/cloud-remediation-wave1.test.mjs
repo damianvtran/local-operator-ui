@@ -483,6 +483,49 @@ test("catalogue falls back to a same-account merged page on a legacy daemon", as
 	assert.deepEqual(store.getState().sessions, []);
 });
 
+test("catalogue retains mixed-page clocks only within one account and accepts real corrections", async (t) => {
+	const born = 1_793_334_660;
+	const old = 1_793_507_460;
+	const turn = 1_793_595_620;
+	let clocks;
+	const { store, client, signIn } = await mountCatalogue(t, ({ pathname }) =>
+		pathname === "/v1/desktop/sessions"
+			? {
+					body: {
+						sessions: [
+							{ id: "cloud:legacy", name: "Legacy", ...clocks },
+							{ id: "local", name: "Here", mtime: 123 },
+						],
+					},
+				}
+			: { status: 404 },
+	);
+	const ready = () =>
+		eventually(
+			() =>
+				client
+					.getQueryCache()
+					.find({ queryKey: m.cloudKeys.sessions, exact: false })?.state
+					.status === "error",
+		);
+	const read = async (patch) => {
+		clocks = patch;
+		await store.getState().fetchSessions();
+		const rows = store.getState().sessionsById;
+		assert.equal(rows.local.updated_at, 123);
+		const row = rows["cloud:legacy"];
+		return [row.created_at, row.updated_at];
+	};
+	await ready();
+	assert.deepEqual(await read({ created_at: born, mtime: old }), [born, old]);
+	assert.deepEqual(await read({ mtime: turn }), [born, turn]);
+	assert.deepEqual(await read({ mtime: 0 }), [born, turn]);
+	assert.deepEqual(await read({ mtime: old }), [born, old]);
+	signIn("other");
+	await ready();
+	assert.deepEqual(await read({ mtime: 0 }), [0, 0]);
+});
+
 test("catalogue keeps generated and manual titles through empty detail reads", () => {
 	const store = m.useCanonicalSessionsStore;
 	const original = store.getState();
