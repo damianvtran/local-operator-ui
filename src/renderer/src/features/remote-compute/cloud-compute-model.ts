@@ -824,6 +824,7 @@ export function cloudRowStatusFields(
 	summary: Pick<CloudSessionSummary, "status" | "computeMode"> & {
 		busy?: boolean | null;
 		turnRunning?: boolean | null;
+		requestAttention?: CloudSessionSummary["requestAttention"];
 	},
 ): {
 	status: { code: string; label: string };
@@ -840,6 +841,19 @@ export function cloudRowStatusFields(
 				backgroundWork: true,
 			};
 		case "running": {
+			const attention = summary.requestAttention;
+			if (attention && (attention.pending || attention.open)) {
+				const question = attention.question || !attention.pending;
+				return {
+					status: {
+						code: question ? "answer" : "approval",
+						label: question
+							? t("ui.chat.ask_answer.eyebrow_waiting")
+							: t("ui.chat.cloud_session.requests.waiting"),
+					},
+					backgroundWork: false,
+				};
+			}
 			// Cross-lane v1 §2: an awake VM between turns (`busy`/`turn_running` false)
 			// is NOT `Running` section membership; it belongs in Today/Yesterday.
 			const activeTurn = summary.busy === true || summary.turnRunning === true;

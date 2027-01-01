@@ -11,6 +11,12 @@ import type {
 } from "../../../../shared/desktop-session-contract";
 import { rung, spendChannelsUsable } from "../chat/session-status/session-cost";
 
+import {
+	type CloudCards,
+	legacyRequests,
+	requestReadings,
+} from "./cloud-requests";
+
 const passRoute = /^radient\//;
 type Raw = Record<string, unknown>;
 const object = (raw: unknown): Raw =>
@@ -221,6 +227,7 @@ export function cloudComposerFrontend(
 	projection: Raw | null,
 	duration: CloudDuration,
 	settings?: CloudSettings,
+	requests?: CloudCards,
 ): CanonicalFrontendState {
 	const p = projection ?? {};
 	const usage = object(p.usage);
@@ -270,7 +277,7 @@ export function cloudComposerFrontend(
 		selected_model: model,
 		effective_model: model,
 		streaming: p.streaming === true,
-		pending_gate: null,
+		...requestReadings(requests ?? legacyRequests(p)),
 		history_cursor: null,
 		live_events: [],
 		queued_steering: [],

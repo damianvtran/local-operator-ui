@@ -35,6 +35,8 @@ const bundle = await build({
 			'export { titleTooltip, TITLE_TOOLTIP_MAX } from "./src/renderer/src/features/notifications/components/notification-detail";',
 			'export { QuestionDock, questionDockHint } from "./src/renderer/src/features/chat/components/trace/question-dock";',
 			'export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";',
+			'export { CloudRequestDock } from "./src/renderer/src/features/remote-compute/cloud-request-dock";',
+			'export { setLocale, t } from "./src/renderer/src/shared/i18n";',
 			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -490,6 +492,165 @@ test("inline dock: a proposal approval links to its review and still answers", a
 	await act(async () => approve.click());
 	assert.equal(pressed.length, 1, "one press, one answer");
 	await again.unmount();
+});
+
+const cloudAsk = (id, status = "open", delivered = false) => ({
+	id,
+	kind: "ask",
+	revision: "r1",
+	binding: `owner-${id}`,
+	state: status,
+	actions: status === "open" ? ["ask_respond"] : [],
+	ask: {
+		ask_id: id,
+		status,
+		delivered,
+		questions: [
+			{
+				id: "format",
+				question: "Which format?",
+				options: [{ label: "Table" }, { label: "List" }],
+			},
+		],
+	},
+});
+const cloudDock = (cards, extra = {}) =>
+	h(M.CloudRequestDock, {
+		requests: {
+			cards,
+			open: cards.filter((c) => c.state === "open").length,
+			pending: 0,
+			generation: 2,
+			connected: true,
+			workspaceRunning: true,
+			send: assert.fail,
+			...extra,
+		},
+		running: false,
+		stopping: false,
+	});
+
+test("Cloud Other clears the measured sticky footer and its ordinary draft survives a sibling visit", async () => {
+	const view = await mount(cloudDock([cloudAsk("a-1234"), cloudAsk("a-1235")]));
+	try {
+		const find = (selector) => view.host.querySelector(selector);
+		const list = find("[data-cloud-requests][data-lo-ask-list]");
+		assert.ok(list);
+		assert.ok(
+			classesOf(list).includes(
+				"scroll-padding-bottom:calc(var(--lo-ask-actions-h,0px)+4px)",
+			),
+		);
+		const other = find("[data-ask-option-other]");
+		const footer = find("[data-lo-ask-actions]");
+		// Real 390 px dock: 83 px sticky band. Emulate the browser's
+		// obstructed landing, then exercise React's focus handler.
+		await withLayout(
+			(el) => {
+				if (el === list)
+					return { clientHeight: 300, rect: { top: 0, bottom: 300 } };
+				if (el === footer) return { rect: { top: 217, bottom: 300 } };
+				if (el === other) return { rect: { top: 240, bottom: 289 } };
+			},
+			async () => {
+				await act(async () => other.focus());
+				assert.equal(list.scrollTop, 76);
+			},
+		);
+		await act(async () => other.click());
+		const field = find("textarea");
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(
+				window.HTMLTextAreaElement.prototype,
+				"value",
+			).set.call(field, "Report");
+			field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		await act(async () => find('[aria-label="Next"]').click());
+		assert.equal(find("textarea"), null);
+		await act(async () => find('[aria-label="Back"]').click());
+		assert.equal(find("textarea").value, "Report");
+	} finally {
+		await view.unmount();
+	}
+});
+
+test("Cloud delivery is a separate fact from a decline, including in a locale without a spaced dash", async () => {
+	const view = await mount(
+		cloudDock(
+			[cloudAsk("a-1", "declined"), cloudAsk("a-2", "answered", true)],
+			{ result: "pending_delivery", resultId: "a-1" },
+		),
+	);
+	try {
+		assert.ok(view.host.textContent.includes("Declined"));
+		assert.ok(
+			view.host.textContent.includes("Delivery to the agent is pending"),
+		);
+		assert.ok(!view.host.textContent.includes("agent was told"));
+		await act(async () =>
+			view.host.querySelector('[aria-label="Next"]').click(),
+		);
+		assert.ok(!view.host.textContent.includes("pending"));
+		await act(async () => M.setLocale("zh-CN"));
+		assert.ok(
+			view.host.textContent.includes(
+				M.t("ui.chat.cloud_session.requests.answered"),
+			),
+		);
+		assert.ok(
+			view.host.textContent.includes(
+				M.t("ui.chat.cloud_session.requests.delivered"),
+			),
+		);
+		assert.ok(
+			!view.host.textContent.includes(M.t("ui.chat.ask_queue.status.answered")),
+		);
+	} finally {
+		await view.unmount();
+		M.setLocale("en");
+	}
+});
+
+test("a missing card still acknowledges a recorded reply without guessing delivery", async () => {
+	const view = await mount(
+		cloudDock([], { result: "pending_delivery", resultId: "a-1" }),
+	);
+	try {
+		assert.equal(
+			view.host.querySelector("output").textContent,
+			M.t("ui.chat.cloud_session.requests.recorded"),
+		);
+	} finally {
+		await view.unmount();
+	}
+});
+
+test("Check again survives an empty readback but never offers an offline no-op", async () => {
+	for (const connected of [true, false]) {
+		let reads = 0;
+		const view = await mount(
+			cloudDock([], {
+				connected,
+				refresh: () => {
+					reads++;
+				},
+				result: "unconfirmed",
+			}),
+		);
+		try {
+			const check = [...view.host.querySelectorAll("button")].find(
+				(b) => b.textContent === "Check again",
+			);
+			assert.equal(Boolean(check), connected);
+			if (check) await act(async () => check.click());
+			assert.equal(reads, Number(connected));
+			assert.ok(view.host.textContent.includes("included cloud time"));
+			assert.ok(!view.host.textContent.includes("Stop turn"));
+		} finally {
+			await view.unmount();
+		}
+	}
 });
 
 test("Asks panel: long question and long options are bounded; Other stays outside the option scroll", async () => {

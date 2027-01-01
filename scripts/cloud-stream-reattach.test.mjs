@@ -36,6 +36,8 @@ export {paintPendingSend, discardPendingSends, pendingSendsForView, settlePendin
 export {admitChatDraft, resetCloudAccess, useCanonicalSessionsStore, resynthesisePendingSend} from "./src/renderer/src/shared/store/canonical-sessions-store";
 export {stageCloudUploadFiles, clearQueuedCloudUploads} from "./src/renderer/src/features/remote-compute/cloud-upload-queue";
 export {retainedSentPrompt} from "./src/renderer/src/shared/store/paint-cache";
+export { legacyRequests,projectRequests,cloudRequestHeading } from "./src/renderer/src/features/remote-compute/cloud-requests";
+export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
 export { cloudStreamNeedsRunnerReattach } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";`,
 		resolveDir: process.cwd(),
@@ -66,6 +68,11 @@ const path = new URL(
 );
 await writeFile(path, bundle.outputFiles[0].contents);
 const {
+	legacyRequests,
+	projectRequests,
+	cloudRequestHeading,
+	desktopRequestSchema,
+	desktopEndpoint,
 	useCloudCanonicalSession,
 	cloudStreamNeedsRunnerReattach,
 	paintPendingSend,
@@ -200,6 +207,1429 @@ const mountHook = async (t, sessionId = SESSION) => {
 		},
 	};
 };
+
+// Frozen requests_v1 owner shape, with the test session and a future deadline.
+const liveSet = () => ({
+	schema: "requests_v1",
+	session_id: "cs_abc",
+	generation: 3,
+	set_revision: "s30",
+	trust_revision: "t8",
+	availability: "live",
+	capabilities: [
+		"read",
+		"deny",
+		"ask_answer",
+		"ask_respond",
+		"ask_decline",
+		"ask_dismiss",
+		"ask_revise",
+	],
+	complete: true,
+	total: 2,
+	pending_count: 1,
+	asks_open: 1,
+	items: [
+		{
+			id: "r_gate1",
+			kind: "approval",
+			origin: "self",
+			revision: "g4",
+			binding: "b_gate1",
+			state: "pending",
+			detail_complete: false,
+			actions: [{ action: "deny", proof: "none" }],
+			reason: "authority_unavailable",
+			gate: {
+				request_id: "1111222233334444",
+				kind: "approval",
+				title: "bash",
+				detail: "Run the workspace checks",
+				options: [],
+				secret: false,
+				question_index: 0,
+				question_total: 1,
+				recommended: null,
+				persist: false,
+				approval_mode: "",
+				approval_provenance: "",
+				approval_global_mode: "",
+				taint_raised: false,
+				bridge_latched: false,
+			},
+		},
+		{
+			id: "r_ask1",
+			kind: "ask",
+			origin: "self",
+			revision: "q2",
+			binding: "b_ask1",
+			state: "open",
+			detail_complete: true,
+			actions: [
+				{ action: "ask_respond", proof: "none" },
+				{ action: "ask_decline", proof: "none" },
+				{ action: "ask_dismiss", proof: "none" },
+			],
+			ask: {
+				ask_id: "a-1234",
+				created_at: 1800000000000,
+				expires_at: 4102444800000,
+				timeout_s: 3600,
+				urgent: false,
+				status: "open",
+				delivered: false,
+				questions: [
+					{
+						id: "format",
+						question: "Which format?",
+						options: [
+							{ label: "Table", description: "One row per item" },
+							{ label: "List", description: "One bullet per item" },
+						],
+						multi: false,
+						secret: false,
+						persist: false,
+						recommended: 0,
+					},
+				],
+			},
+		},
+	],
+});
+const requestFrame = (version, requests = liveSet()) =>
+	frame("owner", version, {
+		type: "projection",
+		session_id: BARE,
+		projection: {
+			session_id: BARE,
+			streaming: true,
+			pending: liveSet().items[0].gate,
+			transcript: [
+				{
+					kind: "tool",
+					id: "preflight",
+					tool_call_id: "call1",
+					tool_state: "running",
+					tool_name: "bash",
+					text: "",
+				},
+			],
+			pending_count: 1,
+		},
+		requests_v1: requests,
+	});
+
+test("desktop answers have closed, owner-only paths and bodies", () => {
+	const body = {
+		attempt_id: "30000000-0000-4000-8000-000000000001",
+		binding: "b_ask1",
+		revision: "q2",
+		action: "ask_respond",
+		input: { answers: { format: ["Table"] } },
+	};
+	const req = {
+		op: "cloud_sessions.request_answer",
+		sessionId: BARE,
+		id: "r_ask1",
+		body,
+	};
+	assert.equal(desktopRequestSchema.safeParse(req).success, true);
+	assert.deepEqual(desktopEndpoint(req), {
+		method: "POST",
+		path: `/v1/desktop/cloud-sessions/${BARE}/requests/r_ask1/answer`,
+		body,
+	});
+	for (const invalid of [
+		{ ...req, id: "../other" },
+		{ ...req, sessionId: SESSION },
+		...[
+			{ by: "operator" },
+			{ proof: {} },
+			{ remember: true },
+			{ action: "approve_once", input: {} },
+			{ action: "deny" },
+			{ input: { answers: {}, images: [] } },
+		].map((delta) => ({ ...req, body: { ...body, ...delta } })),
+	])
+		assert.equal(desktopRequestSchema.safeParse(invalid).success, false);
+});
+
+test("open cloud pane keeps gates and idle asks across sparse frames, invalidates old owner gestures", async (t) => {
+	installWindow(t);
+	ownerReads();
+	const store = useCanonicalSessionsStore;
+	const saved = store.getState();
+	store.setState({ cloudCatalogueOwner: "a" });
+	const hook = await mountHook(t);
+	t.after(() => store.setState(saved));
+	const channel = subscribers[0];
+	const posted = [];
+	const fallback = window.api.desktop.request;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.request_answer") {
+			posted.push(req);
+			return { status: 409, body: { error: { code: "request_stale" } } };
+		}
+		return fallback(req);
+	};
+	await hook.push(channel, requestFrame(1));
+	const first = hook.latest().requests;
+	assert.equal(first.cards.length, 2);
+	assert.equal(first.blocking?.title, "bash");
+	assert.equal(
+		hook.latest().handle.transcript.records.some((r) => r.kind === "tool"),
+		false,
+		"preflight is not an executed command",
+	);
+	assert.deepEqual(first.cards[0].actions, ["deny"]);
+	await hook.push(channel, statusFrame("owner", 2, "running"));
+	assert.equal(hook.latest().requests.cards.length, 2);
+	const next = liveSet();
+	next.set_revision = "s31";
+	next.pending_count = 0;
+	next.total = 1;
+	next.items.shift();
+	await hook.push(channel, {
+		...JSON.parse(requestFrame(3, next)),
+		projection: { streaming: false },
+	});
+	assert.equal(hook.latest().requests.blocking, null);
+	assert.equal(
+		hook.latest().requests.cards[0].ask.questions[0].options[0].label,
+		"Table",
+	);
+	await act(async () =>
+		first.send(first.cards[0], { action: "deny", input: {} }),
+	);
+	assert.equal(posted.length, 0);
+	const prior = hook.latest().requests;
+	await act(async () =>
+		store.setState({ cloudAccessGeneration: saved.cloudAccessGeneration + 1 }),
+	);
+	assert.equal(hook.latest().requests.cards.length, 0);
+	await act(async () =>
+		prior.send(prior.cards[0], { action: "ask_decline", input: {} }),
+	);
+	assert.equal(posted.length, 0);
+});
+
+test("current owner replies once, reconciles an uncertain denial by attempt and never replays a mutation", async (t) => {
+	installWindow(t);
+	const store = useCanonicalSessionsStore;
+	const saved = store.getState();
+	store.setState({ cloudCatalogueOwner: "a" });
+	const data = liveSet();
+	let resolveRead;
+	const firstRead = new Promise((resolve) => {
+		resolveRead = resolve;
+	});
+	let initial = true;
+	const mutations = [];
+	let details = 0;
+	const fallback = window.api.desktop.request;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.requests") {
+			if (initial) {
+				initial = false;
+				return firstRead;
+			}
+			return { status: 200, body: data };
+		}
+		if (req.op === "cloud_sessions.request_answer") {
+			mutations.push(req);
+			assert.equal(desktopRequestSchema.safeParse(req).success, true);
+			const { attempt_id, action } = req.body;
+			if (action === "deny") return { status: 504, body: {} };
+			data.set_revision = "s31";
+			data.total = 1;
+			data.asks_open = 0;
+			data.items.pop();
+			return {
+				status: 200,
+				body: {
+					id: req.id,
+					attempt_id,
+					action,
+					status: "settled",
+					state: "answered",
+					revision: "q3",
+					delivered: false,
+					answer_proof: {
+						counted: false,
+						surface: "remote",
+						reason: "unsigned",
+					},
+				},
+			};
+		}
+		if (req.op === "cloud_sessions.request_detail") {
+			details++;
+			assert.equal(req.attemptId, mutations.at(-1).body.attempt_id);
+			const item = {
+				...data.items[0],
+				state: "denied",
+				actions: [],
+				revision: "g5",
+			};
+			data.total = 0;
+			data.items = [];
+			data.pending_count = 0;
+			data.set_revision = "s32";
+			return {
+				status: 200,
+				body: {
+					...data,
+					item,
+					receipt: {
+						id: req.id,
+						attempt_id: req.attemptId,
+						action: "deny",
+						status: "settled",
+						state: "denied",
+						revision: "g5",
+					},
+				},
+			};
+		}
+		return fallback(req);
+	};
+	const hook = await mountHook(t);
+	t.after(() => store.setState(saved));
+	await hook.push(subscribers[0], snapshot("owner", 1, "running"));
+	await hook.push(subscribers[0], requestFrame(2));
+	const current = () => hook.latest().requests;
+	assert.equal(
+		store.getState().sessions.find((r) => r.session_id === SESSION)?.status
+			.code,
+		"approval",
+	);
+	await act(async () =>
+		resolveRead({ status: 200, body: { ...data, total: 0, items: [] } }),
+	);
+	const ask = current().cards[1];
+	assert.equal(ask.id, "r_ask1", "late HTTP did not overwrite newer SSE");
+	// The right key count is not enough: only the caller's own fields travel
+	// over IPC. A valid answer map need not inherit Object.prototype either.
+	const inherited = Object.assign(Object.create({ format: ["Table"] }), {
+		other: ["List"],
+	});
+	await act(async () =>
+		current().send(ask, {
+			action: "ask_respond",
+			input: { answers: inherited },
+		}),
+	);
+	assert.equal(mutations.length, 0, "an inherited answer must not be sent");
+	const answer = {
+		action: "ask_respond",
+		input: {
+			answers: Object.assign(Object.create(null), { format: ["Table"] }),
+		},
+	};
+	await act(async () => {
+		await Promise.all([
+			current().send(ask, answer),
+			current().send(ask, answer),
+		]);
+	});
+	assert.equal(mutations.length, 1);
+	assert.deepEqual(mutations[0].body, {
+		...answer,
+		revision: "q2",
+		binding: "b_ask1",
+		attempt_id: mutations[0].body.attempt_id,
+	});
+	assert.equal(current().result, "pending_delivery");
+	assert.equal(current().cards.length, 1);
+	await act(async () =>
+		current().send(current().cards[0], { action: "deny", input: {} }),
+	);
+	assert.equal(mutations.length, 2);
+	assert.equal(details, 1);
+	assert.equal(current().result, "recorded");
+	assert.equal(current().cards.length, 0);
+});
+
+test("cloud actions close on gaps, secrets, unsupported proofs, missing capabilities and stale sessions", async (t) => {
+	installWindow(t);
+	let first = true;
+	ownerReads(() => {
+		if (!first) return { status: 503 };
+		first = false;
+		return emptyOwnerList();
+	});
+	const saved = useCanonicalSessionsStore.getState();
+	useCanonicalSessionsStore.setState({ cloudCatalogueOwner: "a" });
+	const hook = await mountHook(t);
+	t.after(() => useCanonicalSessionsStore.setState(saved));
+	let version = 0;
+	const next = async (data) =>
+		hook.push(subscribers[0], requestFrame(++version, data));
+	for (const alter of [
+		(s) => {
+			s.capabilities = ["read"];
+		},
+		(s) => {
+			s.items[1].ask.questions[0].secret = true;
+		},
+		(s) => {
+			s.items[1].ask.questions[0].human_required = true;
+		},
+		(s) => {
+			s.items[1].ask.delivered = true;
+		},
+		(s) => {
+			s.items[1].ask.draft_question_ids = ["format"];
+		},
+		(s) => {
+			s.items[1].actions = [{ action: "ask_respond", proof: "answer" }];
+		},
+		(s) => {
+			s.items[1].origin = "child";
+		},
+		(s) => {
+			s.items[1].detail_complete = false;
+		},
+	]) {
+		const data = liveSet();
+		alter(data);
+		await next(data);
+		assert.deepEqual(hook.latest().requests.cards[1].actions, []);
+	}
+	await next(liveSet());
+	const foreign = liveSet();
+	foreign.session_id = "elsewhere";
+	await next(foreign);
+	assert.ok(hook.latest().requests.stale);
+	await next(liveSet());
+	version++;
+	await next(liveSet());
+	assert.deepEqual(hook.latest().requests.cards[0].actions, []);
+});
+
+test("a signed, special or personal gate never becomes an unsigned approval", () => {
+	for (const patch of [
+		{ person_only: true },
+		{ request_id: "prv_special" },
+		{ request_id: "unknown" },
+		{ profile_proposal_ids: ["proposal"] },
+	]) {
+		const set = liveSet();
+		Object.assign(set.items[0].gate, patch);
+		assert.deepEqual(projectRequests(set).cards[0].actions, []);
+	}
+	const set = liveSet();
+	set.items[0].actions = [
+		{ action: "approve_once", proof: "none" },
+		{ action: "deny", proof: "approve" },
+	];
+	set.capabilities.push("approve_once");
+	assert.deepEqual(projectRequests(set).cards[0].actions, []);
+});
+
+test("a lapsed ask, partial set and missing requests are not recorded answers", () => {
+	const set = liveSet();
+	const item = set.items[1];
+	item.state = item.ask.status = "timed_out";
+	item.actions = [{ action: "ask_dismiss", proof: "none" }];
+	set.items = [item];
+	set.total = 1;
+	set.pending_count = 0;
+	set.asks_open = 0;
+	const view = projectRequests(set);
+	assert.deepEqual(view.cards[0].actions, ["ask_dismiss"]);
+	assert.equal(cloudRequestHeading(view.cards[0], false), "Timed out");
+	assert.equal(
+		cloudRequestHeading(undefined, true),
+		"Requests aren’t available right now.",
+	);
+	assert.equal(cloudRequestHeading(undefined, false), "Unavailable");
+	assert.equal(
+		cloudRequestHeading(
+			{ ...view.cards[0], state: "denied", kind: "approval", ask: undefined },
+			false,
+		),
+		"Denied",
+	);
+});
+
+// Mirror IDs are the runtime's ask_id.question_index, never "any blocking
+// question displayed alongside a queue". A missing family is a sparse update.
+test("legacy asks, location and genuine blocking questions coexist and clear independently", () => {
+	const [g, a] = liveSet().items;
+	const pending = { ...g.gate, kind: "ask", request_id: "1234567890abcdef" };
+	const mixed = legacyRequests({
+		pending,
+		pending_count: 1,
+		asks: [a.ask],
+		asks_open: 1,
+		location_prompt: { request_id: "loc1" },
+	});
+	assert.deepEqual(
+		mixed.cards.map((c) => c.kind),
+		["blocking_ask", "ask", "typed"],
+	);
+	assert.ok(mixed.cards.every((c) => !c.actions.length));
+	assert.equal(cloudRequestHeading(mixed.cards[2], false), "Location request");
+	const sparse = legacyRequests({ asks_open: 0, location_prompt: null }, mixed);
+	assert.deepEqual(
+		sparse.cards.map((c) => c.kind),
+		["blocking_ask"],
+	);
+	assert.equal(legacyRequests({ pending_count: 0 }, sparse).cards.length, 0);
+	const mirror = legacyRequests({
+		pending: { ...pending, request_id: "a-1234.0" },
+		asks: [a.ask],
+	});
+	assert.deepEqual(
+		mirror.cards.map((c) => c.kind),
+		["ask"],
+	);
+	assert.equal(
+		legacyRequests({ pending, asks: [] }).blocking.request_id,
+		pending.request_id,
+	);
+});
+
+// A forwarded event alone is insufficient: supported fixtures must also
+// serve the local owner list. Individual tests override this read for races.
+const emptyOwnerList = () => ({
+	status: 200,
+	body: { ...liveSet(), pending_count: 0, asks_open: 0, items: [], total: 0 },
+});
+const ownerReads = (read = emptyOwnerList) => {
+	const fallback = window.api.desktop.request;
+	window.api.desktop.request = async (req) =>
+		req.op === "cloud_sessions.requests" ? read(req) : fallback(req);
+};
+const mountRequests = async (t, read = emptyOwnerList) => {
+	installWindow(t);
+	ownerReads(read);
+	const store = useCanonicalSessionsStore;
+	const saved = store.getState();
+	store.setState({ cloudCatalogueOwner: "owner" });
+	const hook = await mountHook(t);
+	t.after(() => store.setState(saved));
+	return {
+		...hook,
+		current: () => hook.latest().requests,
+		pushFrame: (body) => hook.push(subscribers.at(-1), body),
+	};
+};
+
+// The core rejects an owner list overtaken by a newer displayed revision.
+// The stream may win in the daemon but arrive second in the renderer.
+const staleOwner = { status: 409, body: { error: { code: "request_stale" } } };
+for (const early of [true, false])
+	for (const idle of [true, false])
+		test(`owner 409 ${early ? "before" : "after"} ${idle ? "idle ask" : "approval and sibling"} recovers with one list`, async (t) => {
+			const first = Promise.withResolvers();
+			const next = Promise.withResolvers();
+			let reads = 0;
+			const { current, pushFrame } = await mountRequests(t, () =>
+				++reads === 1 ? first.promise : next.promise,
+			);
+			const data = liveSet();
+			if (idle) {
+				data.items.shift();
+				data.pending_count = 0;
+				data.total = 1;
+			}
+			const push = (version) =>
+				pushFrame({
+					...JSON.parse(requestFrame(version, data)),
+					projection: { streaming: !idle },
+				});
+			if (!early) await push(1);
+			assert.equal(reads, 1);
+			await act(async () => first.resolve(staleOwner));
+			if (early) {
+				assert.equal(reads, 1);
+				await push(1);
+			}
+			assert.equal(reads, 2);
+			assert.deepEqual([current().pending, current().open], [idle ? 0 : 1, 1]);
+			await push(2);
+			await act(async () => current().refresh());
+			assert.equal(reads, 2);
+			assert.ok(current().cards.every((c) => !c.actions.length));
+			await act(async () => next.resolve(emptyOwnerList()));
+			assert.equal(current().localApi, "supported");
+			assert.deepEqual(
+				current().cards.map((c) => c.id),
+				data.items.map((i) => i.id),
+			);
+			assert.ok(current().cards.at(-1).actions.includes("ask_respond"));
+			if (!idle) assert.deepEqual(current().cards[0].actions, ["deny"]);
+			await push(3);
+			assert.equal(reads, 2);
+		});
+
+test("repeated discovery failure stays checkable without polling or replay", async (t) => {
+	let reads = 0;
+	const { current, pushFrame } = await mountRequests(t, () =>
+		++reads === 1 ? staleOwner : { status: 503 },
+	);
+	for (let i = 1; i <= 5; i++) await pushFrame(requestFrame(i));
+	assert.equal(reads, 2);
+	assert.ok(current().stale);
+	assert.deepEqual(
+		current().cards.map((c) => c.actions),
+		[[], []],
+	);
+	const calls = [];
+	window.api.desktop.request = async (req) => {
+		calls.push(req.op);
+		return calls.length === 1 ? staleOwner : { status: 200, body: liveSet() };
+	};
+	await act(async () => current().refresh());
+	await pushFrame(requestFrame(6));
+	assert.ok(current().stale);
+	assert.deepEqual(calls, ["cloud_sessions.requests"]);
+	await act(async () => current().refresh());
+	assert.deepEqual(calls, [
+		"cloud_sessions.requests",
+		"cloud_sessions.requests",
+	]);
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+	assert.ok(!current().stale);
+});
+
+for (const status of [404, 405, 422, 501])
+	test(`local ${status} vetoes a live relay before and after negotiation`, async (t) => {
+		const pending = Promise.withResolvers();
+		const { current, pushFrame } = await mountRequests(
+			t,
+			() => pending.promise,
+		);
+		await pushFrame(requestFrame(1));
+		const prior = current();
+		assert.equal(prior.localApi, "unknown");
+		assert.ok(prior.cards.every((c) => !c.actions.length));
+		assert.deepEqual([prior.pending, prior.open], [1, 1]);
+		const calls = [];
+		window.api.desktop.request = async (req) => {
+			calls.push(req.op);
+			return req.op === "cloud_sessions.requests"
+				? { status: 200, body: liveSet() }
+				: { status: 409 };
+		};
+		const deny = { action: "deny", input: {} };
+		await act(async () => prior.send(prior.cards[0], deny));
+		await act(async () =>
+			pending.resolve({
+				status,
+				body: { error: { code: "request_unsupported" } },
+			}),
+		);
+		await pushFrame(requestFrame(2));
+		assert.equal(current().localApi, "unsupported");
+		assert.ok(current().cards.every((c) => !c.actions.length));
+		const blocked = current().cards[0];
+		await act(async () => current().send(blocked, deny));
+		assert.deepEqual(calls, []);
+		await act(async () => current().refresh());
+		assert.deepEqual(current().cards[0].actions, ["deny"]);
+		await act(async () => prior.send(prior.cards[0], deny));
+		await act(async () => current().send(blocked, deny));
+		assert.deepEqual(calls, ["cloud_sessions.requests"]);
+		await act(async () => current().send(current().cards[0], deny));
+		assert.deepEqual(calls, [
+			"cloud_sessions.requests",
+			"cloud_sessions.request_answer",
+			"cloud_sessions.requests",
+		]);
+	});
+
+for (const early of [true, false])
+	test(`local capabilities bound a live relay ${early ? "before" : "after"} the owner read`, async (t) => {
+		const read = Promise.withResolvers();
+		const { current, pushFrame } = await mountRequests(t, () => read.promise);
+		const limited = { ...liveSet(), capabilities: ["read", "deny"] };
+		if (early) await pushFrame(requestFrame(1));
+		await act(async () => read.resolve({ status: 200, body: limited }));
+		if (!early) await pushFrame(requestFrame(1));
+		assert.deepEqual(
+			current().cards.map((c) => c.actions),
+			[["deny"], []],
+		);
+		const previous = current();
+		let posts = 0;
+		window.api.desktop.request = async (req) => {
+			if (req.op !== "cloud_sessions.requests") posts++;
+			return {
+				status: 200,
+				body: { ...limited, availability: "legacy", capabilities: ["read"] },
+			};
+		};
+		await act(async () => current().refresh());
+		await pushFrame(requestFrame(2));
+		assert.deepEqual(
+			current().cards.map((c) => c.actions),
+			[[], []],
+		);
+		for (const view of [previous, current()])
+			await act(async () =>
+				view.send(view.cards[0], { action: "deny", input: {} }),
+			);
+		assert.equal(posts, 0);
+	});
+
+test("wrong owner page, malformed list and stale login never unlock a relayed offer", async (t) => {
+	const { current, pushFrame } = await mountRequests(t, () => ({
+		status: 200,
+		body: { ...liveSet(), session_id: "other" },
+	}));
+	await pushFrame(requestFrame(1));
+	assert.ok(current().cards.every((c) => !c.actions.length));
+	ownerReads(() => ({ status: 200, body: { ...liveSet(), total: 50 } }));
+	await act(async () => current().refresh());
+	await pushFrame(requestFrame(2));
+	assert.ok(current().cards.every((c) => !c.actions.length));
+	// Switching logins opens a distinct channel with its own list request.
+	// Resolve the departing account first, never the new account's read.
+	const read = Promise.withResolvers();
+	const replacement = Promise.withResolvers();
+	const owners = [];
+	ownerReads(() => {
+		const owner = useCanonicalSessionsStore.getState().cloudCatalogueOwner;
+		owners.push(owner);
+		return owner === "new-owner" ? replacement.promise : read.promise;
+	});
+	let refresh;
+	await act(async () => {
+		refresh = current().refresh();
+	});
+	await pushFrame(requestFrame(3));
+	await act(async () =>
+		useCanonicalSessionsStore.setState({ cloudCatalogueOwner: "new-owner" }),
+	);
+	assert.equal(owners.length, 2);
+	assert.notEqual(owners[0], owners[1]);
+	await pushFrame(requestFrame(1));
+	await act(async () => {
+		read.resolve({ status: 200, body: liveSet() });
+		await refresh;
+	});
+	assert.equal(current().localApi, "unknown");
+	assert.equal(current().cards.length, 2);
+	assert.ok(current().cards.every((c) => !c.actions.length));
+	await act(async () => replacement.resolve(emptyOwnerList()));
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+});
+
+test("a nested runner offer is not a public grant, even with a complete shape on a 404 BFF", async (t) => {
+	const { current, pushFrame } = await mountRequests(t, () => ({
+		status: 404,
+	}));
+	const { requests_v1, ...body } = JSON.parse(requestFrame(1));
+	body.projection.requests_v1 = requests_v1;
+	await pushFrame(body);
+	assert.equal(current().cards.length, 1);
+	assert.deepEqual(current().cards[0].actions, []);
+	let posts = 0;
+	window.api.desktop.request = async () => {
+		posts++;
+		return { status: 404 };
+	};
+	await current().send(current().cards[0], { action: "deny", input: {} });
+	assert.equal(posts, 0);
+});
+
+test("SSE prefix survives cursor failure; partial counts keep sidebar attention without reviving retired controls", async (t) => {
+	const { current, pushFrame, latest } = await mountRequests(t);
+	const set = liveSet();
+	const first = {
+		...set,
+		complete: false,
+		items: set.items.slice(0, 1),
+		next_cursor: "next",
+	};
+	const reads = [];
+	window.api.desktop.request = async (req) => {
+		reads.push(req);
+		return { status: 503 };
+	};
+	// Session metadata, not a request, creates the independently polled sidebar row.
+	await pushFrame({
+		...JSON.parse(requestFrame(1, first)),
+		session: SUMMARY("running"),
+	});
+	assert.equal(reads[0].cursor, "next");
+	assert.equal(current().blocking.title, "bash");
+	assert.deepEqual(current().cards[0].actions, []);
+	assert.equal(
+		useCanonicalSessionsStore.getState().sessions[0].status.code,
+		"approval",
+	);
+	const unavailable = {
+		...set,
+		availability: "unavailable",
+		complete: false,
+		total: null,
+		items: [],
+		pending_count: null,
+		asks_open: null,
+	};
+	await pushFrame(requestFrame(2, unavailable));
+	assert.equal(current().pending, 1);
+	assert.equal(current().blocking.title, "bash");
+	assert.ok(!latest().handle.transcript.records.some((r) => r.kind === "tool"));
+	await pushFrame(requestFrame(3, { ...unavailable, generation: 4 }));
+	assert.equal(current().cards.length, 0);
+	assert.equal(
+		current().pending,
+		1,
+		"new-generation projection still reports a wait, even before the first readable owner page",
+	);
+	await pushFrame(requestFrame(4, set));
+	assert.equal(current().generation, 4);
+	assert.equal(current().cards.length, 0);
+	await pushFrame(requestFrame(5, { ...set, generation: 4 }));
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+	await pushFrame(requestFrame(6, set));
+	assert.equal(current().stale, true);
+	assert.deepEqual(current().cards[0].actions, []);
+});
+
+test("a downgraded reconnect after a full read uses fresh legacy facts, including on a gap", async (t) => {
+	const { current, pushFrame } = await mountRequests(t);
+	await pushFrame(requestFrame(1));
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+	ownerReads(() => ({ status: 404 }));
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	await act(async () => subscribers[0].cb({ kind: "end" }));
+	await act(async () => t.mock.timers.tick(2000));
+	const pending = {
+		...liveSet().items[0].gate,
+		kind: "ask",
+		title: "Pick a size",
+	};
+	await pushFrame(
+		frame("owner", 4, {
+			type: "projection",
+			projection: { pending, pending_count: 1, asks_open: 0 },
+		}),
+	);
+	assert.equal(current().cards.length, 1);
+	assert.equal(current().blocking.title, "Pick a size");
+	assert.deepEqual(current().cards[0].actions, []);
+});
+
+for (const terminal of ["running", "hibernated"])
+	test(`interrupt fences a reviewed gate before ${terminal} acknowledgement and never fabricates a result`, async (t) => {
+		const { current, latest, pushFrame } = await mountRequests(t);
+		await pushFrame(requestFrame(1));
+		const stop = Promise.withResolvers();
+		const writes = [];
+		window.api.desktop.request = async (req) => {
+			if (req.op === "cloud_sessions.requests")
+				return { status: 200, body: liveSet() };
+			writes.push(req.op);
+			return stop.promise;
+		};
+		const old = current();
+		await act(async () => latest().onStop());
+		assert.deepEqual(current().cards[0].actions, []);
+		await act(async () =>
+			stop.resolve({ status: 200, body: { status: terminal } }),
+		);
+		await old.send(old.cards[0], { action: "deny", input: {} });
+		assert.deepEqual(current().cards[0].actions, []);
+		assert.deepEqual(writes, ["cloud_sessions.stop"]);
+		if (terminal === "running") {
+			const next = liveSet();
+			next.items[0].binding = "fresh";
+			await pushFrame(requestFrame(2, next));
+			assert.deepEqual(current().cards[0].actions, ["deny"]);
+		}
+		await pushFrame(
+			frame("owner", 3, {
+				type: "projection",
+				session: SUMMARY(terminal),
+				projection: { streaming: false },
+			}),
+		);
+		assert.ok(
+			!latest().handle.transcript.records.some((r) => r.kind === "tool"),
+		);
+	});
+
+test("a denial plus a sibling, repeated start, and sparse idle never count as execution; real tool results survive", async (t) => {
+	const { current, latest, pushFrame } = await mountRequests(t);
+	const data = liveSet();
+	const [gate, ask] = data.items;
+	await pushFrame(requestFrame(1));
+	Object.assign(data, {
+		total: 1,
+		items: [ask],
+		pending_count: 0,
+		set_revision: "s31",
+	});
+	window.api.desktop.request = async (req) => ({
+		status: 200,
+		body:
+			req.op === "cloud_sessions.requests"
+				? data
+				: {
+						id: gate.id,
+						action: "deny",
+						attempt_id: req.body.attempt_id,
+						status: "settled",
+						state: "denied",
+						revision: "g5",
+					},
+	});
+	await act(async () =>
+		current().send(current().cards[0], { action: "deny", input: {} }),
+	);
+	assert.ok(current().denied);
+	const tools = () =>
+		latest().handle.transcript.records.filter((r) => r.kind === "tool");
+	assert.equal(tools().length, 0);
+	const repeat = JSON.parse(requestFrame(2, data));
+	repeat.projection.pending = null;
+	repeat.projection.pending_count = 0;
+	repeat.projection.transcript.push({
+		kind: "tool",
+		tool_name: "read",
+		id: "other",
+		tool_call_id: "other",
+		tool_state: "done",
+		text: "read result",
+	});
+	await pushFrame(repeat);
+	assert.equal(tools().length, 1);
+	await pushFrame(
+		frame("owner", 3, { type: "projection", projection: { streaming: false } }),
+	);
+	assert.equal(tools().length, 1);
+	await pushFrame(
+		frame("owner", 4, {
+			type: "projection",
+			projection: {
+				streaming: false,
+				transcript: [
+					{
+						...repeat.projection.transcript[0],
+						tool_state: "done",
+						text: "actual output",
+					},
+				],
+			},
+		}),
+	);
+	assert.equal(tools().length, 2);
+});
+
+test("a broken POST reconciles only the exact attempt on reconnect and Check again, even on an empty list", async (t) => {
+	const { current, pushFrame } = await mountRequests(t);
+	await pushFrame(requestFrame(1));
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const [gate] = liveSet().items;
+	const delayed = Promise.withResolvers();
+	const writes = [];
+	const queries = [];
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.request_answer") {
+			writes.push(req);
+			return delayed.promise;
+		}
+		if (req.op === "cloud_sessions.request_detail") {
+			queries.push(req);
+			const attempt_id =
+				queries.length === 1 ? crypto.randomUUID() : req.attemptId;
+			const item = { ...gate, state: "denied", revision: "g5", actions: [] };
+			return {
+				status: 200,
+				body: {
+					...liveSet(),
+					item,
+					receipt: {
+						id: item.id,
+						action: "deny",
+						attempt_id,
+						revision: item.revision,
+						status: "settled",
+						state: item.state,
+					},
+				},
+			};
+		}
+		if (req.op === "cloud_sessions.requests")
+			return {
+				status: 200,
+				body: {
+					...liveSet(),
+					total: 0,
+					pending_count: 0,
+					asks_open: 0,
+					items: [],
+				},
+			};
+		return { status: 404, body: {} };
+	};
+	let posted;
+	await act(async () => {
+		posted = current().send(current().cards[0], { action: "deny", input: {} });
+	});
+	await act(async () => subscribers[0].cb({ kind: "end" }));
+	assert.equal(current().result, "unconfirmed");
+	assert.equal(current().connected, false);
+	await act(async () => {
+		delayed.resolve({ status: 409, body: {} });
+		await posted;
+	});
+	await act(async () => t.mock.timers.tick(2000));
+	assert.equal(
+		current().result,
+		"unconfirmed",
+		"different attempt not credited",
+	);
+	assert.ok(current().connected);
+	assert.equal(current().cards.length, 0);
+	assert.equal(queries.length, 1);
+	await act(async () => current().refresh());
+	assert.equal(current().result, "recorded");
+	assert.ok(current().denied);
+	assert.equal(writes.length, 1);
+	assert.equal(queries.length, 2);
+	for (const query of queries)
+		assert.deepEqual(query, {
+			op: "cloud_sessions.request_detail",
+			sessionId: BARE,
+			id: gate.id,
+			attemptId: writes[0].body.attempt_id,
+		});
+});
+
+// Every writable family consumes the reviewed version. Closing the notice
+// must not re-open it, even if the next read echoes that exact old version.
+for (const [action, state, input] of [
+	["deny", "denied", {}],
+	["ask_answer", "answered", { question_index: 0, value: "Table" }],
+	["ask_dismiss", "dismissed", { reason: "moot" }],
+	["ask_decline", "declined", {}],
+	["ask_respond", "answered", { answers: { format: ["List"] } }],
+	["ask_revise", "answered", { answers: { format: ["List"] } }],
+])
+	test(`${action}: settlement retires only its wait across 503, partial, Close and stale echo`, async (t) => {
+		const { current, pushFrame, latest } = await mountRequests(t);
+		const [gate, ask] = liveSet().items;
+		const blocking = action === "deny" || action === "ask_answer";
+		const queued = !blocking && action !== "ask_dismiss";
+		if (action === "ask_answer") {
+			gate.kind = "blocking_ask";
+			gate.gate.kind = "ask";
+			gate.detail_complete = true;
+			gate.actions = [{ action, proof: "none" }];
+		}
+		if (action === "ask_revise") {
+			ask.state = ask.ask.status = "answered";
+			ask.ask.answers = { format: ["Table"] };
+			ask.actions = [{ action, proof: "none" }];
+		}
+		const item = blocking ? gate : ask;
+		const initial = {
+			...liveSet(),
+			items: [item],
+			total: 1,
+			pending_count: Number(blocking),
+			asks_open: Number(item.state === "open"),
+		};
+		await pushFrame(requestFrame(1, initial));
+		const old = current().cards[0];
+		let writes = 0;
+		window.api.desktop.request = async (req) => {
+			if (req.op === "cloud_sessions.requests") return { status: 503 };
+			writes++;
+			return {
+				status: 200,
+				body: {
+					action,
+					state,
+					status: "settled",
+					revision: "resolved",
+					id: item.id,
+					attempt_id: req.body.attempt_id,
+					...(queued
+						? {
+								delivered: true,
+								answer_proof: {
+									counted: false,
+									surface: "remote",
+									reason: "unsigned",
+								},
+							}
+						: {}),
+				},
+			};
+		};
+		const decision = { action, input };
+		await act(async () => current().send(old, decision));
+		const retired = () => {
+			const view = current();
+			assert.equal(view.blocking, null);
+			assert.equal(view.pending + view.open, 0);
+			assert.equal(view.cards.length, queued ? 1 : 0);
+			if (queued) {
+				const [card] = view.cards;
+				assert.equal(card.state, state);
+				assert.equal(card.ask.delivered, true);
+				assert.equal(card.ask.answers, undefined);
+				assert.equal(card.binding, undefined);
+				assert.deepEqual(card.actions, []);
+			}
+			if (blocking)
+				assert.ok(
+					!latest().handle.transcript.records.some((r) => r.kind === "tool"),
+				);
+		};
+		assert.equal(current().result, queued ? "delivered" : "recorded");
+		assert.equal(current().denied, action === "deny");
+		assert.ok(current().stale);
+		retired();
+		const partial = {
+			...initial,
+			complete: false,
+			availability: "unavailable",
+			items: [],
+			total: null,
+			pending_count: null,
+			asks_open: null,
+		};
+		const empty = JSON.parse(requestFrame(2, partial));
+		empty.projection = blocking
+			? { streaming: true, pending: gate.gate, pending_count: 1 }
+			: { streaming: true };
+		await pushFrame(empty);
+		retired();
+		await act(async () => current().clearResult());
+		assert.equal(current().result, null);
+		retired();
+		await pushFrame(requestFrame(3, initial));
+		retired();
+		await act(async () => current().send(old, decision));
+		assert.equal(writes, 1);
+		await pushFrame(requestFrame(4, { ...initial, generation: 4 }));
+		assert.ok(current().cards[0].actions.includes(action));
+	});
+
+for (const order of [
+	"stream before POST",
+	"exact detail",
+	"stream during detail",
+])
+	test(`${order}: current delivered observation outranks historical pending receipt`, async (t) => {
+		const { current, pushFrame } = await mountRequests(t);
+		const data = liveSet();
+		const [gate, ask] = data.items;
+		const observed = {
+			...ask,
+			revision: "current",
+			state: "answered",
+			ask: { ...ask.ask, status: "answered", delivered: true },
+			actions: [],
+		};
+		const pending = {
+			...observed,
+			revision: "historical",
+			ask: { ...observed.ask, delivered: false },
+			actions: [{ action: "ask_revise", proof: "none" }],
+		};
+		await pushFrame(requestFrame(1, data));
+		const old = current().cards[1];
+		const reply = Promise.withResolvers();
+		let receipt;
+		const ops = [];
+		window.api.desktop.request = async (req) => {
+			ops.push(req.op);
+			if (req.op === "cloud_sessions.requests") return { status: 503 };
+			if (req.op === "cloud_sessions.request_answer") {
+				receipt = {
+					id: ask.id,
+					attempt_id: req.body.attempt_id,
+					action: "ask_respond",
+					state: "answered",
+					status: "settled",
+					revision: pending.revision,
+					delivered: false,
+					answer_proof: {
+						counted: false,
+						surface: "remote",
+						reason: "unsigned",
+					},
+				};
+				return order === "stream before POST" ? reply.promise : { status: 504 };
+			}
+			assert.equal(req.attemptId, receipt.attempt_id);
+			return reply.promise;
+		};
+		const decision = {
+			action: "ask_respond",
+			input: { answers: { format: ["List"] } },
+		};
+		let sent;
+		await act(async () => {
+			sent = current().send(old, decision);
+		});
+		if (order !== "exact detail")
+			await pushFrame(
+				requestFrame(2, {
+					...data,
+					items: [gate, observed],
+					asks_open: 0,
+					set_revision: "next",
+				}),
+			);
+		await act(async () => {
+			reply.resolve({
+				status: 200,
+				body:
+					order === "stream before POST"
+						? receipt
+						: {
+								...data,
+								receipt,
+								item: order === "exact detail" ? observed : pending,
+							},
+			});
+			await sent;
+		});
+		assert.equal(current().result, null);
+		assert.equal(current().open, 0);
+		assert.equal(current().pending, 1);
+		assert.equal(current().blocking.request_id, gate.gate.request_id);
+		assert.ok(current().stale);
+		assert.ok(current().cards.every((c) => !c.actions.length));
+		const card = current().cards.find((c) => c.id === ask.id);
+		assert.equal(card.revision, observed.revision);
+		assert.equal(card.ask.delivered, true);
+		assert.equal(card.binding, undefined);
+		// A lagging echo of the historical receipt is not a fresh grant.
+		// The detail-only case has not received a second stream frame yet.
+		await pushFrame(
+			requestFrame(order === "exact detail" ? 2 : 3, {
+				...data,
+				items: [gate, pending],
+				asks_open: 0,
+				set_revision: "lagging",
+			}),
+		);
+		const latest = current().cards.find((c) => c.id === ask.id);
+		assert.equal(latest.revision, observed.revision);
+		assert.equal(latest.ask.delivered, true);
+		assert.deepEqual(latest.actions, []);
+		assert.ok(
+			current().stale && current().cards.every((c) => !c.actions.length),
+		);
+		await act(async () => current().send(old, decision));
+		assert.deepEqual(ops, [
+			"cloud_sessions.request_answer",
+			...(order === "stream before POST"
+				? []
+				: ["cloud_sessions.request_detail"]),
+			"cloud_sessions.requests",
+		]);
+	});
+
+test("a settled revision outranks the retained answer on 503, but not a fresh matching item", async (t) => {
+	const { current, pushFrame } = await mountRequests(t);
+	const data = liveSet();
+	const ask = data.items[1];
+	ask.state = ask.ask.status = "answered";
+	ask.ask.answers = { format: ["Table"] };
+	ask.actions = [{ action: "ask_revise", proof: "none" }];
+	data.asks_open = 0;
+	await pushFrame(requestFrame(1, data));
+	const old = current().cards[1];
+	let writes = 0;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.requests") return { status: 503 };
+		writes++;
+		return {
+			status: 200,
+			body: {
+				id: ask.id,
+				attempt_id: req.body.attempt_id,
+				action: "ask_revise",
+				status: "settled",
+				state: "answered",
+				revision: "q3",
+				delivered: true,
+				answer_proof: { counted: false, surface: "remote", reason: "unsigned" },
+			},
+		};
+	};
+	const decision = {
+		action: "ask_revise",
+		input: { answers: { format: ["List"] } },
+	};
+	await act(async () => current().send(old, decision));
+	const retained = current().cards[1];
+	assert.ok(current().stale);
+	assert.equal(current().result, "delivered");
+	assert.equal(retained.ask.delivered, true);
+	assert.equal(retained.ask.answers, undefined);
+	assert.equal(retained.binding, undefined);
+	assert.deepEqual(retained.actions, []);
+	await act(async () => current().send(old, decision));
+	await act(async () => current().send(retained, decision));
+	await pushFrame(
+		requestFrame(2, { ...data, complete: false, items: [data.items[0]] }),
+	);
+	assert.equal(current().result, "delivered");
+	assert.equal(current().cards[1].ask.delivered, true);
+	ask.revision = "q4";
+	await pushFrame(requestFrame(3, { ...data, set_revision: "s32" }));
+	assert.equal(current().result, null);
+	assert.equal(current().cards[1].ask.delivered, false);
+	assert.deepEqual(current().cards[1].actions, ["ask_revise"]);
+	assert.equal(writes, 1);
+});
+
+test("settled denial survives omitted rows across pages and unavailable reads, not a new generation", async (t) => {
+	const { current, pushFrame } = await mountRequests(t);
+	const data = liveSet();
+	const [gate, ask] = data.items;
+	const sibling = {
+		...gate,
+		id: "r_other",
+		revision: "g7",
+		binding: "b_other",
+	};
+	await pushFrame(
+		requestFrame(1, {
+			...data,
+			items: [gate, sibling, ask],
+			pending_count: 2,
+			total: 3,
+		}),
+	);
+	const cursors = [];
+	let writes = 0;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.requests") {
+			cursors.push(req.cursor);
+			return {
+				status: 200,
+				body: {
+					...data,
+					set_revision: "s31",
+					...(req.cursor
+						? { items: [ask] }
+						: { items: [sibling], complete: false, next_cursor: "rest" }),
+				},
+			};
+		}
+		writes++;
+		return {
+			status: 200,
+			body: {
+				id: gate.id,
+				attempt_id: req.body.attempt_id,
+				action: "deny",
+				status: "settled",
+				state: "denied",
+				revision: "g5",
+			},
+		};
+	};
+	await act(async () =>
+		current().send(current().cards[0], { action: "deny", input: {} }),
+	);
+	assert.deepEqual(cursors, [undefined, "rest"]);
+	assert.equal(current().resultId, gate.id);
+	assert.ok(current().denied);
+	assert.deepEqual(
+		current().cards.map((c) => c.id),
+		[sibling.id, ask.id],
+	);
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+	const missing = {
+		...data,
+		availability: "unavailable",
+		complete: false,
+		items: [],
+		pending_count: null,
+		asks_open: null,
+		total: null,
+	};
+	await pushFrame(requestFrame(2, missing));
+	assert.ok(current().stale && current().denied);
+	assert.ok(current().cards.every((c) => !c.actions.length));
+	await pushFrame(requestFrame(3, { ...missing, generation: 4 }));
+	assert.equal(current().result, null);
+	assert.equal(current().denied, false);
+	assert.equal(writes, 1);
+});
+
+for (const action of ["ask_respond", "ask_decline"])
+	test(`${action}: exact receipt yields to delivered state and never follows a new request`, async (t) => {
+		const { current, pushFrame } = await mountRequests(t);
+		const data = liveSet();
+		const ask = data.items[1];
+		await pushFrame(requestFrame(1, data));
+		let writes = 0;
+		window.api.desktop.request = async (req) => {
+			if (req.op === "cloud_sessions.requests")
+				return { status: 200, body: data };
+			writes++;
+			ask.state = ask.ask.status =
+				action === "ask_decline" ? "declined" : "answered";
+			ask.actions = [];
+			ask.revision = "q3";
+			data.asks_open = 0;
+			data.set_revision = "s31";
+			return {
+				status: 200,
+				body: {
+					id: ask.id,
+					action,
+					attempt_id: req.body.attempt_id,
+					status: "settled",
+					revision: ask.revision,
+					state: ask.state,
+					delivered: false,
+					answer_proof: {
+						counted: false,
+						surface: "remote",
+						reason: "unsigned",
+					},
+				},
+			};
+		};
+		const input =
+			action === "ask_decline" ? {} : { answers: { format: ["Table"] } };
+		await act(async () =>
+			current().send(current().cards[1], { action, input }),
+		);
+		assert.equal(current().result, "pending_delivery");
+		assert.equal(current().resultId, ask.id);
+		ask.revision = "q5";
+		ask.ask.delivered = true;
+		data.set_revision = "s32";
+		await pushFrame(requestFrame(2, data));
+		assert.equal(current().result, null);
+		assert.equal(current().cards[1].ask.delivered, true);
+		assert.equal(
+			cloudRequestHeading(current().cards[1], false),
+			action === "ask_decline" ? "Declined" : "Answered",
+		);
+		await pushFrame(
+			requestFrame(3, {
+				...data,
+				set_revision: "s33",
+				items: [{ ...liveSet().items[1], id: "r_fresh" }],
+				total: 1,
+				pending_count: 0,
+				asks_open: 1,
+			}),
+		);
+		assert.equal(current().resultId, null);
+		assert.equal(writes, 1);
+	});
 
 test("the predicate acts only on a non-running → running transition", () => {
 	assert.equal(cloudStreamNeedsRunnerReattach("provisioning", "running"), true);

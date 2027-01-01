@@ -104,6 +104,8 @@ import {
 	useSessionProjects,
 } from "../../projects/hooks/use-projects-queries";
 import { projectDisplayName } from "../../projects/project-model";
+import type { CloudRequests } from "../../remote-compute/cloud-request-channel";
+import { CloudRequestDock } from "../../remote-compute/cloud-request-dock";
 import { DelegatedCleanupNoticeBand } from "../../settings/components/delegated-cleanup-notice";
 import { resolveApprovalIndex } from "../approval-card-model";
 import { settleQueuedAdoption } from "../aside";
@@ -682,6 +684,7 @@ type ChatContentProps = {
 		 * backend that cannot interrupt.
 		 */
 		turnAlive: boolean;
+		cloudRequests?: CloudRequests;
 		/**
 		 * The resolved default busy-send mode (`delivery.busy_default`), read at
 		 * render from the shared settings query. The composer's busy placeholder
@@ -3261,7 +3264,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												 * mirrored ask while the composer's term
 												 * answered from `gate`.
 												 */
-												gate={gate}
+												gate={canonical.cloudRequests?.blocking ?? gate}
 												/*
 												 * THE IN-FLIGHT CLAIM SURVIVES A RECEIPT GAP (operator
 												 * incident, 2026-10-07): read through the pair, so the
@@ -3501,64 +3504,92 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 							 * same question twice (design §4, client rule N3). Approvals keep the
 							 * single slot untouched - they have no queue to appear in.
 							 */}
-							{gate !== null && !guardWork.readOnly && (
+							{canonical.cloudRequests &&
+							(canonical.cloudRequests.cards.length > 0 ||
+								canonical.cloudRequests.partial ||
+								canonical.cloudRequests.result) ? (
 								<div
-									/*
-									 * SHRINKABLE, NOT `shrink-0` (design D1): the ask card used to be
-									 * a fixed-height sibling capped at 70vh, so at 1024x600 it took
-									 * 420 px and pushed the composer (`shrink-0`) past the column's
-									 * `overflow-hidden` bottom, send row and all. As a `min-h-0`
-									 * flex item it takes only what the column has left after the
-									 * composer, and `max-h-[70%]` (of the column) is its upper
-									 * bound. Round 2 used 50%, which at 1024x600 gave a 208 px card
-									 * beside 120 px of transcript - too short for a proposal's pair,
-									 * so Deny fell out of the card (QA round 2, Q1). The answer
-									 * outranks the transcript while the agent is blocked on it, so
-									 * the cap is 70% and the transcript keeps only its own floor
-									 * (`min-h-16` on the transcript root, `canonical-transcript.tsx`),
-									 * which is what stops the dock taking the column whole. If the
-									 * percentage cannot resolve the shrink alone still keeps the
-									 * composer on screen. The card inside shrinks with it.
-									 */
 									className={cn(
 										CHAT_COLUMN_CONTAINER,
 										CHAT_COLUMN_INSET,
 										"flex max-h-[70%] min-h-0 w-full flex-col pt-2",
 									)}
 								>
-									<QuestionDock
-										key={
-											gate.kind === "approval"
-												? (sessionId ?? "approval-queue")
-												: gate.request_id
-										}
+									<CloudRequestDock
+										key={sessionId}
 										className={CHAT_MEASURE}
-										gate={gate}
-										gates={gateQueue.gates}
-										selectedRequestId={canonical.selectedApprovalRequestId}
-										onSelectRequestId={canonical.onSelectApprovalRequestId}
-										totalCount={gateQueue.total}
-										truncated={gateQueue.truncated}
-										sessionId={sessionId}
-										onAnswer={canonical.onAnswer}
-										onBatchAnswer={canonical.onBatchAnswer}
-										batchStatus={canonical.batchStatus ?? null}
-										/*
-										 * The secret field's own door, forwarded untouched like `onAnswer`:
-										 * the dock decides WHEN a secret is answered from its field, and the
-										 * panel owns the lock, the request and the report behind it.
-										 */
-										onAnswerSecret={canonical.onAnswerSecret}
-										// The composer's own in-flight flag, reused: one answer per
-										// question, whichever surface starts it.
-										answering={Boolean(canonical.admitting)}
-										// This panel's own record of the gate it pressed, so the card
-										// holds itself disabled after an answer instead of coming back
-										// live against a gate the owner already took.
-										answer={canonical.answer ?? null}
+										requests={canonical.cloudRequests}
+										running={canonical.turnAlive}
+										onStop={
+											canonical.stopAvailable ? canonical.onStop : undefined
+										}
+										stopping={
+											!!canonical.stopOutcome &&
+											canonical.stopOutcome !== "unconfirmed"
+										}
 									/>
 								</div>
-							)}
+							) : null}
+							{gate !== null &&
+								!canonical.cloudRequests &&
+								!guardWork.readOnly && (
+									<div
+										/*
+										 * SHRINKABLE, NOT `shrink-0` (design D1): the ask card used to be
+										 * a fixed-height sibling capped at 70vh, so at 1024x600 it took
+										 * 420 px and pushed the composer (`shrink-0`) past the column's
+										 * `overflow-hidden` bottom, send row and all. As a `min-h-0`
+										 * flex item it takes only what the column has left after the
+										 * composer, and `max-h-[70%]` (of the column) is its upper
+										 * bound. Round 2 used 50%, which at 1024x600 gave a 208 px card
+										 * beside 120 px of transcript - too short for a proposal's pair,
+										 * so Deny fell out of the card (QA round 2, Q1). The answer
+										 * outranks the transcript while the agent is blocked on it, so
+										 * the cap is 70% and the transcript keeps only its own floor
+										 * (`min-h-16` on the transcript root, `canonical-transcript.tsx`),
+										 * which is what stops the dock taking the column whole. If the
+										 * percentage cannot resolve the shrink alone still keeps the
+										 * composer on screen. The card inside shrinks with it.
+										 */
+										className={cn(
+											CHAT_COLUMN_CONTAINER,
+											CHAT_COLUMN_INSET,
+											"flex max-h-[70%] min-h-0 w-full flex-col pt-2",
+										)}
+									>
+										<QuestionDock
+											key={
+												gate.kind === "approval"
+													? (sessionId ?? "approval-queue")
+													: gate.request_id
+											}
+											className={CHAT_MEASURE}
+											gate={gate}
+											gates={gateQueue.gates}
+											selectedRequestId={canonical.selectedApprovalRequestId}
+											onSelectRequestId={canonical.onSelectApprovalRequestId}
+											totalCount={gateQueue.total}
+											truncated={gateQueue.truncated}
+											sessionId={sessionId}
+											onAnswer={canonical.onAnswer}
+											onBatchAnswer={canonical.onBatchAnswer}
+											batchStatus={canonical.batchStatus ?? null}
+											/*
+											 * The secret field's own door, forwarded untouched like `onAnswer`:
+											 * the dock decides WHEN a secret is answered from its field, and the
+											 * panel owns the lock, the request and the report behind it.
+											 */
+											onAnswerSecret={canonical.onAnswerSecret}
+											// The composer's own in-flight flag, reused: one answer per
+											// question, whichever surface starts it.
+											answering={Boolean(canonical.admitting)}
+											// This panel's own record of the gate it pressed, so the card
+											// holds itself disabled after an answer instead of coming back
+											// live against a gate the owner already took.
+											answer={canonical.answer ?? null}
+										/>
+									</div>
+								)}
 							{/*
 							 * THE STOPPED TURN'S OWN LINE (§G3). Above the composer and below the transcript's
 							 * own dock, which is where a turn that has ENDED can say so without being part of
@@ -3778,7 +3809,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 													// cancel statement (and never a restarting clock - the
 													// rung's own test carries that rule).
 													stopping: stoppingTurn,
-													gate,
+													gate: canonical.cloudRequests?.blocking ?? gate,
 													unavailable: canonicalTerminal(canonical, gone),
 													records: canonical.view.transcript.records,
 												}),
