@@ -1446,9 +1446,13 @@ export class TabRegistry {
 		this.onRemove(record.tabId, record.view.webContents.id);
 	}
 
-	/** Every tab, destroyed. Called on host stop and app quit. */
+	/** Every tab, destroyed as one batch. Called on host stop, startup rollback,
+	 * and app quit. Uses `destroyMany` so tearing down a presented active tab
+	 * drops every tab first (`activeTabId = null` before the single
+	 * `applyLayout()` pass) instead of transiently promoting and lazily
+	 * hydrating a dormant restored tab right before destroying it. */
 	destroyAll(): void {
-		for (const tabId of [...this.tabs.keys()]) this.destroy(tabId);
+		this.destroyMany([...this.tabs.keys()]);
 	}
 
 	/** A debug/diagnostic projection: what `status` and `tabs` report, and what

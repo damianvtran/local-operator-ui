@@ -2929,6 +2929,12 @@ export class BrowserHost implements BrowserActionContext {
 				const entryIndex = restoreEntryIndex(recorded);
 				const entry =
 					entryIndex >= 0 ? recorded.entries[entryIndex] : undefined;
+				// Clear `restoreHydrating` BEFORE `recordLoadFailure` broadcasts
+				// `onChanged()` so the emitted failure projection and subsequent reads
+				// see identical post-hydration state.
+				if (this.registry.get(tabId) === record) {
+					record.restoreHydrating = false;
+				}
 				// `ERR_FAILED` is Chromium's generic refusal and the parenthetical is
 				// the part a bug report needs: the panel shows the description verbatim
 				// in machine voice (`browser-load-failure.tsx`), and its sentence for
@@ -3487,7 +3493,10 @@ export class BrowserHost implements BrowserActionContext {
 					this.pendingRestores.set(active.tabId, updated);
 					const targetUrl = updated.entries[targetIndex]?.url ?? "";
 					if (targetUrl) {
-						this.tabFavicons.seedFromOriginCache(active.tabId, targetUrl);
+						// Use `onNavigate` rather than `seedFromOriginCache` so a
+						// cross-origin cache miss clears the prior origin's icon while a
+						// cache hit still seeds synchronously.
+						this.tabFavicons.onNavigate(active.tabId, targetUrl);
 					}
 					this.hydrateIfPending(active.tabId);
 					this.onChanged();

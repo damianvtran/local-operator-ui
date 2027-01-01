@@ -7714,7 +7714,28 @@ test("a restore superseded mid-flight, then stopped, is not marked failed (F7)",
 		() => {},
 		() => {},
 	);
-	const { host } = makeHost({ registry, log: () => {} });
+	let failureBroadcastObservation = null;
+	let hostRef = null;
+	const { host } = makeHost({
+		registry,
+		log: () => {},
+		onChanged: () => {
+			if (!hostRef) return;
+			const state = hostRef.chromeState();
+			if (
+				state.navFailure?.description === "ERR_FAILED (restore)" &&
+				failureBroadcastObservation === null
+			) {
+				const active = registry.activeTab;
+				failureBroadcastObservation = {
+					restoreHydrating: active?.restoreHydrating,
+					url: state.url,
+					navFailureUrl: state.navFailure.url,
+				};
+			}
+		},
+	});
+	hostRef = host;
 	host.restoreTabs([
 		{
 			owner: "user",
@@ -7792,7 +7813,28 @@ test("a restore failure does not overwrite a refusal the view already reported",
 		() => {},
 		() => {},
 	);
-	const { host } = makeHost({ registry, log: () => {} });
+	let failureBroadcastObservation = null;
+	let hostRef = null;
+	const { host } = makeHost({
+		registry,
+		log: () => {},
+		onChanged: () => {
+			if (!hostRef) return;
+			const state = hostRef.chromeState();
+			if (
+				state.navFailure?.description === "ERR_FAILED (restore)" &&
+				failureBroadcastObservation === null
+			) {
+				const active = registry.activeTab;
+				failureBroadcastObservation = {
+					restoreHydrating: active?.restoreHydrating,
+					url: state.url,
+					navFailureUrl: state.navFailure.url,
+				};
+			}
+		},
+	});
+	hostRef = host;
 	host.restoreTabs([
 		{
 			owner: "user",
@@ -8200,7 +8242,28 @@ test("lazy restore: activating a dormant tab hydrates it and RESTORE_TAB_TIMEOUT
 			return new Promise(() => {});
 		},
 	});
-	const { host } = makeHost({ registry, log: () => {} });
+	let failureBroadcastObservation = null;
+	let hostRef = null;
+	const { host } = makeHost({
+		registry,
+		log: () => {},
+		onChanged: () => {
+			if (!hostRef) return;
+			const state = hostRef.chromeState();
+			if (
+				state.navFailure?.description === "ERR_FAILED (restore)" &&
+				failureBroadcastObservation === null
+			) {
+				const active = registry.activeTab;
+				failureBroadcastObservation = {
+					restoreHydrating: active?.restoreHydrating,
+					url: state.url,
+					navFailureUrl: state.navFailure.url,
+				};
+			}
+		},
+	});
+	hostRef = host;
 	host.restoreTabs([
 		{
 			owner: "user",
@@ -8243,11 +8306,18 @@ test("lazy restore: activating a dormant tab hydrates it and RESTORE_TAB_TIMEOUT
 	await host.whenRestored();
 
 	assert.deepEqual([...host.failedTabIds()], [hung1.tabId]);
-	assert.equal(
-		host.chromeState().navFailure?.description,
-		"ERR_FAILED (restore)",
-	);
+	const afterFailure = host.chromeState();
+	assert.equal(afterFailure.navFailure?.description, "ERR_FAILED (restore)");
 	assert.equal(hung1.restoreHydrating, false);
+	assert.deepEqual(
+		failureBroadcastObservation,
+		{
+			restoreHydrating: false,
+			url: afterFailure.url,
+			navFailureUrl: "https://hung-1.example/",
+		},
+		"restoreHydrating is cleared BEFORE recordLoadFailure emits onChanged so emitted and subsequent projections agree",
+	);
 	assert.equal(
 		hung2.restorePending,
 		true,
@@ -8357,7 +8427,9 @@ test("lazy restore: historyActive back/forward traverses dormant stacks and upda
 		toPNG: () => pngA,
 	});
 	try {
-		// Seed persistent origin favicon for https://prev.example
+		// Seed persistent origin favicons for https://prev.example (cache hit on Back)
+		// and https://curr-cached.example (initial icon that must clear on a
+		// cross-origin cache miss).
 		const seed = makeHost({ faviconFilePath });
 		const seedTab = seed.registry.create({ owner: "user" });
 		await seed.host.tabFavicons.handleUrls(
@@ -8369,6 +8441,19 @@ test("lazy restore: historyActive back/forward traverses dormant stacks and upda
 				decodeBuffer: fakeDecode,
 				isLive: () => true,
 				currentUrl: () => "https://prev.example/",
+				onChange: () => {},
+			},
+		);
+		const seedTab2 = seed.registry.create({ owner: "user" });
+		await seed.host.tabFavicons.handleUrls(
+			seedTab2.tabId,
+			[`data:image/png;base64,${Buffer.from(pngA).toString("base64")}`],
+			"https://curr-cached.example/",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: fakeDecode,
+				isLive: () => true,
+				currentUrl: () => "https://curr-cached.example/",
 				onChange: () => {},
 			},
 		);
@@ -8398,8 +8483,17 @@ test("lazy restore: historyActive back/forward traverses dormant stacks and upda
 				],
 				activeIndex: 0,
 			},
+			{
+				owner: "user",
+				active: false,
+				entries: [
+					{ url: "https://uncached-prev.example/", title: "Uncached Prev" },
+					{ url: "https://curr-cached.example/", title: "Cached Curr" },
+				],
+				activeIndex: 1,
+			},
 		]);
-		const [tab1, tab2] = registry.list();
+		const [tab1, tab2, tab3] = registry.list();
 
 		// Back on dormant tab1 (index 1 -> 0): updates restoreRow, seeds prev.example favicon, hydrates at index 0.
 		const afterBack = host.historyActive("back");
@@ -8429,6 +8523,29 @@ test("lazy restore: historyActive back/forward traverses dormant stacks and upda
 		assert.equal(afterForward.url, "https://edge-1.example/");
 		assert.equal(afterForward.canGoBack, true);
 		assert.equal(afterForward.canGoForward, false);
+
+		// Activate tab3 (starts with seeded curr-cached.example icon) and go Back to
+		// uncached-prev.example: stale cross-origin favicon must be cleared on miss.
+		const beforeTab3Back = host
+			.chromeState()
+			.tabs.find((t) => t.tabId === tab3.tabId);
+		assert.match(
+			beforeTab3Back?.favicon ?? "",
+			/^lo-favicon:\/\/[0-9a-f]{32}\/$/,
+			"tab3 initially projects the seeded curr-cached.example favicon",
+		);
+		registry.activate(tab3.tabId);
+		const afterTab3Back = host.historyActive("back");
+		assert.equal(restoreCalls.length, 3);
+		assert.equal(restoreCalls[2].tabId, tab3.tabId);
+		assert.equal(restoreCalls[2].index, 0);
+		assert.equal(afterTab3Back.url, "https://uncached-prev.example/");
+		const tab3View = afterTab3Back.tabs.find((t) => t.tabId === tab3.tabId);
+		assert.equal(
+			Object.hasOwn(tab3View ?? {}, "favicon"),
+			false,
+			"cross-origin cache miss clears the previous origin's seeded favicon",
+		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -8713,6 +8830,94 @@ test("lazy restore: PR #2818 invariant — backgroundThrottling is never set to 
 			`tab ${record.tabId} must never receive setBackgroundThrottling(true)`,
 		);
 	}
+});
+
+test("lazy restore: registry.destroyAll() on a presented surface never promotes or hydrates dormant tabs during teardown", async () => {
+	const restoreCalls = [];
+	const loadCalls = [];
+	const presentedCalls = [];
+	const removedIds = [];
+	let nextWcId = 9900;
+	const registry = new TabRegistry(
+		(_options, tabId) => {
+			const view = new FakeView(nextWcId++);
+			const origLoad = view.webContents.loadURL.bind(view.webContents);
+			view.webContents.loadURL = (url) => {
+				loadCalls.push({ tabId, url });
+				return origLoad(url);
+			};
+			view.webContents.navigationHistory.restore = (args) => {
+				const url = args.entries[args.index ?? 0]?.url;
+				restoreCalls.push({ tabId, url });
+				view.webContents.url = url ?? "about:blank";
+				view.webContents.emit("did-navigate", {}, view.webContents.url);
+				return Promise.resolve();
+			};
+			return view;
+		},
+		(tabId) => {
+			removedIds.push(tabId);
+		},
+		() => {},
+		undefined,
+		(view, presented) => {
+			presentedCalls.push({ wcId: view.webContents.id, presented });
+			return presented;
+		},
+	);
+	const { host } = makeHost({ registry });
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://t0.test/", title: "T0" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://t1.test/", title: "T1" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://t2.test/", title: "T2" }],
+			activeIndex: 0,
+		},
+	]);
+	const [t0, t1, t2] = registry.list();
+
+	// Present surface so only t0 hydrates while t1 and t2 remain dormant.
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+	await host.whenRestored();
+	assert.deepEqual(
+		restoreCalls.map((call) => call.tabId),
+		[t0.tabId],
+	);
+	assert.equal(t1.restorePending, true);
+	assert.equal(t2.restorePending, true);
+
+	// Teardown (host stop / app quit / rollback) while still presented must NOT
+	// promote or hydrate t1 or t2 before destroying them.
+	presentedCalls.length = 0;
+	registry.destroyAll();
+	await host.whenRestored();
+
+	assert.deepEqual(
+		restoreCalls.map((call) => call.tabId),
+		[t0.tabId],
+		"destroyAll must never wake dormant tabs t1 or t2",
+	);
+	assert.equal(loadCalls.length, 0);
+	assert.equal(
+		presentedCalls.some((call) => call.presented === true),
+		false,
+		"destroyAll must never present any dormant tab during teardown",
+	);
+	assert.equal(registry.count(), 0);
+	assert.equal(registry.activeTab, null);
+	assert.deepEqual(removedIds, [t0.tabId, t1.tabId, t2.tabId]);
 });
 
 // ---- who is asking travels as an id and nothing else (D2) -------------------
