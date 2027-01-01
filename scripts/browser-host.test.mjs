@@ -171,16 +171,16 @@ const {
 	readSession,
 	SESSION_FILENAME,
 	MAX_RESTORED_TABS,
-	// The restore pass's own bounds, read rather than hard-coded for the same reason
-	// as the queue's constants above: the straggler tests derive how many tabs a
-	// budget expiry should leave queued from `RESTORE_CONCURRENCY`, and a literal
-	// would read green the day the number moves.
-	RESTORE_CONCURRENCY,
+	// The per-tab restore timeout bound, read rather than hard-coded so the lazy
+	// hydration timeout tests stay aligned if the bound moves.
 	clearRegisteredCatalogues,
 	registerCatalogue,
 	setLocale,
 	RESTORE_TAB_TIMEOUT_MS,
-	RESTORE_BUDGET_MS,
+	restoreEntryIndex,
+	deferredRestoreEntry,
+	recordDisplayUrl,
+	recordDisplayTitle,
 	surfaceToken,
 	parseSurface,
 	redactToken,
@@ -7076,16 +7076,18 @@ test("a restore allocates the whole strip before it returns, and serves while a 
 		"and the strip is complete on the first read",
 	);
 	const active = state.tabs.find((tab) => tab.active);
-	assert.equal(
-		active.url === "about:blank" || active.tabId === state.activeTabId,
-		true,
-		"the recorded active tab is the active one, even though its page has not loaded",
-	);
+	// The recorded active tab is the active one and its saved URL projects
+	// immediately, while unpresented restored views remain dormant (zero loads).
+	assert.equal(active.url, "https://example.com/b");
 	assert.equal(
 		registry.activeTab.tabId,
 		state.tabs[1].tabId,
 		"the SECOND recorded tab was the active one and it did not lose its place",
 	);
+
+	// Present the browser surface: lazy hydration starts ONLY for the active
+	// tab, whose page hangs forever while the host keeps serving.
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
 
 	// The claim the round-1 finding is about: the host serves while a page hangs.
 	// Nothing here waits on `whenRestored`, and the page never answers.
@@ -7095,8 +7097,8 @@ test("a restore allocates the whole strip before it returns, and serves while a 
 		"the host answered while a page was hung",
 	);
 
-	// And the hydration pass is genuinely still outstanding, rather than having
-	// finished silently: it is a background obligation, not a startup gate.
+	// And the presented tab's hydration is genuinely still outstanding, rather
+	// than having finished silently.
 	const settled = await Promise.race([
 		host.whenRestored().then(() => "settled"),
 		Promise.resolve("still-loading"),
@@ -7104,7 +7106,7 @@ test("a restore allocates the whole strip before it returns, and serves while a 
 	assert.equal(
 		settled,
 		"still-loading",
-		"the restore is still in flight, and the host did not wait for it",
+		"the presented restore is still in flight, and the host did not wait for it",
 	);
 });
 
@@ -7452,12 +7454,11 @@ test("readSession skips a flagged row, names the count in the log, and does not 
  * a restored tab as the user's (the laundering boundary). THE CARVE-OUT keeps
  * the one agent tab the user was plausibly on when they quit. THE HAND-OVER
  * EXCEPTION in `captureTabs` is what keeps the user's OWN tab out of the skip's
- * teeth. THE QUIET-DEATH MARK (`hydrateOne`) makes a restore that never
- * committed a page visible, closetable and terminal instead of a blank tab that
- * loops forever; THE DRAIN (`hydrateRestored`) starts every load the budget left
- * queued, so no straggler is left `about:blank`. `readSession`'s filters and the
- * quit-time guard's population count share ONE predicate (`restorableRow`), so
- * the two sides cannot drift.
+ * teeth. THE QUIET-DEATH MARK (`restoreUnderTimeout`) makes a restore that
+ * never committed a page visible, closable, and terminal instead of a blank tab
+ * that loops forever; lazy hydration ensures unpresented tabs never load until
+ * presented. `readSession`'s filters and the quit-time guard's population count
+ * share ONE predicate (`restorableRow`), so the two sides cannot drift.
  */
 
 test("readSession skips a non-active agent row, keeps the active one and the user's, and does not let it eat a cap slot", () => {
@@ -7654,6 +7655,7 @@ test("a hydration that never commits a page is marked failed, and the next navig
 			activeIndex: 0,
 		},
 	]);
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
 	await host.whenRestored();
 
 	const tabId = registry.list()[0].tabId;
@@ -7712,7 +7714,28 @@ test("a restore superseded mid-flight, then stopped, is not marked failed (F7)",
 		() => {},
 		() => {},
 	);
-	const { host } = makeHost({ registry, log: () => {} });
+	let failureBroadcastObservation = null;
+	let hostRef = null;
+	const { host } = makeHost({
+		registry,
+		log: () => {},
+		onChanged: () => {
+			if (!hostRef) return;
+			const state = hostRef.chromeState();
+			if (
+				state.navFailure?.description === "ERR_FAILED (restore)" &&
+				failureBroadcastObservation === null
+			) {
+				const active = registry.activeTab;
+				failureBroadcastObservation = {
+					restoreHydrating: active?.restoreHydrating,
+					url: state.url,
+					navFailureUrl: state.navFailure.url,
+				};
+			}
+		},
+	});
+	hostRef = host;
 	host.restoreTabs([
 		{
 			owner: "user",
@@ -7721,6 +7744,7 @@ test("a restore superseded mid-flight, then stopped, is not marked failed (F7)",
 			activeIndex: 0,
 		},
 	]);
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
 	await host.whenRestored();
 	assert.equal(
 		host.failedTabIds().size,
@@ -7764,6 +7788,7 @@ test("a hydration that failed after a commit is not marked failed", async () => 
 			activeIndex: 0,
 		},
 	]);
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
 	await host.whenRestored();
 	assert.equal(
 		host.failedTabIds().size,
@@ -7788,7 +7813,28 @@ test("a restore failure does not overwrite a refusal the view already reported",
 		() => {},
 		() => {},
 	);
-	const { host } = makeHost({ registry, log: () => {} });
+	let failureBroadcastObservation = null;
+	let hostRef = null;
+	const { host } = makeHost({
+		registry,
+		log: () => {},
+		onChanged: () => {
+			if (!hostRef) return;
+			const state = hostRef.chromeState();
+			if (
+				state.navFailure?.description === "ERR_FAILED (restore)" &&
+				failureBroadcastObservation === null
+			) {
+				const active = registry.activeTab;
+				failureBroadcastObservation = {
+					restoreHydrating: active?.restoreHydrating,
+					url: state.url,
+					navFailureUrl: state.navFailure.url,
+				};
+			}
+		},
+	});
+	hostRef = host;
 	host.restoreTabs([
 		{
 			owner: "user",
@@ -7797,10 +7843,10 @@ test("a restore failure does not overwrite a refusal the view already reported",
 			activeIndex: 0,
 		},
 	]);
-	// The view's own `did-fail-load`, which `browser/index.ts` records BEFORE the
-	// load promise rejects (measured order: fail at 1206ms, reject at 1217ms). It
-	// is staged here between `restoreTabs` and the flush that lets the rejection
-	// propagate - synchronously, which is exactly that sequence.
+	// Present the active tab to start lazy hydration, then stage the view's own
+	// `did-fail-load` before the rejection microtask runs (matching measured
+	// Electron ordering: fail at 1206ms, reject at 1217ms).
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
 	host.recordLoadFailure(registry.list()[0].tabId, {
 		code: -102,
 		description: "ERR_CONNECTION_REFUSED",
@@ -7828,14 +7874,16 @@ const WIRE_VIEW_CLEARS_ON_LOAD_START =
 	/on\(\s*"did-start-loading"[\s\S]{0,400}?host\.clearLoadFailure\(tabId\)/;
 const WIRE_VIEW_CLEARS_ON_NAVIGATE =
 	/on\(\s*"did-navigate"[\s\S]{0,700}?host\.clearLoadFailure\(tabId\)/;
+const WIRE_VIEW_NOTES_TAB_NAVIGATED =
+	/on\(\s*"did-navigate"[\s\S]{0,900}?host\.noteTabNavigated\(tabId\)/;
 
-test("the self-healing a restore-failure mark depends on is wired in browser/index.ts", () => {
+test("the self-healing a restore-failure mark and lazy hydration commit depend on are wired in browser/index.ts", () => {
 	/*
 	 * A SOURCE assertion, deliberately: the listeners live in the Electron entry
-	 * (`wireView`), which this suite must never boot. The mark `hydrateOne` records
-	 * is self-healing ONLY because these handlers clear it - a restored page that
-	 * commits (or starts loading) past the timeout must stop being 'failed' - and
-	 * this pins the shape that makes that true.
+	 * (`wireView`), which this suite must never boot. The mark `restoreUnderTimeout`
+	 * records is self-healing ONLY because these handlers clear it, and
+	 * `noteTabNavigated` hands display truth back to the committed view on
+	 * `did-navigate`.
 	 */
 	const source = readFileSync(
 		new URL("../src/main/browser/index.ts", import.meta.url),
@@ -7856,160 +7904,1020 @@ test("the self-healing a restore-failure mark depends on is wired in browser/ind
 		WIRE_VIEW_CLEARS_ON_NAVIGATE,
 		"the navigation clear is gone: a page that commits past the restore timeout would stay 'failed'",
 	);
+	assert.match(
+		wireView,
+		WIRE_VIEW_NOTES_TAB_NAVIGATED,
+		"the did-navigate hook must call host.noteTabNavigated(tabId)",
+	);
 });
 
-test("a restore budget that expires still starts every queued tab's load", async (t) => {
-	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-	const attempts = [];
+// ---- lazy hydration of restored tabs on first presentation (Phase 16) -------
+
+function makeTrackedRestoreRegistry(options = {}) {
+	const views = new Map();
+	const restoreCalls = [];
+	const loadCalls = [];
+	const reloadCalls = [];
+	let nextId = 8000;
 	const registry = new TabRegistry(
-		(_options, tabId) => {
-			const view = new FakeView(tabId);
-			// A page that accepts and never answers: the load is started and then
-			// hangs - exactly what the budget exists for, and what used to leave the
-			// queued tabs as forever-blank views.
+		(_createOptions, tabId) => {
+			const view = new FakeView(nextId++);
+			const origLoad = view.webContents.loadURL.bind(view.webContents);
 			view.webContents.loadURL = (url) => {
-				attempts.push({ tabId, url });
-				return new Promise(() => {});
+				loadCalls.push({ tabId, url });
+				if (options.loadImpl) return options.loadImpl(tabId, url, view);
+				return origLoad(url);
 			};
+			view.webContents.reload = () => {
+				reloadCalls.push(tabId);
+			};
+			if (options.withHistoryRestore !== false) {
+				view.webContents.navigationHistory.restore = (args) => {
+					const url = args.entries[args.index ?? 0]?.url;
+					restoreCalls.push({
+						tabId,
+						url,
+						index: args.index,
+						entries: args.entries,
+					});
+					if (options.restoreImpl)
+						return options.restoreImpl(tabId, args, view);
+					view.webContents.url = url ?? "about:blank";
+					view.webContents.title = args.entries[args.index ?? 0]?.title ?? "";
+					view.webContents.emit("did-navigate", {}, view.webContents.url);
+					return Promise.resolve();
+				};
+			}
+			views.set(tabId, view);
 			return view;
 		},
 		() => {},
 		() => {},
 	);
-	const messages = [];
+	return { registry, views, restoreCalls, loadCalls, reloadCalls };
+}
+
+test("lazy restore: unpresented restore performs 0 loads while projecting full chrome, history, agent tabs, and quit capture", async () => {
+	const { registry, restoreCalls, loadCalls } = makeTrackedRestoreRegistry();
+	const { host } = makeHost({ registry });
+	const recorded = [
+		{
+			owner: "user",
+			active: false,
+			entries: [
+				{
+					url: "https://dormant-bg.example/one",
+					title: "about:blank",
+					pageState: "state-bg",
+				},
+			],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: true,
+			entries: [
+				{ url: "https://multi.example/prev", title: "Previous" },
+				{
+					url: "https://multi.example/curr",
+					title: "Current Page",
+					pageState: "state-curr",
+				},
+				{ url: "https://multi.example/next", title: "Next" },
+			],
+			activeIndex: 1,
+		},
+	];
+
+	const state = host.restoreTabs(recorded);
+	await host.whenRestored();
+
+	// 1. Zero eager network loads while unpresented.
+	assert.equal(
+		restoreCalls.length,
+		0,
+		"0 navigationHistory.restore calls before presentation",
+	);
+	assert.equal(loadCalls.length, 0, "0 loadURL calls before presentation");
+	assert.equal(
+		registry.list().every((r) => r.restorePending === true),
+		true,
+		"every restored tab starts restorePending",
+	);
+	assert.equal(
+		registry.list().every((r) => r.view.webContents.getURL() === "about:blank"),
+		true,
+		"every underlying view stays on about:blank",
+	);
+
+	// 2. Full chrome projection: saved URLs, titles (never New tab for dormant),
+	//    and deferred back/forward navigation state.
+	assert.deepEqual(
+		state.tabs.map((tab) => tab.url),
+		["https://dormant-bg.example/one", "https://multi.example/curr"],
+	);
+	assert.deepEqual(
+		state.tabs.map((tab) => tab.title),
+		["https://dormant-bg.example/one", "Current Page"],
+		"dormant tab with about:blank title falls back to saved URL, never New tab",
+	);
+	assert.equal(state.url, "https://multi.example/curr");
+	assert.equal(state.title, "Current Page");
+	assert.equal(state.canGoBack, true, "activeIndex 1 of 3 can go back");
+	assert.equal(state.canGoForward, true, "activeIndex 1 of 3 can go forward");
+	// Security origin is NEVER spoofed from deferred restore metadata.
+	assert.equal(state.presentation, null);
+
+	// Pure helper sanity including synthetic row missing activeIndex.
+	assert.equal(
+		restoreEntryIndex({
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://a.example/" }],
+		}),
+		0,
+	);
+	assert.equal(
+		restoreEntryIndex({
+			owner: "user",
+			active: false,
+			entries: [],
+			activeIndex: 0,
+		}),
+		-1,
+	);
+	assert.equal(
+		deferredRestoreEntry(registry.list()[1])?.url,
+		"https://multi.example/curr",
+	);
+	assert.equal(
+		recordDisplayUrl(registry.list()[0]),
+		"https://dormant-bg.example/one",
+	);
+	assert.equal(
+		recordDisplayTitle(registry.list()[0]),
+		"https://dormant-bg.example/one",
+	);
+
+	// 3. Address history reads dormant stacks instead of live about:blank.
+	const activeTabId = state.activeTabId;
+	const history = host.addressHistory({
+		requestId: "req-h1",
+		expectedTabId: activeTabId,
+		query: "",
+		limit: 20,
+	});
+	assert.deepEqual(
+		history.entries.map((entry) => entry.url),
+		[
+			"https://multi.example/prev",
+			"https://multi.example/curr",
+			"https://multi.example/next",
+			"https://dormant-bg.example/one",
+		],
+	);
+
+	// 4. Agent `tabs` and `status` project dormant URLs/titles without waking views.
+	const agentTabs = await host.dispatch(
+		"tabs",
+		{ requester: "session:s1" },
+		"r-tabs",
+	);
+	assert.deepEqual(
+		agentTabs.tabs.map((tab) => [tab.url, tab.title]),
+		[
+			["https://dormant-bg.example/one", "https://dormant-bg.example/one"],
+			["https://multi.example/curr", "Current Page"],
+		],
+	);
+	const agentStatus = await host.dispatch(
+		"status",
+		{ requester: "session:s1" },
+		"r-status",
+	);
+	assert.deepEqual(
+		agentStatus.surfaces.map((s) => s.url),
+		["https://dormant-bg.example/one", "https://multi.example/curr"],
+	);
+	assert.equal(
+		restoreCalls.length,
+		0,
+		"listing/status never wakes dormant tabs",
+	);
+
+	// 5. Quit-time captureTabs preserves full stacks, activeIndex, and pageState.
+	const captured = captureTabs(
+		registry.list(),
+		registry.activeTab?.tabId ?? null,
+		host.failedTabIds(),
+	);
+	assert.equal(captured.length, 2);
+	assert.equal(captured[0].entries[0].pageState, "state-bg");
+	assert.equal(captured[1].active, true);
+	assert.equal(captured[1].activeIndex, 1);
+	assert.equal(captured[1].entries[1].pageState, "state-curr");
+});
+
+test("lazy restore: first presentation hydrates ONLY the active tab, is idempotent, and holds metadata during hydration", async () => {
+	let releaseRestore;
+	const { registry, restoreCalls } = makeTrackedRestoreRegistry({
+		restoreImpl: (_tabId, _args, _view) =>
+			new Promise((resolve) => {
+				releaseRestore = resolve;
+			}),
+	});
+	const { host } = makeHost({ registry });
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://bg.example/", title: "BG" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: true,
+			entries: [
+				{ url: "https://active.example/1", title: "Step 1" },
+				{ url: "https://active.example/2", title: "Step 2" },
+			],
+			activeIndex: 1,
+		},
+	]);
+
+	const [bgRecord, activeRecord] = registry.list();
+	// Present surface -> hydrates ONLY activeRecord.
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+	assert.equal(restoreCalls.length, 1);
+	assert.equal(restoreCalls[0].tabId, activeRecord.tabId);
+	assert.equal(restoreCalls[0].index, 1);
+	assert.equal(activeRecord.restorePending, false);
+	assert.equal(activeRecord.restoreHydrating, true);
+	assert.equal(bgRecord.restorePending, true);
+
+	// While hydrating (view still on about:blank), chrome holds saved metadata,
+	// canGoBack, and browserPresentation never spoofs the saved origin.
+	const hydratingState = host.chromeState();
+	assert.equal(hydratingState.url, "https://active.example/2");
+	assert.equal(hydratingState.title, "Step 2");
+	assert.equal(hydratingState.canGoBack, true);
+	assert.equal(hydratingState.canGoForward, false);
+	assert.equal(
+		hydratingState.presentation?.origin ?? null,
+		null,
+		"browserPresentation reads live webContents URL and does not spoof origin",
+	);
+
+	// Re-presenting (resize, hide/show, re-activate) is strictly idempotent.
+	host.setContentRect({ x: 0, y: 0, width: 1000, height: 600 });
+	host.setViewVisible(false);
+	host.setViewVisible(true);
+	registry.activate(activeRecord.tabId);
+	assert.equal(restoreCalls.length, 1, "active tab is never hydrated twice");
+
+	// Commit clears restoreHydrating and hands display truth to live webContents.
+	activeRecord.view.webContents.url = "https://active.example/2";
+	activeRecord.view.webContents.title = "Committed Title";
+	activeRecord.view.webContents.emit(
+		"did-navigate",
+		{},
+		"https://active.example/2",
+	);
+	assert.equal(activeRecord.restoreHydrating, false);
+	assert.equal(host.chromeState().title, "Committed Title");
+
+	releaseRestore();
+	await host.whenRestored();
+	assert.equal(bgRecord.restorePending, true, "inactive tab stayed dormant");
+});
+
+test("lazy restore: already-presented surface on restoreTabs hydrates ONLY the wanted active tab", async () => {
+	const { registry, restoreCalls } = makeTrackedRestoreRegistry();
+	const { host } = makeHost({ registry });
+	registry.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://first.example/", title: "First" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://wanted.example/", title: "Wanted" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://third.example/", title: "Third" }],
+			activeIndex: 0,
+		},
+	]);
+	await host.whenRestored();
+
+	assert.deepEqual(
+		restoreCalls.map((call) => call.url),
+		["https://wanted.example/"],
+		"intermediate tabs are never transiently activated or hydrated",
+	);
+	const [first, wanted, third] = registry.list();
+	assert.equal(first.restorePending, true);
+	assert.equal(wanted.restorePending, false);
+	assert.equal(third.restorePending, true);
+});
+
+test("lazy restore: activating a dormant tab hydrates it and RESTORE_TAB_TIMEOUT_MS marks a hung tab failed without waking others", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const { registry, restoreCalls } = makeTrackedRestoreRegistry({
+		restoreImpl: (_tabId, args, view) => {
+			const url = args.entries[args.index ?? 0]?.url;
+			if (url === "https://ok.example/") {
+				view.webContents.url = url;
+				view.webContents.emit("did-navigate", {}, url);
+				return Promise.resolve();
+			}
+			return new Promise(() => {});
+		},
+	});
+	let failureBroadcastObservation = null;
+	let hostRef = null;
 	const { host } = makeHost({
 		registry,
-		log: (message) => messages.push(message),
+		log: () => {},
+		onChanged: () => {
+			if (!hostRef) return;
+			const state = hostRef.chromeState();
+			if (
+				state.navFailure?.description === "ERR_FAILED (restore)" &&
+				failureBroadcastObservation === null
+			) {
+				const active = registry.activeTab;
+				failureBroadcastObservation = {
+					restoreHydrating: active?.restoreHydrating,
+					url: state.url,
+					navFailureUrl: state.navFailure.url,
+				};
+			}
+		},
 	});
-	const recorded = Array.from({ length: 10 }, (_, i) => ({
-		owner: "user",
-		active: i === 0,
-		entries: [{ url: `https://example.com/slow/${i}`, title: "slow" }],
-		activeIndex: 0,
-	}));
+	hostRef = host;
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://ok.example/", title: "OK" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://hung-1.example/", title: "Hung 1" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://hung-2.example/", title: "Hung 2" }],
+			activeIndex: 0,
+		},
+	]);
+	const [okTab, hung1, hung2] = registry.list();
 
-	host.restoreTabs(recorded);
-	await new Promise((resolve) => setImmediate(resolve));
-	assert.equal(
-		attempts.length,
-		RESTORE_CONCURRENCY,
-		"the first wave started; the rest wait in the queue",
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+	await host.whenRestored();
+	assert.deepEqual(
+		restoreCalls.map((call) => call.tabId),
+		[okTab.tabId],
 	);
 
-	// The per-tab timeout fires, the workers run out of budget, and the drain has
-	// to start everything still queued - without the pass waiting on any of it.
+	// Activate hung1 -> only hung1 starts hydrating; hung2 stays dormant.
+	registry.activate(hung1.tabId);
+	assert.deepEqual(
+		restoreCalls.map((call) => call.tabId),
+		[okTab.tabId, hung1.tabId],
+	);
+	assert.equal(hung2.restorePending, true);
+
 	t.mock.timers.tick(RESTORE_TAB_TIMEOUT_MS);
 	await new Promise((resolve) => setImmediate(resolve));
 	await host.whenRestored();
 
+	assert.deepEqual([...host.failedTabIds()], [hung1.tabId]);
+	const afterFailure = host.chromeState();
+	assert.equal(afterFailure.navFailure?.description, "ERR_FAILED (restore)");
+	assert.equal(hung1.restoreHydrating, false);
 	assert.deepEqual(
-		attempts.map((attempt) => attempt.url).sort(),
-		recorded.map((row) => row.entries[0].url).sort(),
-		"every recorded tab's load was started - none left about:blank",
+		failureBroadcastObservation,
+		{
+			restoreHydrating: false,
+			url: afterFailure.url,
+			navFailureUrl: "https://hung-1.example/",
+		},
+		"restoreHydrating is cleared BEFORE recordLoadFailure emits onChanged so emitted and subsequent projections agree",
 	);
 	assert.equal(
-		new Set(attempts.map((attempt) => attempt.tabId)).size,
-		recorded.length,
-		"once per tab, and none started twice (the drain must not re-start in-flight loads)",
-	);
-	assert.ok(
-		messages.some((message) =>
-			message.includes(
-				`the ${RESTORE_BUDGET_MS}ms restore budget expired with ${recorded.length - RESTORE_CONCURRENCY} tab(s) still queued; they start loading in the background`,
-			),
-		),
-		`the budget line counts what the drain starts: ${JSON.stringify(messages)}`,
-	);
-
-	// THE DRAIN'S BOUNDED WAIT (round 1, F1 = m-1 = Q-1 = U1 = D3): the rows the
-	// drain starts get the SAME per-tab wait as the first wave, so a straggler
-	// whose server never answers is marked Failed within one launch instead of
-	// spinning outside `Close N failed tabs` forever. Every row here hangs, so
-	// after the drained promises' own timers fire every row must be terminal.
-	t.mock.timers.tick(RESTORE_TAB_TIMEOUT_MS);
-	await new Promise((resolve) => setImmediate(resolve));
-	assert.equal(
-		host.failedTabIds().size,
-		recorded.length,
-		"every drained straggler reached a terminal state within its own bounded wait",
-	);
-	assert.equal(
-		messages.filter((message) =>
-			message.includes(
-				"is marked as failed: the restore did not commit a page",
-			),
-		).length,
-		recorded.length,
-		`one terminal mark per row, wave and drain alike: ${JSON.stringify(messages)}`,
+		hung2.restorePending,
+		true,
+		"unpresented hung2 stayed dormant and un-failed",
 	);
 });
 
-test("the drain uses history.restore when the view has it, and still starts every queued tab", async (t) => {
-	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+test("lazy restore: reloadActive, actOnChromeTab reload/duplicate, and handOver handle dormant tabs cleanly", async () => {
+	const { registry, restoreCalls, loadCalls, reloadCalls } =
+		makeTrackedRestoreRegistry();
+	const eligibleCalls = [];
+	const liveness = {
+		setEligible: (wc, eligible) => eligibleCalls.push({ id: wc.id, eligible }),
+	};
+	const { host } = makeHost({ registry, liveness });
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://reload-me.example/", title: "Reload Me" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://dup-and-reload.example/", title: "Dup" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://handover.example/", title: "Handover" }],
+			activeIndex: 0,
+		},
+	]);
+	const [tab1, tab2, tab3] = registry.list();
+
+	// 1. reloadActive on dormant active tab hydrates instead of reloading about:blank.
+	host.reloadActive();
+	await host.whenRestored();
+	assert.deepEqual(
+		restoreCalls.map((c) => c.tabId),
+		[tab1.tabId],
+	);
+	assert.equal(reloadCalls.length, 0);
+
+	// 2. duplicate on dormant background tab copies saved URL without waking source.
+	const dup = await host.actOnChromeTab(tab2.tabId, "duplicate");
+	assert.equal(dup.status, "completed");
+	assert.equal(
+		tab2.restorePending,
+		true,
+		"duplicate must NOT wake the dormant source tab",
+	);
+	assert.ok(
+		loadCalls.some(
+			(call) =>
+				call.tabId === dup.tabId &&
+				call.url === "https://dup-and-reload.example/",
+		),
+		"duplicate loaded the dormant tab's saved URL into the new tab",
+	);
+
+	// 3. actOnChromeTab("reload") on dormant background tab hydrates it instead of reload().
+	const rel = await host.actOnChromeTab(tab2.tabId, "reload");
+	assert.equal(rel.status, "completed");
+	await host.whenRestored();
+	assert.equal(tab2.restorePending, false);
+	assert.equal(
+		restoreCalls.some((c) => c.tabId === tab2.tabId),
+		true,
+	);
+	assert.equal(reloadCalls.length, 0);
+
+	// 4. handOver on dormant tab bumps epoch, marks eligible, and hydrates.
+	host.handOver(tab3.tabId, "session:alice");
+	await host.whenRestored();
+	assert.equal(tab3.owner, "agent");
+	assert.equal(tab3.restorePending, false);
+	assert.ok(
+		eligibleCalls.some(
+			(e) => e.id === tab3.view.webContents.id && e.eligible === true,
+		),
+	);
+	assert.equal(
+		restoreCalls.some(
+			(c) => c.tabId === tab3.tabId && c.url === "https://handover.example/",
+		),
+		true,
+	);
+});
+
+test("lazy restore: historyActive back/forward traverses dormant stacks and updates favicon and hydration target", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-lazy-history-favicon-"));
+	const faviconFilePath = join(dir, "browser-favicons.json");
+	const pngA = new Uint8Array([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0xaa,
+	]);
+	const fakeDecode = () => ({
+		isEmpty: () => false,
+		getSize: () => ({ width: 1, height: 1 }),
+		resize: function () {
+			return this;
+		},
+		toPNG: () => pngA,
+	});
+	try {
+		// Seed persistent origin favicons for https://prev.example (cache hit on Back)
+		// and https://curr-cached.example (initial icon that must clear on a
+		// cross-origin cache miss).
+		const seed = makeHost({ faviconFilePath });
+		const seedTab = seed.registry.create({ owner: "user" });
+		await seed.host.tabFavicons.handleUrls(
+			seedTab.tabId,
+			[`data:image/png;base64,${Buffer.from(pngA).toString("base64")}`],
+			"https://prev.example/",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: fakeDecode,
+				isLive: () => true,
+				currentUrl: () => "https://prev.example/",
+				onChange: () => {},
+			},
+		);
+		const seedTab2 = seed.registry.create({ owner: "user" });
+		await seed.host.tabFavicons.handleUrls(
+			seedTab2.tabId,
+			[`data:image/png;base64,${Buffer.from(pngA).toString("base64")}`],
+			"https://curr-cached.example/",
+			{
+				fetchBytes: async () => null,
+				decodeBuffer: fakeDecode,
+				isLive: () => true,
+				currentUrl: () => "https://curr-cached.example/",
+				onChange: () => {},
+			},
+		);
+		seed.host.flushFavicons();
+
+		const { registry, restoreCalls } = makeTrackedRestoreRegistry({
+			restoreImpl: () => new Promise(() => {}),
+		});
+		const { host } = makeHost({ registry, faviconFilePath });
+		host.restoreTabs([
+			{
+				owner: "user",
+				active: true,
+				entries: [
+					{ url: "https://prev.example/", title: "Prev" },
+					{ url: "https://curr.example/", title: "Curr" },
+					{ url: "https://next.example/", title: "Next" },
+				],
+				activeIndex: 1,
+			},
+			{
+				owner: "user",
+				active: false,
+				entries: [
+					{ url: "https://edge-0.example/", title: "Edge 0" },
+					{ url: "https://edge-1.example/", title: "Edge 1" },
+				],
+				activeIndex: 0,
+			},
+			{
+				owner: "user",
+				active: false,
+				entries: [
+					{ url: "https://uncached-prev.example/", title: "Uncached Prev" },
+					{ url: "https://curr-cached.example/", title: "Cached Curr" },
+				],
+				activeIndex: 1,
+			},
+		]);
+		const [tab1, tab2, tab3] = registry.list();
+
+		// Back on dormant tab1 (index 1 -> 0): updates restoreRow, seeds prev.example favicon, hydrates at index 0.
+		const afterBack = host.historyActive("back");
+		assert.equal(restoreCalls.length, 1);
+		assert.equal(restoreCalls[0].tabId, tab1.tabId);
+		assert.equal(restoreCalls[0].index, 0);
+		assert.equal(afterBack.url, "https://prev.example/");
+		assert.equal(afterBack.canGoBack, false);
+		assert.equal(afterBack.canGoForward, true);
+		const tab1View = afterBack.tabs.find((t) => t.tabId === tab1.tabId);
+		assert.match(tab1View?.favicon ?? "", /^lo-favicon:\/\/[0-9a-f]{32}\/$/);
+
+		// Activate tab2 (unpresented -> stays dormant): out-of-bounds Back does NOT hydrate; Forward DOES.
+		registry.activate(tab2.tabId);
+		host.historyActive("back");
+		assert.equal(
+			tab2.restorePending,
+			true,
+			"out-of-bounds back leaves tab dormant",
+		);
+		assert.equal(restoreCalls.length, 1);
+
+		const afterForward = host.historyActive("forward");
+		assert.equal(restoreCalls.length, 2);
+		assert.equal(restoreCalls[1].tabId, tab2.tabId);
+		assert.equal(restoreCalls[1].index, 1);
+		assert.equal(afterForward.url, "https://edge-1.example/");
+		assert.equal(afterForward.canGoBack, true);
+		assert.equal(afterForward.canGoForward, false);
+
+		// Activate tab3 (starts with seeded curr-cached.example icon) and go Back to
+		// uncached-prev.example: stale cross-origin favicon must be cleared on miss.
+		const beforeTab3Back = host
+			.chromeState()
+			.tabs.find((t) => t.tabId === tab3.tabId);
+		assert.match(
+			beforeTab3Back?.favicon ?? "",
+			/^lo-favicon:\/\/[0-9a-f]{32}\/$/,
+			"tab3 initially projects the seeded curr-cached.example favicon",
+		);
+		registry.activate(tab3.tabId);
+		const afterTab3Back = host.historyActive("back");
+		assert.equal(restoreCalls.length, 3);
+		assert.equal(restoreCalls[2].tabId, tab3.tabId);
+		assert.equal(restoreCalls[2].index, 0);
+		assert.equal(afterTab3Back.url, "https://uncached-prev.example/");
+		const tab3View = afterTab3Back.tabs.find((t) => t.tabId === tab3.tabId);
+		assert.equal(
+			Object.hasOwn(tab3View ?? {}, "favicon"),
+			false,
+			"cross-origin cache miss clears the previous origin's seeded favicon",
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("lazy restore: navigateActive (valid vs refused), goHomeActive, browserNavigationStarted, and noteTabNavigated", async () => {
+	const activeExtId = "a".repeat(32);
+	const { registry, restoreCalls } = makeTrackedRestoreRegistry();
+	const { host } = makeHost({
+		registry,
+		isActiveExtension: (id) => id === activeExtId,
+	});
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://saved-1.example/", title: "Saved 1" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://saved-2.example/", title: "Saved 2" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://saved-3.example/", title: "Saved 3" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://saved-4.example/", title: "Saved 4" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://saved-5.example/", title: "Saved 5" }],
+			activeIndex: 0,
+		},
+	]);
+	const [tab1, tab2, tab3, tab4, tab5] = registry.list();
+
+	// 1. Validation refusals (javascript:, file://, inactive extension) leave
+	//    pending restore & restoreRow intact.
+	await assert.rejects(
+		() => host.navigateActive("javascript:alert(1)"),
+		/that is not a URL/,
+	);
+	assert.equal(tab1.restorePending, true);
+	assert.ok(tab1.restoreRow);
+	await assert.rejects(
+		() => host.navigateActive("file:///etc/passwd"),
+		/only http:\/\/ and https:\/\//,
+	);
+	assert.equal(tab1.restorePending, true);
+	assert.ok(tab1.restoreRow);
+	await assert.rejects(
+		() =>
+			host.navigateActive(`chrome-extension://${"b".repeat(32)}/index.html`),
+		/installed, turned-on extension/,
+	);
+	assert.equal(tab1.restorePending, true);
+
+	// Valid HTTP(S) navigation cancels pending restore and clears restoreRow.
+	await host.navigateActive("https://typed.example/");
+	assert.equal(tab1.restorePending, false);
+	assert.equal(tab1.restoreRow, undefined);
+
+	// 2. Valid lop:// navigation cancels pending restore and clears restoreRow.
+	registry.activate(tab2.tabId);
+	await host.navigateActive("lop://extensions");
+	assert.equal(tab2.restorePending, false);
+	assert.equal(tab2.restoreRow, undefined);
+
+	// 3. Valid active chrome-extension:// cancels pending restore and clears restoreRow.
+	registry.activate(tab3.tabId);
+	await host.navigateActive(`chrome-extension://${activeExtId}/welcome.html`);
+	assert.equal(tab3.restorePending, false);
+	assert.equal(tab3.restoreRow, undefined);
+
+	// 4. goHomeActive cancels pending restore and clears restoreRow before loading about:blank.
+	registry.activate(tab4.tabId);
+	const homeState = await host.goHomeActive();
+	assert.equal(tab4.restorePending, false);
+	assert.equal(tab4.restoreRow, undefined);
+	assert.equal(homeState.url, "about:blank");
+
+	// 5. External browserNavigationStarted cancels pending restore on dormant tab5.
+	host.browserNavigationStarted(tab5.tabId);
+	assert.equal(tab5.restorePending, false);
+	assert.equal(tab5.restoreRow, undefined);
+
+	// Presenting after all five cancelled triggers ZERO restores!
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+	for (const rec of [tab1, tab2, tab3, tab4, tab5]) {
+		registry.activate(rec.tabId);
+	}
+	assert.equal(
+		restoreCalls.length,
+		0,
+		"cancelled restores never re-hydrate on presentation",
+	);
+
+	// 6. noteTabNavigated cancels dormant pending restore and clears restoreHydrating.
+	const secondHostBundle = makeTrackedRestoreRegistry({
+		restoreImpl: () => new Promise(() => {}),
+	});
+	const secondHost = makeHost({ registry: secondHostBundle.registry }).host;
+	secondHost.restoreTabs([
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://hydrating.example/", title: "H" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://external.example/", title: "E" }],
+			activeIndex: 0,
+		},
+	]);
+	const [hTab, eTab] = secondHostBundle.registry.list();
+	secondHost.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+	assert.equal(hTab.restoreHydrating, true);
+	secondHost.noteTabNavigated(hTab.tabId);
+	assert.equal(hTab.restoreHydrating, false);
+	secondHost.noteTabNavigated(eTab.tabId);
+	assert.equal(eTab.restorePending, false);
+	assert.equal(eTab.restoreRow, undefined);
+});
+
+test("lazy restore: closeTab/closeTabs remember dormant URLs for reopenClosed and promote dormant successors cleanly", async () => {
+	const { registry, restoreCalls, loadCalls } = makeTrackedRestoreRegistry();
+	const { host } = makeHost({ registry });
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://one.example/", title: "One" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://two.example/", title: "Two" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://three.example/", title: "Three" }],
+			activeIndex: 0,
+		},
+	]);
+	const [tab1, tab2, tab3] = registry.list();
+
+	// 1. Closing a dormant active tab while UNPRESENTED remembers its URL and
+	//    promotes tab2 WITHOUT waking tab2.
+	host.closeTab(tab3.tabId);
+	assert.equal(registry.activeTab?.tabId, tab2.tabId);
+	assert.equal(
+		tab2.restorePending,
+		true,
+		"unpresented successor stays dormant",
+	);
+	assert.equal(restoreCalls.length, 0);
+
+	// 2. Cmd+Shift+T (reopenClosed) reopens the closed dormant tab's saved URL.
+	await host.reopenClosed(null);
+	const reopened = registry.activeTab;
+	assert.ok(
+		reopened && reopened.tabId !== tab1.tabId && reopened.tabId !== tab2.tabId,
+	);
+	assert.ok(
+		loadCalls.some(
+			(call) =>
+				call.tabId === reopened.tabId && call.url === "https://three.example/",
+		),
+		"reopenClosed restored the dormant tab's saved URL",
+	);
+
+	// 3. Present surface on reopened tab, then close it -> promotes dormant tab2
+	//    and immediately hydrates ONLY tab2 (leaving tab1 dormant).
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+	assert.equal(restoreCalls.length, 0);
+	host.closeTab(reopened.tabId);
+	await host.whenRestored();
+	assert.equal(registry.activeTab?.tabId, tab2.tabId);
+	assert.deepEqual(
+		restoreCalls.map((call) => call.tabId),
+		[tab2.tabId],
+		"presented successor hydrates immediately",
+	);
+	assert.equal(tab1.restorePending, true, "non-successor tab1 stays dormant");
+
+	// 4. Batch closeTabs over a dormant tab remembers its URL without waking it.
+	host.closeTabs({ mode: "ids", tabIds: [tab1.tabId] });
+	assert.equal(restoreCalls.length, 1, "closing dormant tab never wakes it");
+	await host.reopenClosed(null);
+	assert.ok(
+		loadCalls.some((call) => call.url === "https://one.example/"),
+		"batch-closed dormant tab can be reopened",
+	);
+});
+
+test("lazy restore: PR #2818 invariant — backgroundThrottling is never set to true across dormant restore, presentation, switching, and hiding", async () => {
+	const { BackgroundThrottleKeeper } = mod;
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+		idleGraceMs: 45,
+		wakePulseTimeoutMs: 40,
+	});
+	const views = new Map();
+	let nextWcId = 9800;
 	const restoreCalls = [];
 	const registry = new TabRegistry(
-		(_options, tabId) => {
-			const view = new FakeView(tabId);
-			view.webContents.navigationHistory.restore = (options) => {
-				const url = options.entries[options.index ?? 0]?.url;
+		(createOptions, tabId) => {
+			const view = new FakeView(nextWcId++);
+			view.webContents.navigationHistory.restore = (args) => {
+				const url = args.entries[args.index ?? 0]?.url;
 				restoreCalls.push({ tabId, url });
-				// ONE drained row's load settles inside its wait: a healthy tab must NOT
-				// be flagged (round 1, F1's other half - the mark is for quiet deaths,
-				// not for stragglers in general).
-				return url?.endsWith("/restore/4")
-					? Promise.resolve()
-					: new Promise(() => {});
+				view.webContents.url = url ?? "about:blank";
+				view.webContents.emit("did-navigate", {}, view.webContents.url);
+				return Promise.resolve();
+			};
+			keeper.attach(view.webContents, {
+				eligible: !createOptions.restored && createOptions.owner === "agent",
+			});
+			keeper.setPresented(view.webContents, false);
+			views.set(tabId, view);
+			return view;
+		},
+		(tabId) => {
+			const view = views.get(tabId);
+			if (view) keeper.forget(view.webContents);
+		},
+		() => {},
+		undefined,
+		(view, presented) => {
+			keeper.setPresented(view.webContents, presented);
+			return presented;
+		},
+	);
+	const { host } = makeHost({ registry, liveness: keeper });
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://okta-app.example/", title: "Okta App" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://steam-video.example/", title: "Video" }],
+			activeIndex: 0,
+		},
+	]);
+	const [tabA, tabB] = registry.list();
+	assert.equal(restoreCalls.length, 0);
+
+	// Present tabA, switch to tabB, hide surface: throttling is NEVER turned on.
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+	await host.whenRestored();
+	assert.deepEqual(
+		restoreCalls.map((c) => c.tabId),
+		[tabA.tabId],
+	);
+	registry.activate(tabB.tabId);
+	await host.whenRestored();
+	host.setContentRect(null);
+
+	for (const record of [tabA, tabB]) {
+		assert.equal(
+			record.view.webContents.throttlingCalls.includes(true),
+			false,
+			`tab ${record.tabId} must never receive setBackgroundThrottling(true)`,
+		);
+	}
+});
+
+test("lazy restore: registry.destroyAll() on a presented surface never promotes or hydrates dormant tabs during teardown", async () => {
+	const restoreCalls = [];
+	const loadCalls = [];
+	const presentedCalls = [];
+	const removedIds = [];
+	let nextWcId = 9900;
+	const registry = new TabRegistry(
+		(_options, tabId) => {
+			const view = new FakeView(nextWcId++);
+			const origLoad = view.webContents.loadURL.bind(view.webContents);
+			view.webContents.loadURL = (url) => {
+				loadCalls.push({ tabId, url });
+				return origLoad(url);
+			};
+			view.webContents.navigationHistory.restore = (args) => {
+				const url = args.entries[args.index ?? 0]?.url;
+				restoreCalls.push({ tabId, url });
+				view.webContents.url = url ?? "about:blank";
+				view.webContents.emit("did-navigate", {}, view.webContents.url);
+				return Promise.resolve();
 			};
 			return view;
 		},
+		(tabId) => {
+			removedIds.push(tabId);
+		},
 		() => {},
-		() => {},
+		undefined,
+		(view, presented) => {
+			presentedCalls.push({ wcId: view.webContents.id, presented });
+			return presented;
+		},
 	);
-	const { host } = makeHost({ registry, log: () => {} });
-	const recorded = Array.from({ length: 6 }, (_, i) => ({
-		owner: "user",
-		active: i === 0,
-		entries: [{ url: `https://example.com/restore/${i}`, title: "slow" }],
-		activeIndex: 0,
-	}));
+	const { host } = makeHost({ registry });
+	host.restoreTabs([
+		{
+			owner: "user",
+			active: true,
+			entries: [{ url: "https://t0.test/", title: "T0" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://t1.test/", title: "T1" }],
+			activeIndex: 0,
+		},
+		{
+			owner: "user",
+			active: false,
+			entries: [{ url: "https://t2.test/", title: "T2" }],
+			activeIndex: 0,
+		},
+	]);
+	const [t0, t1, t2] = registry.list();
 
-	host.restoreTabs(recorded);
-	await new Promise((resolve) => setImmediate(resolve));
-	t.mock.timers.tick(RESTORE_TAB_TIMEOUT_MS);
-	await new Promise((resolve) => setImmediate(resolve));
+	// Present surface so only t0 hydrates while t1 and t2 remain dormant.
+	host.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+	await host.whenRestored();
+	assert.deepEqual(
+		restoreCalls.map((call) => call.tabId),
+		[t0.tabId],
+	);
+	assert.equal(t1.restorePending, true);
+	assert.equal(t2.restorePending, true);
+
+	// Teardown (host stop / app quit / rollback) while still presented must NOT
+	// promote or hydrate t1 or t2 before destroying them.
+	presentedCalls.length = 0;
+	registry.destroyAll();
 	await host.whenRestored();
 
 	assert.deepEqual(
-		restoreCalls.map((call) => call.url).sort(),
-		recorded.map((row) => row.entries[0].url).sort(),
-		"every queued tab's restore was started through the history API, first wave and drain alike",
+		restoreCalls.map((call) => call.tabId),
+		[t0.tabId],
+		"destroyAll must never wake dormant tabs t1 or t2",
 	);
-	const counts = new Map();
-	for (const call of restoreCalls) {
-		counts.set(call.tabId, (counts.get(call.tabId) ?? 0) + 1);
-	}
-	assert.equal(counts.size, recorded.length, "one start per tab");
-	assert.ok(
-		[...counts.values()].every((count) => count === 1),
-		"and no tab started twice",
-	);
-
-	// ROUND 1, F1: the drained rows carry the same bounded wait as the first wave —
-	// the ones that never answer are marked, the one that answered is not.
-	t.mock.timers.tick(RESTORE_TAB_TIMEOUT_MS);
-	await new Promise((resolve) => setImmediate(resolve));
-	const healthy = restoreCalls.find((call) => call.url.endsWith("/restore/4"));
-	assert.ok(healthy, "the healthy drained row was started");
+	assert.equal(loadCalls.length, 0);
 	assert.equal(
-		host.failedTabIds().size,
-		recorded.length - 1,
-		"every hung row reached a terminal state; the one that answered did not",
-	);
-	assert.equal(
-		host.failedTabIds().has(healthy.tabId),
+		presentedCalls.some((call) => call.presented === true),
 		false,
-		"a drained tab whose load settles inside its wait is not marked Failed",
+		"destroyAll must never present any dormant tab during teardown",
 	);
+	assert.equal(registry.count(), 0);
+	assert.equal(registry.activeTab, null);
+	assert.deepEqual(removedIds, [t0.tabId, t1.tabId, t2.tabId]);
 });
 
 // ---- who is asking travels as an id and nothing else (D2) -------------------

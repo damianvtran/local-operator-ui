@@ -3,6 +3,8 @@ import { BrowserHostError } from "../errors";
 import {
 	MAX_AGENT_TABS,
 	type TabRecord,
+	recordDisplayTitle,
+	recordDisplayUrl,
 	redactToken,
 	surfaceToken,
 } from "../registry";
@@ -468,11 +470,10 @@ export async function tabs(
 	const entries = ctx.registry.list().map((record) => {
 		const token = surfaceToken(record);
 		const mine = !!token && ctx.registry.mayDrive(record, sessionId);
-		const page = pageOf(record.view);
 		return {
 			tab: mine ? (token as string) : token ? redactToken(token) : "",
-			url: page.url,
-			title: page.title,
+			url: recordDisplayUrl(record),
+			title: recordDisplayTitle(record),
 			lastUsedAt: record.lastUsedAt,
 			createdAt: record.createdAt,
 			// Additive fields the tool ignores today; they are what PR 2's copy

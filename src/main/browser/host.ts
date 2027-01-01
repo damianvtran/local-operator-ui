@@ -53,8 +53,6 @@ import {
 } from "./history-store";
 import {
 	armInternalNavigation,
-	displayTitleFor,
-	displayUrlFor,
 	internalDocumentUrl,
 	internalPageOf,
 } from "./internal-pages";
@@ -73,7 +71,13 @@ import { presenceTexts } from "./presence/labels";
 import { PRESENCE_PAGE_CONFIG } from "./presence/page-config";
 import { COMMAND_TIMEOUTS_S, type Method, PROTO_VERSION } from "./protocol";
 import type { ContentRect, TabRecord } from "./registry";
-import { redactToken, surfaceToken } from "./registry";
+import {
+	recordDisplayTitle,
+	recordDisplayUrl,
+	redactToken,
+	restoreEntryIndex,
+	surfaceToken,
+} from "./registry";
 import type { PersistedTab } from "./session-store";
 import { permittedScheme } from "./settle";
 import { TabAudioTracker } from "./tab-audio";
@@ -422,42 +426,15 @@ const TAB_SCOPED: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * How many restored tabs load at once.
- *
- * Four because a restore is a burst of REAL page loads competing with whatever the
- * user is already doing in the app, and because the tabs are already allocated:
- * this number bounds concurrency, not the size of the restore (review R5 asked for
- * bounded concurrency, not for a queue nobody waits on).
- *
- * Exported for the tests, deliberately: a suite that hard-coded the number would
- * stop testing the concurrency the day it moves (`browser-host.test.mjs` reads it
- * to derive how many tabs a budget expiry should leave queued).
- */
-export const RESTORE_CONCURRENCY = 4;
-
-/**
- * How long ONE restored tab may hold up the hydration pass.
+ * How long ONE lazily hydrated restored tab may take to settle before the
+ * restore timeout records a quiet-death load failure.
  *
  * A restored URL is a fresh navigation (design 7.3), so `history.restore()` on a
  * page that never answers is a wait with no bound of its own. Ten seconds is past
- * any slow-but-working origin and short enough that the pass always finishes.
- * Exported for the tests (see `RESTORE_CONCURRENCY`).
+ * any slow-but-working origin and short enough that a presented dead tab reaches
+ * a terminal Failed mark promptly. Exported for the tests.
  */
 export const RESTORE_TAB_TIMEOUT_MS = 10_000;
-
-/**
- * How long the WHOLE hydration pass may hold the host's attention.
- *
- * Per-tab timeouts compose badly: twenty tabs at four at a time and ten seconds
- * each is fifty seconds of a startup nobody asked for. This is the outer bound, and
- * when it expires the pass stops WAITING rather than stops working — the remaining
- * tabs keep loading and the host is already serving (review R5: one hung page must
- * not withhold the browser host). THE SENTENCE IS MADE TRUE BY THE DRAIN at the end
- * of `hydrateRestored` (2026-09-29): before it, the queued tabs got no load at all
- * and sat `about:blank` forever (RC2b).
- * Exported for the tests (see `RESTORE_CONCURRENCY`).
- */
-export const RESTORE_BUDGET_MS = 8_000;
 
 /**
  * Resolve with `work`, or reject once `ms` has passed.
@@ -727,6 +704,9 @@ export class BrowserHost implements BrowserActionContext {
 	/** A provisional navigation can still report the old committed URL. Retire
 	 * that presentation as soon as the load starts, even if it later fails. */
 	browserNavigationStarted(tabId: number): void {
+		if (this.pendingRestores.has(tabId)) {
+			this.cancelPendingRestore(tabId, { clearRow: true });
+		}
 		if (this.registry.activeTab?.tabId === tabId) this.presentationStamp = "";
 		this.invalidateBrowserHandoff(tabId);
 	}
@@ -902,10 +882,24 @@ export class BrowserHost implements BrowserActionContext {
 	private readonly transientCdpDepth = new Map<number, number>();
 
 	/**
-	 * The background hydration pass, so a caller can wait for it without the host
-	 * ever making anyone wait for it. See `restoreTabs`.
+	 * The empty-restore blank-tab bootstrap promise, so `whenRestored()` can
+	 * wait for it alongside any triggered lazy hydrations. See `restoreTabs`.
 	 */
 	private hydration: Promise<void> = Promise.resolve();
+
+	/**
+	 * Dormant restored tabs waiting for first presentation (or an explicit
+	 * reload, history traversal, or hand-over) before calling
+	 * `navigationHistory.restore()`. Keyed by `tabId` and removed synchronously
+	 * on hydration, cancellation, or tab removal.
+	 */
+	private readonly pendingRestores = new Map<number, PersistedTab>();
+
+	/**
+	 * In-flight lazy hydrations, tracked so `whenRestored()` awaits every
+	 * triggered hydration without blocking on tabs that remain dormant.
+	 */
+	private readonly activeHydrations = new Set<Promise<void>>();
 
 	constructor(options: BrowserHostOptions) {
 		this.registry = options.registry;
@@ -1020,6 +1014,17 @@ export class BrowserHost implements BrowserActionContext {
 		this.registry.onEpoch((tabId) =>
 			this.presenceController.documentChanged(tabId),
 		);
+		// Hydrate dormant restored tabs lazily on first presentation rather than
+		// eagerly on startup, keeping unpresented tabs at 0% CPU while leaving
+		// `backgroundThrottling: false` intact for live pages. Do NOT hook
+		// `onEpoch` to cancel pending restores: `handOver` bumps the epoch before
+		// hydrating the handed tab.
+		this.registry.onPresented((tabId) => {
+			this.hydrateIfPending(tabId);
+		});
+		this.registry.onTabRemoved((tabId) => {
+			this.pendingRestores.delete(tabId);
+		});
 		this.forgetSiteData = options.forgetSiteData;
 		this.approvalsCard = options.approvalsCard;
 		this.passkeyNotice = options.passkeyNotice;
@@ -1791,6 +1796,21 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	/**
+	 * Called from `did-navigate` once a top-level document commits on `tabId`.
+	 * Cancels any deferred restore that was superseded before presentation and
+	 * clears `restoreHydrating` so projections switch to live `webContents`
+	 * metadata.
+	 */
+	noteTabNavigated(tabId: number): void {
+		if (this.pendingRestores.has(tabId)) {
+			this.cancelPendingRestore(tabId, { clearRow: true });
+			return;
+		}
+		const record = this.registry.get(tabId);
+		if (record) record.restoreHydrating = false;
+	}
+
+	/**
 	 * The pending destination of the ACTIVE tab, or null.
 	 *
 	 * SELF-CLEARING: the note only means something while the tab is still on its
@@ -1903,8 +1923,27 @@ export class BrowserHost implements BrowserActionContext {
 		const navigation = active?.view.webContents.navigationHistory;
 		const presentation = this.browserPresentation();
 		// Read once: the projection's `url` and the pending-URL note below are two
-		// statements about the same committed document.
-		const activeUrl = active ? displayUrlFor(active.view.webContents) : "";
+		// statements about the same committed (or deferred-restore) document.
+		const activeUrl = active ? recordDisplayUrl(active) : "";
+		const liveCanGoBack = navigation ? navigation.canGoBack() : false;
+		const liveCanGoForward = navigation ? navigation.canGoForward() : false;
+		const useDeferredNav =
+			!!active?.restoreRow &&
+			(active.restorePending === true ||
+				(active.restoreHydrating === true &&
+					!liveCanGoBack &&
+					!liveCanGoForward));
+		const deferredIndex =
+			useDeferredNav && active.restoreRow
+				? restoreEntryIndex(active.restoreRow)
+				: -1;
+		const canGoBack =
+			useDeferredNav && active.restoreRow ? deferredIndex > 0 : liveCanGoBack;
+		const canGoForward =
+			useDeferredNav && active.restoreRow
+				? deferredIndex >= 0 &&
+					deferredIndex < active.restoreRow.entries.length - 1
+				: liveCanGoForward;
 		// Audio tracking is pruned against the live set on every projection:
 		// the projection is the one enumeration of live tabs main already
 		// makes on each change, so a closed tab's listener cannot outlive it.
@@ -2055,11 +2094,11 @@ export class BrowserHost implements BrowserActionContext {
 			title: active
 				? internalPageOf(active.view.webContents)
 					? t("ui.browser.extensions.page_title")
-					: this.titleForChrome(displayTitleFor(active.view.webContents))
+					: this.titleForChrome(recordDisplayTitle(active))
 				: "",
 			loading: active ? active.view.webContents.isLoading() : false,
-			canGoBack: navigation ? navigation.canGoBack() : false,
-			canGoForward: navigation ? navigation.canGoForward() : false,
+			canGoBack,
+			canGoForward,
 			// WHY the page area is empty, when it is. Null on a healthy tab, so the
 			// chrome's failure panel is driven by a fact rather than by "the page looks
 			// blank", which is also what a slow load and an empty document look like.
@@ -2386,7 +2425,7 @@ export class BrowserHost implements BrowserActionContext {
 				this.onChanged();
 				return { status: "completed", action, tabId };
 			}
-			url = record.view.webContents.getURL();
+			url = recordDisplayUrl(record);
 			if (
 				action === "duplicate" &&
 				url !== "about:blank" &&
@@ -2402,8 +2441,9 @@ export class BrowserHost implements BrowserActionContext {
 					},
 				};
 
-			if (action === "reload") record.view.webContents.reload();
-			else {
+			if (action === "reload") {
+				if (!this.hydrateIfPending(tabId)) record.view.webContents.reload();
+			} else {
 				// One initial load on the exact newly-created record, not a redundant
 				// blank load followed by a target load. Publish its identity before any
 				// await so a failed load can be reported without deleting/losing the tab.
@@ -2524,7 +2564,7 @@ export class BrowserHost implements BrowserActionContext {
 	private rememberClosed(tabId: number): void {
 		const record = this.registry.get(tabId);
 		if (!record || record.owner !== "user" || record.handedTo !== null) return;
-		const url = record.view.webContents.getURL();
+		const url = recordDisplayUrl(record);
 		try {
 			if (!permittedScheme(new URL(url))) return;
 		} catch {
@@ -2586,6 +2626,7 @@ export class BrowserHost implements BrowserActionContext {
 			this.invalidateBrowserHandoff();
 		else this.invalidateBrowserHandoff(tabId);
 		this.rememberClosed(tabId);
+		this.pendingRestores.delete(tabId);
 		this.dropReceipt(tabId);
 		this.loadFailures.delete(tabId);
 		this.pendingUrls.delete(tabId);
@@ -2630,6 +2671,7 @@ export class BrowserHost implements BrowserActionContext {
 			this.invalidateBrowserHandoff();
 		for (const tabId of tabIds) {
 			this.rememberClosed(tabId);
+			this.pendingRestores.delete(tabId);
 			// Per tab, before the batch drops them: a pending receipt and a last load
 			// failure are keyed by tab id, and both are stale the moment the tab is gone.
 			this.dropReceipt(tabId);
@@ -2677,30 +2719,19 @@ export class BrowserHost implements BrowserActionContext {
 	 * Chromium managed to load, which is a blank tab rather than a broken one, and
 	 * blocking startup on a page that will not load is exactly what 7.2 forbids.
 	 *
-	 * TWO PHASES, because they have different clocks (review round 1, R5).
+	 * TWO PHASES, because they have different clocks:
 	 *
-	 * 1. **Allocate, synchronously.** Every view, every tab id and the active tab are
-	 *    settled before this method returns, off a list `readSession` has already
-	 *    validated and bounded (`MAX_RESTORED_TABS`). So the strip is correct on the
-	 *    first paint and the host can serve — an agent's `open`, the chrome's `state`
-	 *    read — while the pages are still loading.
-	 * 2. **Hydrate, in the background.** `history.restore()` per tab, four at a
-	 *    time, each with its own timeout, all under one overall budget (no eager
-	 *    `cdp.attach()`, since restored tabs are user-owned). A page that never
-	 *    answers delays nothing outside its own tab, and the pass never withholds
-	 *    a host that is already usable.
-	 *
-	 * WHY NOT `Promise.all` AND `await`, which is what this was: it created one view
-	 * per entry with no concurrency bound and awaited every one of them before RPC
-	 * started, so a file with 256 valid rows produced 256 views and one hung page
-	 * withheld the browser host entirely. The `catch` around it bounded nothing at
-	 * all about the pending case.
-	 *
-	 * Allocating synchronously is also what keeps rule 3 true: the active tab is
-	 * set from the recorded flag before any page has loaded, rather than when the
-	 * last tab happens to finish — which was a tab activation arriving after the
-	 * user had already started working, taking their place for no reason they
-	 * could see.
+	 * 1. **Allocate, synchronously.** Every view, every tab id, its deferred
+	 *    metadata (`restoreRow`, `restorePending`), seeded origin favicon, and
+	 *    the active tab are settled before this method returns, off a list
+	 *    `readSession` has already validated and bounded (`MAX_RESTORED_TABS`).
+	 *    Every restored view stays dormant on `about:blank` until presented.
+	 * 2. **Hydrate, lazily on first presentation.** Unpresented tabs never start
+	 *    network loads, JavaScript timers, or video decoders while the Browser
+	 *    panel is closed or while the user stays on another tab. When a tab is
+	 *    first presented (or explicitly reloaded, traversed via history, or handed
+	 *    over to an agent), `hydrateIfPending` runs `history.restore()` under
+	 *    `RESTORE_TAB_TIMEOUT_MS`.
 	 */
 	restoreTabs(tabs: PersistedTab[]): Record<string, unknown> {
 		if (!tabs.length) {
@@ -2709,54 +2740,99 @@ export class BrowserHost implements BrowserActionContext {
 			this.hydration = this.newTab().then(() => undefined);
 			return this.chromeState();
 		}
-		// Phase 1: allocate. `restored: true` is what makes the owner `user` and the
-		// nonce null, in the registry, for every restored tab regardless of what the
-		// file said. The recorded row travels WITH the record (`restoreRow`) because
-		// the change capture below runs before any page has committed: without it that
-		// capture is empty by construction and overwrites the very file this restore
-		// is reading (review round 2, B2 — see `captureTabs`).
+		// Phase 1: allocate dormant views with `activate: false` so an already-
+		// presented browser surface never transiently activates or hydrates
+		// intermediate rows while iterating. `restored: true` makes every tab
+		// user-owned with no nonce regardless of what `session.json` said, and
+		// `restoreRow` preserves full URL/title/stack/quit-capture fidelity while
+		// the underlying view stays at `about:blank`.
 		const created = tabs.map((recorded) => ({
 			tabId: this.registry.create({
 				owner: "user",
 				restored: true,
+				restorePending: true,
 				restoreRow: recorded,
+				activate: false,
 			}).tabId,
 			recorded,
 		}));
-		// Seed restored tabs from the persistent origin favicon cache before the
-		// first chrome projection so known sites paint icons on Frame 1.
+		// Seed restored tabs from the persistent origin favicon cache and register
+		// every pending restore BEFORE activating `wanted`, so an already-presented
+		// surface immediately hydrates `wanted` with its icon ready on Frame 1.
 		for (const entry of created) {
+			const index = restoreEntryIndex(entry.recorded);
 			const activeUrl =
-				entry.recorded.entries[entry.recorded.activeIndex]?.url ?? "";
+				index >= 0 ? (entry.recorded.entries[index]?.url ?? "") : "";
 			if (activeUrl) {
 				this.tabFavicons.seedFromOriginCache(entry.tabId, activeUrl);
 			}
+			this.pendingRestores.set(entry.tabId, entry.recorded);
 		}
+		this.hydration = Promise.resolve();
 		const wanted =
 			created.find((entry) => entry.recorded.active)?.tabId ??
 			created.at(-1)?.tabId;
 		if (wanted !== undefined) this.registry.activate(wanted);
 		this.onChanged();
-		// Phase 2: hydrate, unawaited. The registry's records stay in `created` order,
-		// which is the file's order, so the strip does not shuffle as pages land.
-		this.hydration = this.hydrateRestored(created);
 		return this.chromeState();
 	}
 
-	/** Wait for the background hydration pass. For tests and the proof run, which
-	 * want the tabs to have finished loading; nothing on a user's path calls it. */
+	/** Wait for the empty-restore bootstrap and any lazily triggered hydrations
+	 * currently in flight. Does not wake still-dormant tabs. */
 	whenRestored(): Promise<void> {
-		return this.hydration;
+		return Promise.allSettled([this.hydration, ...this.activeHydrations]).then(
+			() => undefined,
+		);
 	}
 
 	/**
-	 * Start ONE restored tab's load, without waiting for it.
-	 *
-	 * The one spelling of "how a restored tab gets its page back", shared by
-	 * `hydrateOne` (which awaits the promise under the per-tab timeout) and the
-	 * budget drain at the end of the pass (which only STARTS it). `null` when the
-	 * tab or its view is already gone — the user can close a tab while the pass is
-	 * still running, and the drain iterates a queue collected across awaits.
+	 * Trigger lazy hydration for a dormant restored tab if it is still pending.
+	 * Deletes from `pendingRestores` synchronously first so re-entrant layout
+	 * passes or repeated clicks can never hydrate the same tab twice.
+	 */
+	private hydrateIfPending(tabId: number): boolean {
+		const recorded = this.pendingRestores.get(tabId);
+		if (!recorded) return false;
+		this.pendingRestores.delete(tabId);
+		const record = this.registry.get(tabId);
+		if (!record || record.view.webContents.isDestroyed()) return false;
+		record.restorePending = false;
+		record.restoreHydrating = true;
+		const task = this.restoreUnderTimeout(tabId, recorded)
+			.catch((error: unknown) => {
+				this.log(
+					`[browser] could not start the restore of tab ${tabId}: ${String(error)}`,
+				);
+			})
+			.finally(() => {
+				this.activeHydrations.delete(task);
+			});
+		this.activeHydrations.add(task);
+		return true;
+	}
+
+	/**
+	 * Cancel a dormant (or hydrating) restore when an explicit user/page
+	 * navigation supersedes it, optionally clearing `restoreRow` so stale
+	 * session metadata is no longer projected or captured.
+	 */
+	private cancelPendingRestore(
+		tabId: number,
+		options?: { clearRow?: boolean },
+	): void {
+		this.pendingRestores.delete(tabId);
+		const record = this.registry.get(tabId);
+		if (!record) return;
+		record.restorePending = false;
+		record.restoreHydrating = false;
+		if (options?.clearRow) {
+			record.restoreRow = undefined;
+		}
+	}
+
+	/**
+	 * Start ONE restored tab's load, without waiting for it. `null` when the tab
+	 * or its view is already gone.
 	 */
 	private startRestore(
 		tabId: number,
@@ -2767,11 +2843,12 @@ export class BrowserHost implements BrowserActionContext {
 		const contents = record.view.webContents;
 		if (contents.isDestroyed()) return null;
 		const history = contents.navigationHistory;
-		const entry = recorded.entries[recorded.activeIndex];
-		return history?.restore
+		const index = restoreEntryIndex(recorded);
+		const entry = index >= 0 ? recorded.entries[index] : undefined;
+		return history?.restore && index >= 0
 			? history.restore({
 					entries: recorded.entries,
-					index: recorded.activeIndex,
+					index,
 				})
 			: // The honest degradation (see `NavigationHistoryLike`): a view with no
 				// history API still gets put back on the page it was showing, without
@@ -2782,88 +2859,8 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	/**
-	 * Apply each restored tab's navigation history, bounded.
-	 *
-	 * `Promise.allSettled` rather than `Promise.all`: the two steps below already turn
-	 * a failure into a log line, and a rejection here would be an unhandled rejection
-	 * on a promise only a test awaits.
-	 *
-	 * THE BUDGET STOPS THE PASS WAITING, NEVER THE WORK (2026-09-29, RC2b). When the
-	 * deadline expires the workers stop TAKING tabs, and whatever is still queued is
-	 * drained below: each remaining tab's load is STARTED, unawaited, so nothing is
-	 * left `about:blank` forever. Before the drain, the deadline check ran AFTER the
-	 * shift and silently dropped the tab it had just taken, and every other queued
-	 * tab got no load at all while the log claimed "they keep loading in the
-	 * background" (the field: up to 14 blank tabs from one launch). The constants
-	 * above are deliberately unchanged — one hung page must not withhold the host,
-	 * so what changed is only what happens AFTER the budget, not the budget.
-	 */
-	private async hydrateRestored(
-		created: Array<{ tabId: number; recorded: PersistedTab }>,
-	): Promise<void> {
-		const deadline = Date.now() + RESTORE_BUDGET_MS;
-		const queue = [...created];
-		let reported = false;
-		const worker = async (): Promise<void> => {
-			for (;;) {
-				if (Date.now() >= deadline) {
-					// Said once per pass, not once per worker: four copies of one line says
-					// nothing the first does not, and this log is read by a support session.
-					// The check runs BEFORE the shift, so the count is exactly the set the
-					// drain below will start — no tab is taken and dropped on the floor.
-					if (queue.length > 0 && !reported) {
-						reported = true;
-						this.log(
-							`[browser] the ${RESTORE_BUDGET_MS}ms restore budget expired with ${queue.length} tab(s) still queued; they start loading in the background`,
-						);
-					}
-					return;
-				}
-				const next = queue.shift();
-				if (!next) return;
-				await this.hydrateOne(next.tabId, next.recorded);
-			}
-		};
-		await Promise.allSettled(
-			Array.from(
-				{ length: Math.min(RESTORE_CONCURRENCY, created.length) },
-				worker,
-			),
-		);
-		// THE DRAIN. Every load the budget left queued gets STARTED here and none of
-		// it is awaited: a straggler loads or fails visibly (a refusal reaches the
-		// ordinary `did-fail-load` wiring) instead of sitting blank, and a failure to
-		// even start is a log line rather than an unhandled rejection.
-		//
-		// THE BOUNDED WAIT IS PART OF THE DRAIN (round-1: m-1 = Q-1 = U1 = D3). It
-		// used to start the load and never look at it again, so a drained server that
-		// accepts and never answers spun forever OUTSIDE `Close N failed tabs` - one
-		// launch left a spinner tail only later launches would clear. The same step
-		// the awaited wave runs (`restoreUnderTimeout`) is started here unawaited, so
-		// a drained quiet death earns the same Failed mark within
-		// `RESTORE_TAB_TIMEOUT_MS` of its start: one launch, one honest close set.
-		for (const next of queue) {
-			void this.restoreUnderTimeout(next.tabId, next.recorded).catch(
-				(error: unknown) => {
-					this.log(
-						`[browser] could not start the restore of tab ${next.tabId}: ${String(error)}`,
-					);
-				},
-			);
-		}
-	}
-
-	/**
 	 * The bounded half of ONE restore: start the load, wait
 	 * `RESTORE_TAB_TIMEOUT_MS`, and record a no-commit death as a load failure.
-	 *
-	 * Shared by the awaited first wave (`hydrateOne`) and the post-budget drain,
-	 * because the failure mode does not care whether anyone awaits it: a server
-	 * that accepts and never answers produces no `did-fail-load` and no commit,
-	 * so THIS timer is the only thing that can turn it into the strip's Failed
-	 * chip and the counted close. The drain ran a private half of this step until
-	 * round 1 (m-1 = Q-1 = U1 = D3), which is how stragglers spun outside the
-	 * close set.
 	 *
 	 * WHETHER THIS HYDRATION'S NAVIGATION COMMITTED A DOCUMENT, read from the
 	 * event rather than from a property, because neither of the two obvious
@@ -2885,6 +2882,7 @@ export class BrowserHost implements BrowserActionContext {
 		let committed = false;
 		const onCommitted = (): void => {
 			committed = true;
+			record.restoreHydrating = false;
 		};
 		contents.on("did-navigate", onCommitted);
 		try {
@@ -2928,7 +2926,15 @@ export class BrowserHost implements BrowserActionContext {
 				this.registry.get(tabId) &&
 				!contents.isDestroyed()
 			) {
-				const entry = recorded.entries[recorded.activeIndex];
+				const entryIndex = restoreEntryIndex(recorded);
+				const entry =
+					entryIndex >= 0 ? recorded.entries[entryIndex] : undefined;
+				// Clear `restoreHydrating` BEFORE `recordLoadFailure` broadcasts
+				// `onChanged()` so the emitted failure projection and subsequent reads
+				// see identical post-hydration state.
+				if (this.registry.get(tabId) === record) {
+					record.restoreHydrating = false;
+				}
 				// `ERR_FAILED` is Chromium's generic refusal and the parenthetical is
 				// the part a bug report needs: the panel shows the description verbatim
 				// in machine voice (`browser-load-failure.tsx`), and its sentence for
@@ -2943,24 +2949,11 @@ export class BrowserHost implements BrowserActionContext {
 				);
 			}
 		} finally {
+			record.restoreHydrating = false;
 			if (!contents.isDestroyed()) {
 				contents.removeListener("did-navigate", onCommitted);
 			}
 		}
-	}
-
-	/** One tab's half of the pass: restore its history stack. Restored tabs are
-	 * user-owned and stay unattached to CDP until handed over and driven. */
-	private async hydrateOne(
-		tabId: number,
-		recorded: PersistedTab,
-	): Promise<void> {
-		// The user can close a restored tab while its page is still loading, and the
-		// `destroyed` path may already have taken it: a hydration step that ran anyway
-		// would drive a released `webContents`.
-		const record = this.registry.get(tabId);
-		if (!record) return;
-		await this.restoreUnderTimeout(tabId, recorded);
 	}
 
 	private browserHandoffIdentity(tabId: number) {
@@ -3228,6 +3221,7 @@ export class BrowserHost implements BrowserActionContext {
 				tabId: record.tabId,
 				sessionId: record.sessionId,
 				webContents: record.view.webContents,
+				restorePending: record.restorePending === true,
 				restoreRow: record.restoreRow ?? null,
 			})),
 			activeTabId,
@@ -3342,6 +3336,7 @@ export class BrowserHost implements BrowserActionContext {
 					"owner_refused",
 					"the browser's own pages open only in your own tabs",
 				);
+			this.cancelPendingRestore(record.tabId, { clearRow: true });
 			const contents = record.view.webContents;
 			const current = internalPageOf(contents);
 			const navigation = contents.navigationHistory;
@@ -3391,6 +3386,7 @@ export class BrowserHost implements BrowserActionContext {
 					"nav_failed",
 					"only pages of an installed, turned-on extension can open here",
 				);
+			this.cancelPendingRestore(record.tabId, { clearRow: true });
 			await record.view.webContents.loadURL(new URL(rawUrl).href);
 			this.onChanged();
 			return this.chromeState();
@@ -3407,6 +3403,7 @@ export class BrowserHost implements BrowserActionContext {
 				"only http:// and https:// can be opened",
 			);
 		}
+		this.cancelPendingRestore(record.tabId, { clearRow: true });
 		await record.view.webContents.loadURL(url.href);
 		this.onChanged();
 		return this.chromeState();
@@ -3427,6 +3424,7 @@ export class BrowserHost implements BrowserActionContext {
 		const record = this.registry.activeTab;
 		if (!record)
 			throw new BrowserHostError("tab_closed", "no browser tab is open");
+		this.cancelPendingRestore(record.tabId, { clearRow: true });
 		await record.view.webContents.loadURL("about:blank");
 		this.onChanged();
 		return this.chromeState();
@@ -3460,7 +3458,11 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	reloadActive(hard = false): Record<string, unknown> {
-		const contents = this.registry.activeTab?.view.webContents;
+		const active = this.registry.activeTab;
+		if (active && this.hydrateIfPending(active.tabId)) {
+			return this.chromeState();
+		}
+		const contents = active?.view.webContents;
 		// Falls back to a plain reload rather than doing nothing: a hard reload that
 		// silently vanishes is worse than one that keeps the cache (review R10).
 		// The user's own reload keeps an internal page shown (its commit is armed).
@@ -3476,7 +3478,33 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	historyActive(direction: "back" | "forward"): Record<string, unknown> {
-		const contents = this.registry.activeTab?.view.webContents;
+		const active = this.registry.activeTab;
+		if (active && this.pendingRestores.has(active.tabId)) {
+			const recorded = this.pendingRestores.get(active.tabId);
+			if (recorded) {
+				const targetIndex =
+					restoreEntryIndex(recorded) + (direction === "back" ? -1 : 1);
+				if (targetIndex >= 0 && targetIndex < recorded.entries.length) {
+					const updated: PersistedTab = {
+						...recorded,
+						activeIndex: targetIndex,
+					};
+					active.restoreRow = updated;
+					this.pendingRestores.set(active.tabId, updated);
+					const targetUrl = updated.entries[targetIndex]?.url ?? "";
+					if (targetUrl) {
+						// Use `onNavigate` rather than `seedFromOriginCache` so a
+						// cross-origin cache miss clears the prior origin's icon while a
+						// cache hit still seeds synchronously.
+						this.tabFavicons.onNavigate(active.tabId, targetUrl);
+					}
+					this.hydrateIfPending(active.tabId);
+					this.onChanged();
+				}
+			}
+			return this.chromeState();
+		}
+		const contents = active?.view.webContents;
 		const navigation = contents?.navigationHistory;
 		if (contents && navigation) {
 			// The user's own Back/Forward: the one traversal allowed to show an
@@ -3591,6 +3619,7 @@ export class BrowserHost implements BrowserActionContext {
 				record.owner === "agent",
 			);
 			startLogCapture(record.view.webContents.id);
+			this.hydrateIfPending(tabId);
 		}
 		this.onChanged();
 		return this.chromeState();

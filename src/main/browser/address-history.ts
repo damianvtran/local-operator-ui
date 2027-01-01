@@ -48,6 +48,9 @@ export interface AddressHistoryTab {
 	tabId: number;
 	sessionId: string | null;
 	webContents: DriveableWebContents;
+	/** True while a restored tab is still dormant on `about:blank` and has not
+	 * hydrated `restoreRow` into `navigationHistory` yet. */
+	restorePending?: boolean;
 	/** The restore row, used only when no usable live history exists. `pageState`
 	 * is never copied out (see the module note). */
 	restoreRow?: {
@@ -99,6 +102,7 @@ function readStack(tab: AddressHistoryTab): StackWindow | null {
 	if (!contents || contents.isDestroyed()) return null;
 	const history = contents.navigationHistory;
 	if (
+		!tab.restorePending &&
 		history?.getEntryAtIndex &&
 		typeof history.length === "function" &&
 		typeof history.getActiveIndex === "function"
