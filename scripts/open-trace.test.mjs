@@ -1311,13 +1311,54 @@ test("a queued paint write lands in a task of its own when nothing reads it firs
 	paintCache.__resetPaintCache();
 	paintCache.queueWritePaint("bg", { transcript: stateOf([row("b", 12)]) });
 	assert.equal(paintCache.__pendingPaintWrites(), 1);
-	await new Promise((resolve) => setTimeout(resolve, 5));
+	/*
+	 * YIELD UNTIL THE POSTED TASK HAS RUN, bounded: a fixed sleep lost the race
+	 * on a loaded CI shard (Desktop Tests shard 4, `1 !== 0` after 5 ms) and read
+	 * as a queue bug. Each turn around the loop is a macrotask, so the posted
+	 * message lands; the bound still fails a queue that never flushes.
+	 */
+	for (
+		let turn = 0;
+		turn < 200 && paintCache.__pendingPaintWrites() > 0;
+		turn += 1
+	)
+		await new Promise((resolve) => setTimeout(resolve, 1));
 	assert.equal(
 		paintCache.__pendingPaintWrites(),
 		0,
 		"the posted task flushed the queue",
 	);
 	assert.equal(paintCache.readPaint("bg")?.transcript.records[0]?.id, "b");
+});
+
+test("a reset drops queued writes and the next queue still lands in a posted task", async () => {
+	paintCache.__resetPaintCache();
+	paintCache.queueWritePaint("reset-1", {
+		transcript: stateOf([row("a", 4)]),
+	});
+	assert.equal(paintCache.__pendingPaintWrites(), 1);
+	paintCache.__resetPaintCache();
+	assert.equal(paintCache.__pendingPaintWrites(), 0);
+	// The dropped write must not land when its task arrives.
+	assert.equal(paintCache.readPaint("reset-1"), null);
+	// After the reset a new queue posts a task of its own instead of inheriting
+	// the dropped queue's scheduled flag.
+	paintCache.queueWritePaint("reset-2", {
+		transcript: stateOf([row("c", 4)]),
+	});
+	for (
+		let turn = 0;
+		turn < 200 && paintCache.__pendingPaintWrites() > 0;
+		turn += 1
+	)
+		await new Promise((resolve) => setTimeout(resolve, 1));
+	assert.equal(
+		paintCache.__pendingPaintWrites(),
+		0,
+		"the new task flushed reset-2",
+	);
+	assert.equal(paintCache.readPaint("reset-2")?.transcript.records[0]?.id, "c");
+	assert.equal(paintCache.readPaint("reset-1"), null);
 });
 
 test("dropPaint cancels a queued write for the conversation the backend says is gone", () => {

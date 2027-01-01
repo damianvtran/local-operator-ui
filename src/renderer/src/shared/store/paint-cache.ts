@@ -1590,4 +1590,11 @@ export function __resetPaintCache(): void {
 	pendingScroll.clear();
 	misses.clear();
 	pendingWrites.length = 0;
+	/*
+	 * The queue is dropped here, so the flag describing it must not outlive it:
+	 * a task already posted for the dropped queue finds nothing to apply, and the
+	 * next `queueWritePaint` must post its OWN task instead of trusting a flag
+	 * left true by a queue that no longer exists (Desktop Tests shard 4).
+	 */
+	pendingWriteTaskPosted = false;
 }
