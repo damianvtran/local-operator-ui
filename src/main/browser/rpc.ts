@@ -4,7 +4,12 @@ import {
 	type ServerResponse,
 	createServer,
 } from "node:http";
-import { BrowserHostError, errorData } from "./errors";
+import {
+	BrowserHostError,
+	errorData,
+	sanitizeErrorTextForUrls,
+	sanitizeUrlForError,
+} from "./errors";
 import {
 	ERROR_CODES,
 	type ErrorCode,
@@ -173,15 +178,31 @@ function unknownConsoleMethod(
 function errorResponse(id: string, error: unknown): Response {
 	if (error instanceof BrowserHostError) {
 		const known = (ERROR_CODES as readonly string[]).includes(error.code);
+		const rawMessage = known
+			? error.message
+			: `${error.message} (unmapped code: ${error.code})`;
+		// `origin` and `blocked` are already origin-only and are the authority
+		// payload callers read verbatim, so pass them through untouched. A
+		// `data.url` (origin_not_allowed's sign-in path hint) keeps scheme+host+
+		// pathname for `request_access` without echoing auth query/fragment tokens.
+		const rawData = errorData(error);
+		const data = Object.fromEntries(
+			Object.entries(rawData).map(([key, value]) => [
+				key,
+				key === "origin" || key === "blocked" || typeof value !== "string"
+					? value
+					: key === "url"
+						? sanitizeUrlForError(value)
+						: sanitizeErrorTextForUrls(value),
+			]),
+		);
 		return {
 			id,
 			ok: false,
 			error: {
 				code: (known ? error.code : "internal") as ErrorCode,
-				message: known
-					? error.message
-					: `${error.message} (unmapped code: ${error.code})`,
-				data: errorData(error),
+				message: sanitizeErrorTextForUrls(rawMessage),
+				data,
 			},
 		};
 	}
@@ -190,7 +211,9 @@ function errorResponse(id: string, error: unknown): Response {
 		ok: false,
 		error: {
 			code: "internal",
-			message: error instanceof Error ? error.message : String(error),
+			message: sanitizeErrorTextForUrls(
+				error instanceof Error ? error.message : String(error),
+			),
 			data: {},
 		},
 	};
