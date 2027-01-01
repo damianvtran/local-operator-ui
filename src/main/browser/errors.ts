@@ -80,3 +80,27 @@ export function sanitizeErrorTextForUrls(text: string): string {
 		return sanitizeUrlForError(trimmed) + suffix;
 	});
 }
+
+const LOAD_WARNING = /^Failed to load URL: (.*) with error: (ERR_[A-Z0-9_]+)$/s;
+
+/** Electron's DidFinishNavigation emits a Node warning with the raw URL
+ * before did-fail-load. Scrub that warning in place before Node prints it,
+ * including a stack already materialized for --trace-warnings. */
+export function redactNavigationWarning(warning: Error): void {
+	if (warning.name !== "electron") return;
+	const original = warning.message;
+	const match = LOAD_WARNING.exec(original);
+	if (!match) return;
+	const [, raw, code] = match;
+	const url = URL.parse(raw);
+	// Opaque URLs can carry the entire document in their pathname.
+	const safe =
+		url && (url.protocol === "http:" || url.protocol === "https:")
+			? sanitizeUrlForError(raw)
+			: "[URL omitted]";
+	if (raw === safe) return;
+	warning.message = `Failed to load URL: ${safe} with error: ${code}`;
+	if (typeof warning.stack === "string" && warning.stack.includes(original)) {
+		warning.stack = warning.stack.replace(original, () => warning.message);
+	}
+}
