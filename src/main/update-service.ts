@@ -29,6 +29,7 @@ import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
+import * as zlib from "node:zlib";
 import {
 	net,
 	type BrowserWindow,
@@ -156,6 +157,7 @@ import {
 	type UpdateCheckVerdict,
 	isReadableVersion,
 	readPypiReleaseBody,
+	readPypiSimpleIndexStatus,
 	serverChannelVerdict,
 	updateCheckVerdict,
 } from "./update-check-verdict";
@@ -496,6 +498,20 @@ const DEFAULT_DOWNLOAD_STALL_TIMEOUT_MS = 90_000;
  * usefully.
  */
 const PYPI_VERSION_READ_TIMEOUT_MS = 10_000;
+
+/**
+ * Upper bound on compressed and decompressed bytes accepted from any single
+ * PyPI metadata response (`/pypi/local-operator/json`, `<V>/json`, or
+ * `/simple/local-operator/`). Current uncompressed payloads are ~600 KB;
+ * 16 MiB leaves decades of growth headroom while stopping a malformed or
+ * hostile gzip bomb from exhausting main-process memory.
+ */
+const PYPI_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+type PypiDocumentResponse =
+	| { ok: true; body: string }
+	| { ok: false; kind: "http"; statusCode: number }
+	| { ok: false; kind: "transport"; error: Error };
 
 /**
  * The same bound for the npm registry read, which the npx install shape reaches
@@ -2703,6 +2719,13 @@ export class UpdateService {
 	 */
 	private pendingPypiVersion: string | null = null;
 
+	/**
+	 * Byte cap for PyPI metadata responses (compressed and decompressed).
+	 * Kept as an instance property so unit tests can exercise the cap without
+	 * allocating tens of megabytes.
+	 */
+	private pypiMaxResponseBytes = PYPI_MAX_RESPONSE_BYTES;
+
 	/** Path of the artifact this run downloaded, when the updater reported one. */
 	private downloadedArtifactPath: string | null = null;
 
@@ -3832,7 +3855,9 @@ export class UpdateService {
 			const appStatus = await this.checkForUpdates(true, false, "overnight");
 			const appInfo = this.lastUpdateInfo;
 			if (!allowed()) return;
-			const backendRelease = await this.getLatestPypiVersion();
+			const backendRelease = await this.getLatestPypiVersion(
+				selected.backendVersion,
+			);
 			const targets = overnightTargets(
 				appStatus === "current"
 					? null
@@ -9073,22 +9098,51 @@ export class UpdateService {
 	}
 
 	/**
-	 * Get the latest READY version from PyPI: the newest release whose
-	 * platform wheel an installer can actually download, per
-	 * `readPypiReleaseBody`. A version PyPI has named but whose files have
-	 * not finished uploading resolves null — the same answer as an
-	 * unreadable response, because both mean do not offer yet; the next
-	 * scheduled check re-reads. The named-but-not-ready version is kept on
-	 * `pendingPypiVersion` so the manual check can say which state it is
-	 * in. Reading only `info.version` here was the 2026-10-12 race: the
-	 * offer appeared minutes after publication and `lop update` exited 1
-	 * against artifacts that were not on PyPI yet.
-	 * @returns Promise resolving to the latest ready version string or null if unable to fetch
+	 * Fetch one PyPI metadata document over HTTPS using the same
+	 * `Accept-Encoding: gzip, deflate` variant that `lop` (`httpx`), `uv`, and
+	 * `pip` request.
+	 *
+	 * WHY `Accept-Encoding: gzip, deflate`: PyPI sits behind Fastly CDN with
+	 * `Vary: Accept-Encoding`. An uncompressed Node `https.get` frequently hits
+	 * a cold identity cache bucket and observes a newly uploaded release minutes
+	 * before Fastly's `gzip` bucket (which `lop update`, `uv`, and `pip` hit)
+	 * rolls over. Decompression is streamed with an explicit byte cap on both
+	 * wire and inflated bytes so an oversized or malformed payload fails closed
+	 * without OOMing the Electron main process.
 	 */
-	private getLatestPypiVersion(): Promise<string | null> {
+	private fetchPypiDocument(
+		url: string,
+		headers: Record<string, string>,
+		maxBytes: number = this.pypiMaxResponseBytes,
+	): Promise<PypiDocumentResponse> {
 		return new Promise((resolve) => {
-			const url = "https://pypi.org/pypi/local-operator/json";
-			const request = https.get(
+			let settled = false;
+			let decoder: zlib.Gunzip | zlib.Inflate | null = null;
+			let activeRes: { destroy?: () => void } | null = null;
+			let request: ReturnType<typeof https.get> | null = null;
+
+			const finish = (result: PypiDocumentResponse) => {
+				if (settled) return;
+				settled = true;
+				resolve(result);
+			};
+
+			const failTransport = (error: unknown) => {
+				if (settled) return;
+				settled = true;
+				decoder?.destroy();
+				activeRes?.destroy?.();
+				if (request && !request.destroyed) {
+					request.destroy();
+				}
+				resolve({
+					ok: false,
+					kind: "transport",
+					error: error instanceof Error ? error : new Error(String(error)),
+				});
+			};
+
+			request = https.get(
 				url,
 				/*
 				 * A socket timeout, so this read cannot hold `checkForAllUpdates`'s
@@ -9096,9 +9150,15 @@ export class UpdateService {
 				 * server channel's first byte is asked for, and a stalled read here
 				 * was the one leg of the pair with no bound of any kind.
 				 */
-				{ timeout: PYPI_VERSION_READ_TIMEOUT_MS },
+				{
+					timeout: PYPI_VERSION_READ_TIMEOUT_MS,
+					headers: {
+						"Accept-Encoding": "gzip, deflate",
+						...headers,
+					},
+				},
 				(res) => {
-					let data = "";
+					activeRes = res;
 					/*
 					 * A mid-body abort is its own exit (review round 3, R3-1):
 					 * the server can write a partial body and destroy the
@@ -9106,39 +9166,119 @@ export class UpdateService {
 					 * RESPONSE while the request emits nothing — a promise
 					 * that only settles on `end`/request-`error` hangs the
 					 * awaiting check forever and leaves the previous read's
-					 * pending verdict standing. Settle and clear here, with
-					 * the same semantics as the request-error path: a read
-					 * that never parsed a body learned nothing.
+					 * pending verdict standing. Attached before status/header
+					 * checks so draining a non-200 response can never emit an
+					 * unhandled error either.
 					 */
-					const settleAborted = () => {
-						this.pendingPypiVersion = null;
-						resolve(null);
-					};
-					res.on("error", settleAborted);
-					res.on("aborted", settleAborted);
-					res.on("data", (chunk) => {
-						data += chunk;
+					res.on("error", (error) => {
+						failTransport(error);
+					});
+					res.on("aborted", () => {
+						failTransport(new Error(`PyPI response aborted for ${url}`));
+					});
+
+					const statusCode = res.statusCode ?? 200;
+					if (statusCode !== 200) {
+						res.resume?.();
+						finish({ ok: false, kind: "http", statusCode });
+						return;
+					}
+
+					const rawEncodingHeader = res.headers?.["content-encoding"];
+					const rawEncoding = Array.isArray(rawEncodingHeader)
+						? rawEncodingHeader.join(",")
+						: (rawEncodingHeader ?? "");
+					const encoding = rawEncoding.trim().toLowerCase();
+
+					if (encoding === "" || encoding === "identity") {
+						const chunks: Buffer[] = [];
+						let totalBytes = 0;
+						res.on("data", (chunk: Buffer | string) => {
+							if (settled) return;
+							const buf = Buffer.isBuffer(chunk)
+								? chunk
+								: Buffer.from(String(chunk), "utf8");
+							totalBytes += buf.length;
+							if (totalBytes > maxBytes) {
+								failTransport(
+									new Error(
+										`PyPI response exceeded ${maxBytes} bytes for ${url}`,
+									),
+								);
+								return;
+							}
+							chunks.push(buf);
+						});
+						res.on("end", () => {
+							finish({
+								ok: true,
+								body: Buffer.concat(chunks).toString("utf8"),
+							});
+						});
+						return;
+					}
+
+					if (encoding === "gzip" || encoding === "x-gzip") {
+						decoder = zlib.createGunzip({ maxOutputLength: maxBytes + 1 });
+					} else if (encoding === "deflate") {
+						decoder = zlib.createInflate({ maxOutputLength: maxBytes + 1 });
+					} else {
+						res.resume?.();
+						failTransport(
+							new Error(
+								`Unsupported Content-Encoding "${encoding}" from ${url}`,
+							),
+						);
+						return;
+					}
+
+					const outChunks: Buffer[] = [];
+					let compressedBytes = 0;
+					let decompressedBytes = 0;
+					const activeDecoder = decoder;
+
+					activeDecoder.on("data", (chunk: Buffer) => {
+						if (settled) return;
+						decompressedBytes += chunk.length;
+						if (decompressedBytes > maxBytes) {
+							failTransport(
+								new Error(
+									`Decompressed PyPI response exceeded ${maxBytes} bytes for ${url}`,
+								),
+							);
+							return;
+						}
+						outChunks.push(chunk);
+					});
+					activeDecoder.on("error", (error) => {
+						failTransport(error);
+					});
+					activeDecoder.on("end", () => {
+						finish({
+							ok: true,
+							body: Buffer.concat(outChunks).toString("utf8"),
+						});
+					});
+
+					res.on("data", (chunk: Buffer | string) => {
+						if (settled) return;
+						const buf = Buffer.isBuffer(chunk)
+							? chunk
+							: Buffer.from(String(chunk), "utf8");
+						compressedBytes += buf.length;
+						if (compressedBytes > maxBytes) {
+							failTransport(
+								new Error(
+									`Compressed PyPI response exceeded ${maxBytes} bytes for ${url}`,
+								),
+							);
+							return;
+						}
+						activeDecoder.write(buf);
 					});
 					res.on("end", () => {
-						try {
-							const reading = readPypiReleaseBody(data, process.platform);
-							this.pendingPypiVersion =
-								reading.readyVersion === null ? reading.namedVersion : null;
-							if (reading.readyVersion === null && reading.namedVersion) {
-								logger.info(
-									`PyPI names version ${reading.namedVersion} but its release has no downloadable wheel for this platform yet; not offering it. The next check will re-read.`,
-									LogFileType.UPDATE_SERVICE,
-								);
-							}
-							resolve(reading.readyVersion);
-						} catch (error) {
-							logger.error(
-								"Error parsing PyPI response:",
-								LogFileType.UPDATE_SERVICE,
-								error,
-							);
-							resolve(null);
-						}
+						if (settled) return;
+						activeDecoder.end();
 					});
 				},
 			);
@@ -9148,29 +9288,189 @@ export class UpdateService {
 			 * destruction's error is what the ordinary failure path below reads.
 			 */
 			request.on("timeout", () => {
-				request.destroy(
+				request?.destroy(
 					new Error(
 						`The PyPI version read did not answer within ${PYPI_VERSION_READ_TIMEOUT_MS}ms`,
 					),
 				);
 			});
 			request.on("error", (error) => {
-				/*
-				 * A read that never parsed a body learned nothing about PyPI,
-				 * so it must not leave a previous read's verdict standing:
-				 * `pendingPypiVersion` only ever carries the most recent
-				 * ANSWERED read's named version (UX round 2, U2). The socket
-				 * timeout routes here too, through the destroy above.
-				 */
-				this.pendingPypiVersion = null;
+				failTransport(error);
+			});
+		});
+	}
+
+	/**
+	 * Get the latest READY version from PyPI: the newest release whose platform
+	 * wheel is genuinely downloadable across ALL THREE PyPI views on the same
+	 * compressed (`gzip, deflate`) Fastly CDN variant that `lop`, `uv`, and
+	 * `pip` read:
+	 *
+	 *   1. `project-json`: `/pypi/local-operator/json`
+	 *   2. `release-json`: `/pypi/local-operator/<V>/json` (what `lop update
+	 *      --target-version <V>` and `_fresh_publication` read)
+	 *   3. `simple-json`: `/simple/local-operator/` with PEP 691
+	 *      `application/vnd.pypi.simple.v1+json` (what `uv`, `pip`, `pipx`, and
+	 *      unpinned `lop update` resolve wheels from)
+	 *
+	 * A version named on `project-json` whose wheel is missing from
+	 * `project-json`, `release-json`, or `simple-json` resolves `null` and
+	 * records `pendingPypiVersion = V` so silent background checks stay quiet
+	 * while manual checks keep the "still publishing" UX. Any transport/HTTP
+	 * error or unreadable response clears `pendingPypiVersion` and fails closed
+	 * without advertising an update.
+	 * When `currentVersion` is provided and readable, and `project-json` is
+	 * already at or behind `currentVersion` (`!isNewerVersion(V, currentVersion)`),
+	 * return `V` immediately after the single `project-json` fetch (clearing
+	 * `pendingPypiVersion`) without spending extra requests on `<V>/json` or
+	 * `/simple/local-operator/` or misreporting a current install as "still
+	 * publishing" or unavailable while a secondary view lags or errors.
+	 * @param currentVersion - Optional installed version to short-circuit steady-state checks
+	 * @returns Promise resolving to the latest ready version string or null if unable to fetch or not yet converged
+	 */
+	private async getLatestPypiVersion(
+		currentVersion?: string | null,
+	): Promise<string | null> {
+		const platform = this.serverUpdatePlatform;
+		const hasComparableCurrent =
+			typeof currentVersion === "string" && isReadableVersion(currentVersion);
+		const projectUrl = "https://pypi.org/pypi/local-operator/json";
+		const projectRes = await this.fetchPypiDocument(projectUrl, {});
+		if (!projectRes.ok) {
+			/*
+			 * A read that never parsed a body learned nothing about PyPI,
+			 * so it must not leave a previous read's verdict standing:
+			 * `pendingPypiVersion` only ever carries the most recent
+			 * ANSWERED read's named version (UX round 2, U2). The socket
+			 * timeout routes here too, through the destroy above.
+			 */
+			this.pendingPypiVersion = null;
+			if (projectRes.kind === "transport") {
 				logger.error(
 					"Error fetching from PyPI:",
 					LogFileType.UPDATE_SERVICE,
-					error,
+					projectRes.error,
 				);
-				resolve(null);
-			});
-		});
+			} else {
+				logger.error(
+					`Error fetching from PyPI (${projectUrl}): HTTP ${projectRes.statusCode}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			}
+			return null;
+		}
+
+		const projectReading = readPypiReleaseBody(projectRes.body, platform);
+		if (projectReading.readyVersion === null) {
+			const named = projectReading.namedVersion;
+			// Do not tell a user who is already running >= `named` that `named`
+			// is still publishing; no update will be offered either way.
+			if (
+				named &&
+				hasComparableCurrent &&
+				isReadableVersion(named) &&
+				!this.isNewerVersion(named, currentVersion as string)
+			) {
+				this.pendingPypiVersion = null;
+				return named;
+			}
+			this.pendingPypiVersion = named;
+			if (named) {
+				logger.info(
+					`PyPI names version ${named} but its release has no downloadable wheel for this platform yet; not offering it. The next check will re-read.`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			}
+			return null;
+		}
+
+		const candidate = projectReading.readyVersion;
+		// Steady-state short-circuit: if the serving install is already at or
+		// ahead of `candidate`, no update will be offered, so skip the extra
+		// `<V>/json` and `/simple/local-operator/` reads.
+		if (
+			hasComparableCurrent &&
+			isReadableVersion(candidate) &&
+			!this.isNewerVersion(candidate, currentVersion as string)
+		) {
+			this.pendingPypiVersion = null;
+			return candidate;
+		}
+		const releaseUrl = `https://pypi.org/pypi/local-operator/${encodeURIComponent(candidate)}/json`;
+		const simpleUrl = "https://pypi.org/simple/local-operator/";
+
+		// Confirm both per-version release JSON and PEP 691 Simple Index in
+		// parallel before advertising `candidate`: Fastly caches each endpoint
+		// independently, so `project-json` alone can outpace `simple-json` or
+		// `<V>/json` by several minutes after a release upload.
+		const [releaseRes, simpleRes] = await Promise.all([
+			this.fetchPypiDocument(releaseUrl, {}),
+			this.fetchPypiDocument(simpleUrl, {
+				Accept: "application/vnd.pypi.simple.v1+json",
+			}),
+		]);
+
+		const laggingViews: string[] = [];
+		const failedViews: string[] = [];
+
+		if (!releaseRes.ok) {
+			if (releaseRes.kind === "http" && releaseRes.statusCode === 404) {
+				laggingViews.push("release-json");
+			} else {
+				failedViews.push(
+					releaseRes.kind === "http"
+						? `release-json (HTTP ${releaseRes.statusCode})`
+						: `release-json (${releaseRes.error.message})`,
+				);
+			}
+		} else {
+			const releaseReading = readPypiReleaseBody(releaseRes.body, platform);
+			if (releaseReading.namedVersion === null) {
+				failedViews.push("release-json (unreadable JSON)");
+			} else if (releaseReading.readyVersion !== candidate) {
+				laggingViews.push("release-json");
+			}
+		}
+
+		if (!simpleRes.ok) {
+			failedViews.push(
+				simpleRes.kind === "http"
+					? `simple-json (HTTP ${simpleRes.statusCode})`
+					: `simple-json (${simpleRes.error.message})`,
+			);
+		} else {
+			const simpleStatus = readPypiSimpleIndexStatus(
+				simpleRes.body,
+				candidate,
+				platform,
+			);
+			if (simpleStatus === "unreadable") {
+				failedViews.push("simple-json (unreadable JSON)");
+			} else if (simpleStatus === "not-ready") {
+				laggingViews.push("simple-json");
+			}
+		}
+
+		if (laggingViews.length > 0) {
+			this.pendingPypiVersion = candidate;
+			logger.info(
+				`PyPI project-json names ${candidate}, but ${laggingViews.join(" and ")} ${laggingViews.length === 1 ? "does" : "do"} not yet list a downloadable wheel for ${platform}${failedViews.length > 0 ? ` (also failed: ${failedViews.join(", ")})` : ""}; withholding update until all PyPI views converge.`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return null;
+		}
+
+		if (failedViews.length > 0) {
+			this.pendingPypiVersion = null;
+			logger.error(
+				`Unable to verify PyPI install readiness for ${candidate} (${failedViews.join(", ")}); failing closed without advertising update.`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return null;
+		}
+
+		this.pendingPypiVersion = null;
+		return candidate;
 	}
 
 	/**
@@ -10016,7 +10316,7 @@ export class UpdateService {
 				return { status: "unavailable", info: null };
 			}
 
-			const latestVersion = await this.getLatestPypiVersion();
+			const latestVersion = await this.getLatestPypiVersion(installedVersion);
 			// Remembered for the by-hand prompt: that event is produced from a click
 			// rather than from a check, and it has to be able to name the published
 			// release the user is working towards (review U17).
@@ -12477,24 +12777,30 @@ export class UpdateService {
 		 * verify on the new version.
 		 */
 		const windowsSwapRoute = freshPlan.managedRoute === "windows-swap";
-		const pinTargetVersion = options.pinTargetVersion === true;
-		if (pinTargetVersion) {
-			// Re-verify fresh /health and the serving generation entry point right
-			// before spawning `<consoleScript> update --target-version <target>`.
-			// Fail closed if the serving daemon changed between offer and click to
-			// one without `--target-version` support or off the managed layout.
-			const validTarget =
-				typeof target === "string" &&
-				target.trim() === target &&
-				isReadableVersion(target);
+		const strictPinTargetVersion = options.pinTargetVersion === true;
+		const normalizedTarget =
+			typeof target === "string" &&
+			target.trim() === target &&
+			isReadableVersion(target)
+				? target
+				: null;
+		const canPinGenerationTarget =
+			normalizedTarget !== null &&
+			running.updateTargetVersion === true &&
+			generationInstall &&
+			freshPlan.canManageUpdate &&
+			!freshPlan.sourceBuild &&
+			!serving.appOwned &&
+			Boolean(servingScript);
+		if (strictPinTargetVersion) {
+			// Combined update: re-verify fresh /health and the serving generation
+			// entry point right before launching
+			// `<consoleScript> update --target-version <target>`. Fail closed if
+			// the serving daemon changed between offer and click to one without
+			// `--target-version` support, off the managed layout, or no longer
+			// Desktop-owned.
 			if (
-				!validTarget ||
-				running.updateTargetVersion !== true ||
-				!generationInstall ||
-				!freshPlan.canManageUpdate ||
-				freshPlan.sourceBuild ||
-				serving.appOwned ||
-				!servingScript ||
+				!canPinGenerationTarget ||
 				backend.isUsingExternalBackend() ||
 				!this.backendIsAppOwned()
 			) {
@@ -12505,7 +12811,42 @@ export class UpdateService {
 				return false;
 			}
 		}
-		if (!consolePath && !rebuildRoute && !pinTargetVersion) {
+		// Re-read rather than trusting the plan's reading: a check and a click can be
+		// minutes apart, and `before` is BOTH half of the evidence that anything
+		// moved AND the guard that keeps a stale standalone click from asking
+		// `lop update --target-version <target>` to downgrade past a newer
+		// generation already published to `<stable>/current` on disk.
+		const before =
+			this.readInstallVersionAt(installPath) ?? plan.installedInstallVersion;
+		const diskAheadOfTarget =
+			!strictPinTargetVersion &&
+			normalizedTarget !== null &&
+			before !== null &&
+			isReadableVersion(before) &&
+			this.isNewerVersion(before, normalizedTarget);
+		if (diskAheadOfTarget) {
+			logger.info(
+				`Install on disk (${before}) is already newer than standalone target ${normalizedTarget}; launching unpinned update instead of --target-version to avoid a downgrade refusal`,
+				LogFileType.UPDATE_SERVICE,
+			);
+		}
+		// Standalone global updates ALSO pass `--target-version <target>` whenever
+		// the serving generation install advertises `update_target_version: true`
+		// (including adopted `EXISTING_SERVER` daemons) and `<stable>/current` on
+		// disk is not already strictly newer than `target` (`before === target`
+		// stays pinned so a stale running daemon still rolls onto that exact
+		// generation cleanly). Older servers without that capability fall back
+		// cleanly to bare `update`, while combined updates fail closed above and
+		// retain strict exact-version verification below.
+		const launchPinnedTargetVersion =
+			strictPinTargetVersion ||
+			(!rebuildRoute && canPinGenerationTarget && !diskAheadOfTarget);
+		if (
+			!consolePath &&
+			!rebuildRoute &&
+			!launchPinnedTargetVersion &&
+			!servingScript
+		) {
 			this.sendToRenderer("backend-update-error", {
 				message: t("ui.updates.service.install_not_found.message"),
 				phase: "update",
@@ -12523,12 +12864,6 @@ export class UpdateService {
 		const budgetMs = rebuildRoute
 			? SOURCE_REBUILD_TIMEOUT_MS
 			: GLOBAL_UPDATE_TIMEOUT_MS;
-
-		// Re-read rather than trusting the plan's reading: a check and a click can be
-		// minutes apart, and `before` is half of the only evidence that anything
-		// moved.
-		const before =
-			this.readInstallVersionAt(installPath) ?? plan.installedInstallVersion;
 		/*
 		 * THE OTHER HALF OF THE EVIDENCE, for the rebuild route only: `.lop-source`. A
 		 * rebuild of the checkout keeps the version (`pyproject.toml` names the last
@@ -12647,10 +12982,10 @@ export class UpdateService {
 		const run = await this.runGlobalUpdate(
 			rebuildRoute && rebuildPath !== null
 				? { path: rebuildPath, args: [] }
-				: pinTargetVersion && target
+				: launchPinnedTargetVersion && normalizedTarget && servingScript
 					? {
-							path: servingScript ?? "",
-							args: ["update", "--target-version", target],
+							path: servingScript,
+							args: ["update", "--target-version", normalizedTarget],
 						}
 					: /*
 						 * THE SERVING INSTALL'S OWN FRONT END when it has one, and the shim's
@@ -12701,7 +13036,7 @@ export class UpdateService {
 						before: markerBefore ?? { ref: null, mtimeMs: null },
 						after: markerAfter ?? { ref: null, mtimeMs: null },
 					})
-				: pinTargetVersion
+				: strictPinTargetVersion
 					? after !== null && target !== null && after === target
 					: didUpgradeLand({ before, after, target }));
 		if (!landed) {
@@ -12879,7 +13214,7 @@ export class UpdateService {
 					reportServe: updateReport?.serve[0] ?? null,
 					healthOk: serveHealthOk,
 				}) &&
-				(!pinTargetVersion || serveRecordAfter.bootVersion === target);
+				(!strictPinTargetVersion || serveRecordAfter.bootVersion === target);
 			this.logRolloverEvidence({
 				report: updateReport,
 				moved: serveMovedWithoutRestart,
@@ -13007,7 +13342,7 @@ export class UpdateService {
 			 * live healthy server and causing a multi-minute outage under load.
 			 */
 			if (
-				!pinTargetVersion &&
+				!strictPinTargetVersion &&
 				serveHealthOk === true &&
 				serveRecordAfter.reloadable !== false
 			) {
@@ -13144,7 +13479,7 @@ export class UpdateService {
 			// is back and answering at all.
 			rebuildRoute ? null : target,
 		);
-		if (reported === null || (pinTargetVersion && reported !== target)) {
+		if (reported === null || (strictPinTargetVersion && reported !== target)) {
 			logger.error(
 				`Backend restarted onto the updated install but did not report ${target ?? "the target version"} (reported ${reported ?? "no reading"})`,
 				LogFileType.UPDATE_SERVICE,

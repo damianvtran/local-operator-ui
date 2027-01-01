@@ -31,6 +31,7 @@ import {
 	resolve,
 } from "node:path";
 import { after, afterEach, before, describe, test } from "node:test";
+import { deflateSync, gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { MOCK_KEYCHAIN_SWITCH } from "./chrome-keychain.mjs";
 
@@ -7779,13 +7780,33 @@ const get = (url, optionsOrCallback, maybeCallback) => {
 			}
 			const handlers = {};
 			const res = {
+				statusCode: outcome.statusCode ?? 200,
+				headers: outcome.headers ?? {},
+				resumed: false,
+				destroyed: false,
 				on(event, handler) {
 					handlers[event] = handler;
 					return res;
 				},
+				resume() {
+					res.resumed = true;
+					return res;
+				},
+				destroy() {
+					res.destroyed = true;
+					return res;
+				},
 			};
 			callback?.(res);
-			handlers.data?.(outcome.body ?? "");
+			if (res.destroyed || res.resumed) return;
+			const chunks = Array.isArray(outcome.chunks)
+				? outcome.chunks
+				: [outcome.body ?? ""];
+			for (const chunk of chunks) {
+				if (res.destroyed) break;
+				handlers.data?.(chunk);
+			}
+			if (res.destroyed) return;
 			if (outcome.responseError) {
 				// Mid-body abort: partial bytes, then the response errors and
 				// the request stays silent — Node's shape for a destroyed
@@ -7797,6 +7818,9 @@ const get = (url, optionsOrCallback, maybeCallback) => {
 		});
 	}
 	const request = {
+		get destroyed() {
+			return record.destroyed;
+		},
 		on(event, handler) {
 			record.handlers[event] = handler;
 			return request;
@@ -22691,7 +22715,7 @@ test("Phase 18B: global entry-point combined update pins --target-version, prove
 	assert.equal(currentUpdateOperation(), null);
 });
 
-test("Phase 18B: global entry-point combined update fails closed on updater error, wrong version, or lost update_target_version capability while keeping standalone update unchanged", async (t) => {
+test("Phase 18B: global entry-point combined update fails closed on updater error, wrong version, or lost update_target_version capability while standalone pins when supported and falls back on older servers", async (t) => {
 	if (process.platform === "win32") {
 		t.skip("POSIX generation entry-point layout is non-Windows");
 		return;
@@ -22964,7 +22988,9 @@ test("Phase 18B: global entry-point combined update fails closed on updater erro
 	);
 	assert.equal(commits, 0);
 
-	// 5. Standalone non-combined updateBackend still runs unpinned ["update"].
+	// 5. Standalone non-combined updateBackend pins --target-version when the
+	// serving generation daemon advertises update_target_version: true (Phase 18C),
+	// and falls back cleanly to bare ["update"] on older servers.
 	await resetToOld();
 	runBehavior = async () => {
 		const standaloneGen = createGlobalGenerationTree(
@@ -22986,6 +23012,17 @@ test("Phase 18B: global entry-point combined update fails closed on updater erro
 			groupStillRunning: false,
 		};
 	};
+	assert.equal(await updateBackendIpc(owner, targets.server), true);
+	assert.equal(spawnedCommands.length, 1);
+	assert.deepEqual(spawnedCommands[0].args, [
+		"update",
+		"--target-version",
+		targets.server,
+	]);
+
+	await resetToOld();
+	healthFlags = [undefined];
+	healthReads = 0;
 	assert.equal(await updateBackendIpc(owner, targets.server), true);
 	assert.equal(spawnedCommands.length, 1);
 	assert.deepEqual(spawnedCommands[0].args, ["update"]);
@@ -23180,4 +23217,940 @@ test("Phase 18B: update-available and update-downloaded trigger debounced silent
 	updater.emit("update-downloaded", { version: "0.86.5" });
 	await flush();
 	assert.equal(syncCalls.length, 7);
+});
+
+test("Phase 18C: PEP 691 Simple Index parser validates platform wheel, host, sha256, yanked flags, and malformed JSON", async () => {
+	const { module: rule, dir } = await loadPureModule(
+		"src/main/update-check-verdict",
+		"verdict-simple",
+	);
+	try {
+		const digest = "b".repeat(64);
+		const pureWheel = {
+			filename: "local_operator-0.136.37-py3-none-any.whl",
+			url: "https://files.pythonhosted.org/packages/aa/bb/local_operator-0.136.37-py3-none-any.whl",
+			hashes: { sha256: digest },
+			yanked: false,
+		};
+		const macWheel = {
+			filename: "local_operator-0.136.37-py3-none-macosx_11_0_universal2.whl",
+			url: "https://files.pythonhosted.org/packages/cc/dd/local_operator-0.136.37-py3-none-macosx_11_0_universal2.whl",
+			hashes: { sha256: digest },
+			yanked: false,
+		};
+		const olderMacWheel = {
+			filename: "local_operator-0.136.36-py3-none-macosx_11_0_universal2.whl",
+			url: "https://files.pythonhosted.org/packages/11/22/local_operator-0.136.36-py3-none-macosx_11_0_universal2.whl",
+			hashes: { sha256: digest },
+			yanked: false,
+		};
+		const sdist = {
+			filename: "local_operator-0.136.37.tar.gz",
+			url: "https://files.pythonhosted.org/packages/ee/ff/local_operator-0.136.37.tar.gz",
+			hashes: { sha256: digest },
+			yanked: false,
+		};
+
+		// Exact platform wheel matching: macOS requires universal2; non-macOS requires py3-none-any.
+		assert.equal(
+			rule.simpleIndexReleaseStatus(
+				{ files: [olderMacWheel, pureWheel, macWheel] },
+				"0.136.37",
+				"darwin",
+			),
+			"ready",
+		);
+		assert.equal(
+			rule.simpleIndexHasReleaseWheel(
+				{ files: [olderMacWheel, pureWheel] },
+				"0.136.37",
+				"darwin",
+			),
+			false,
+		);
+		assert.equal(
+			rule.simpleIndexReleaseStatus(
+				{ files: [olderMacWheel, pureWheel] },
+				"0.136.37",
+				"linux",
+			),
+			"ready",
+		);
+		assert.equal(
+			rule.simpleIndexReleaseStatus(
+				{ files: [olderMacWheel, macWheel] },
+				"0.136.37",
+				"linux",
+			),
+			"not-ready",
+		);
+		assert.equal(
+			rule.simpleIndexReleaseStatus(
+				{ files: [olderMacWheel, pureWheel] },
+				"0.136.37",
+				"win32",
+			),
+			"ready",
+		);
+
+		// Reject yanked (boolean true, reason string, and PEP 691 empty-string reason),
+		// bad hosts/schemes, missing/invalid/uppercase sha256, sdist-only, and older-only lists.
+		const invalidFilesLists = [
+			[],
+			[olderMacWheel],
+			[sdist],
+			[{ ...macWheel, yanked: true }],
+			[{ ...macWheel, yanked: "broken wheel" }],
+			[{ ...macWheel, yanked: "" }],
+			[{ ...macWheel, url: "http://files.pythonhosted.org/packages/a.whl" }],
+			[{ ...macWheel, url: "https://evil.example.com/packages/a.whl" }],
+			[
+				{
+					...macWheel,
+					url: "https://user:pass@files.pythonhosted.org/packages/a.whl",
+				},
+			],
+			[
+				{
+					...macWheel,
+					url: "https://user@files.pythonhosted.org/packages/a.whl",
+				},
+			],
+			[
+				{
+					...macWheel,
+					url: "https://files.pythonhosted.org:8443/packages/a.whl",
+				},
+			],
+			[{ ...macWheel, url: "not-a-url" }],
+			[{ ...macWheel, hashes: {} }],
+			[{ ...macWheel, hashes: { sha256: "B".repeat(64) } }],
+			[{ ...macWheel, hashes: { sha256: "b".repeat(63) } }],
+			[{ ...macWheel, hashes: null }],
+		];
+		for (const files of invalidFilesLists) {
+			assert.equal(
+				rule.simpleIndexReleaseStatus({ files }, "0.136.37", "darwin"),
+				"not-ready",
+				JSON.stringify(files),
+			);
+			assert.equal(
+				rule.simpleIndexHasReleaseWheel({ files }, "0.136.37", "darwin"),
+				false,
+				JSON.stringify(files),
+			);
+		}
+		// Shared host check also rejects userinfo and non-default ports on /pypi/<pkg>/json.
+		for (const badUrl of [
+			"https://user:pass@files.pythonhosted.org/packages/a.whl",
+			"https://files.pythonhosted.org:8443/packages/a.whl",
+		]) {
+			assert.equal(
+				rule.publishedVersionFromPypi(
+					{
+						info: { version: "0.136.37" },
+						urls: [
+							{
+								filename: macWheel.filename,
+								packagetype: "bdist_wheel",
+								yanked: false,
+								url: badUrl,
+								digests: { sha256: digest },
+							},
+						],
+					},
+					"darwin",
+				),
+				null,
+				badUrl,
+			);
+		}
+
+		// Body seam: valid JSON ready vs not-ready vs unreadable/malformed.
+		assert.equal(
+			rule.readPypiSimpleIndexStatus(
+				JSON.stringify({ files: [macWheel] }),
+				"0.136.37",
+				"darwin",
+			),
+			"ready",
+		);
+		assert.equal(
+			rule.readPypiSimpleIndexHasWheel(
+				JSON.stringify({ files: [olderMacWheel] }),
+				"0.136.37",
+				"darwin",
+			),
+			false,
+		);
+		for (const badBody of [
+			"<html>proxy error</html>",
+			"null",
+			"{}",
+			JSON.stringify({ files: "not-an-array" }),
+		]) {
+			assert.equal(
+				rule.readPypiSimpleIndexStatus(badBody, "0.136.37", "darwin"),
+				"unreadable",
+				badBody,
+			);
+			assert.equal(
+				rule.readPypiSimpleIndexHasWheel(badBody, "0.136.37", "darwin"),
+				false,
+				badBody,
+			);
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("Phase 18C: getLatestPypiVersion and checkForBackendUpdates require gzip/deflate convergence across project-json, release-json, and simple-json", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "lo-phase18c-pypi-"));
+	const userData = join(home, "userData");
+	mkdirSync(userData, { recursive: true });
+	const originalPaths = globalThis.__loTestPaths;
+	const originalHttps = globalThis.__loTestHttps;
+	globalThis.__loTestPaths = {
+		home,
+		userData,
+		appData: userData,
+		temp: tmpdir(),
+	};
+
+	const { service: mod, serviceDir } = await loadUpdateServiceModule({
+		httpsStub: true,
+	});
+	const { UpdateService, LocalOperatorStartupMode } = mod;
+
+	const sent = [];
+	const updateService = new UpdateService(
+		{
+			isDestroyed: () => false,
+			webContents: {
+				send: (channel, payload) => sent.push([channel, payload]),
+				isDestroyed: () => false,
+			},
+		},
+		{
+			getStartupMode: () => LocalOperatorStartupMode.GLOBAL_INSTALL,
+			isUsingExternalBackend: () => false,
+			servingInstall: () => ({
+				readings: { bootVersion: "0.136.36", instanceId: "inst-1" },
+				owned: { owned: true, because: "test" },
+			}),
+		},
+		{ quietReason: "test: no periodic checks" },
+	);
+	updateService.quietReason = null;
+	updateService.networkIsReachable = () => true;
+	updateService.serverUpdatePlatform = "darwin";
+	updateService.readRunningBackend = async () => ({
+		version: "0.136.36",
+		prefix: null,
+		installKind: "uv-tool",
+		updateTargetVersion: true,
+	});
+	updateService.readServerReleaseNotes = async () => null;
+	updateService.settleBackendVersionDrift = async () => {};
+	updateService.resolveBackendUpdatePlan = async () => ({
+		canManageUpdate: true,
+		managedRoute: "entry-point",
+		detail: "test",
+		remedy: "",
+		updateCommand: "local-operator update",
+		installedInstallVersion: "0.136.36",
+		sourceBuild: false,
+		appOwned: false,
+	});
+
+	const state = { calls: [] };
+	globalThis.__loTestHttps = state;
+
+	t.after(() => {
+		updateService.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		globalThis.__loTestHttps = originalHttps;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	const sha = "a".repeat(64);
+	const releaseJsonBody = (version, platform = "darwin") => {
+		const filename =
+			platform === "darwin"
+				? `local_operator-${version}-py3-none-macosx_11_0_universal2.whl`
+				: `local_operator-${version}-py3-none-any.whl`;
+		return JSON.stringify({
+			info: { version },
+			urls: [
+				{
+					filename,
+					packagetype: "bdist_wheel",
+					yanked: false,
+					url: `https://files.pythonhosted.org/packages/xx/${filename}`,
+					digests: { sha256: sha },
+				},
+			],
+		});
+	};
+	const simpleJsonBody = (versions, platform = "darwin") =>
+		JSON.stringify({
+			meta: { "api-version": "1.4" },
+			name: "local-operator",
+			files: versions.map((version) => {
+				const filename =
+					platform === "darwin"
+						? `local_operator-${version}-py3-none-macosx_11_0_universal2.whl`
+						: `local_operator-${version}-py3-none-any.whl`;
+				return {
+					filename,
+					url: `https://files.pythonhosted.org/packages/xx/${filename}`,
+					hashes: { sha256: sha },
+					yanked: false,
+				};
+			}),
+		});
+
+	// 1. Exact incident reproduction: project-json and <V>/json advertise 0.136.37
+	// (gzip-compressed), while simple-json still only lists 0.136.36.
+	// Silent check must NOT emit backend-update-available; manual check says publishing.
+	state.calls.length = 0;
+	state.autoRespond = (record) => {
+		if (record.url === "https://pypi.org/pypi/local-operator/json") {
+			return {
+				headers: { "content-encoding": "gzip" },
+				body: gzipSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+			};
+		}
+		if (record.url === "https://pypi.org/pypi/local-operator/0.136.37/json") {
+			return {
+				headers: { "content-encoding": "deflate" },
+				body: deflateSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+			};
+		}
+		if (record.url === "https://pypi.org/simple/local-operator/") {
+			return {
+				headers: { "content-encoding": "gzip" },
+				body: gzipSync(Buffer.from(simpleJsonBody(["0.136.36"]), "utf8")),
+			};
+		}
+		return { statusCode: 404, body: "" };
+	};
+
+	sent.length = 0;
+	const silentLagging = await updateService.checkForBackendUpdates(true);
+	assert.equal(silentLagging.status, "unavailable");
+	assert.equal(updateService.pendingPypiVersion, "0.136.37");
+	assert.equal(
+		sent.some(([ch]) => ch === "backend-update-available"),
+		false,
+		"must NOT emit backend-update-available while simple-json lags",
+	);
+	assert.equal(
+		sent.some(([ch]) => ch === "backend-update-error"),
+		false,
+		"silent check stays quiet while release is propagating",
+	);
+
+	// Verify headers sent on all three endpoints.
+	assert.equal(state.calls.length, 3);
+	for (const call of state.calls) {
+		assert.equal(
+			call.options?.headers?.["Accept-Encoding"],
+			"gzip, deflate",
+			`${call.url} must send Accept-Encoding: gzip, deflate`,
+		);
+	}
+	const simpleCall = state.calls.find(
+		(c) => c.url === "https://pypi.org/simple/local-operator/",
+	);
+	assert.equal(
+		simpleCall?.options?.headers?.Accept,
+		"application/vnd.pypi.simple.v1+json",
+	);
+
+	// Manual check during propagation reports the "still publishing" sentence.
+	sent.length = 0;
+	const manualLagging = await updateService.checkForBackendUpdates(false);
+	assert.equal(manualLagging.status, "unavailable");
+	const manualErr = sent.find(([ch]) => ch === "backend-update-error")?.[1];
+	assert.ok(manualErr?.message?.includes("0.136.37"), manualErr?.message);
+
+	// 2. Per-version <0.136.37>/json returning 404 (or missing platform wheel)
+	// also withholds the update even if simple-json already has 0.136.37.
+	for (const releaseOutcome of [
+		{ statusCode: 404, body: "Not Found" },
+		{
+			headers: { "content-encoding": "identity" },
+			body: JSON.stringify({ info: { version: "0.136.37" }, urls: [] }),
+		},
+		{
+			body: releaseJsonBody("0.136.37", "linux"),
+		},
+	]) {
+		state.autoRespond = (record) => {
+			if (record.url === "https://pypi.org/pypi/local-operator/json") {
+				return {
+					headers: { "content-encoding": "gzip" },
+					body: gzipSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+				};
+			}
+			if (record.url === "https://pypi.org/pypi/local-operator/0.136.37/json") {
+				return releaseOutcome;
+			}
+			if (record.url === "https://pypi.org/simple/local-operator/") {
+				return {
+					headers: { "content-encoding": "gzip" },
+					body: gzipSync(
+						Buffer.from(simpleJsonBody(["0.136.36", "0.136.37"]), "utf8"),
+					),
+				};
+			}
+			return { statusCode: 404, body: "" };
+		};
+		assert.equal(
+			await updateService.getLatestPypiVersion(),
+			null,
+			`must withhold when release-json is ${JSON.stringify(releaseOutcome)}`,
+		);
+		assert.equal(updateService.pendingPypiVersion, "0.136.37");
+	}
+
+	// 3. Transient failure (503, network error, malformed JSON, unsupported encoding,
+	// or decompressed byte-cap overflow) on View 2 or View 3 fails closed and clears
+	// pendingPypiVersion.
+	const transientFailures = [
+		{
+			name: "simple-json HTTP 503",
+			simple: { statusCode: 503, body: "Service Unavailable" },
+		},
+		{
+			name: "release-json network error",
+			release: { error: new Error("ECONNRESET") },
+		},
+		{
+			name: "simple-json malformed JSON",
+			simple: { body: "<html>gateway error</html>" },
+		},
+		{
+			name: "simple-json unsupported encoding",
+			simple: { headers: { "content-encoding": "br" }, body: "brotli" },
+		},
+		{
+			name: "simple-json corrupt gzip",
+			simple: {
+				headers: { "content-encoding": "gzip" },
+				body: Buffer.from("not-valid-gzip"),
+			},
+		},
+	];
+	for (const scenario of transientFailures) {
+		state.autoRespond = (record) => {
+			if (record.url === "https://pypi.org/pypi/local-operator/json") {
+				return {
+					headers: { "content-encoding": "gzip" },
+					body: gzipSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+				};
+			}
+			if (record.url === "https://pypi.org/pypi/local-operator/0.136.37/json") {
+				return (
+					scenario.release ?? {
+						headers: { "content-encoding": "gzip" },
+						body: gzipSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+					}
+				);
+			}
+			return (
+				scenario.simple ?? {
+					headers: { "content-encoding": "gzip" },
+					body: gzipSync(
+						Buffer.from(simpleJsonBody(["0.136.36", "0.136.37"]), "utf8"),
+					),
+				}
+			);
+		};
+		assert.equal(
+			await updateService.getLatestPypiVersion(),
+			null,
+			`must fail closed on ${scenario.name}`,
+		);
+		assert.equal(
+			updateService.pendingPypiVersion,
+			null,
+			`must clear pendingPypiVersion on ${scenario.name}`,
+		);
+	}
+
+	// 4. Decompressed byte-cap stops oversized gzip payload cleanly without hanging.
+	const savedCap = updateService.pypiMaxResponseBytes;
+	updateService.pypiMaxResponseBytes = 256;
+	try {
+		state.autoRespond = () => ({
+			headers: { "content-encoding": "gzip" },
+			body: gzipSync(Buffer.alloc(4096, 65)),
+		});
+		assert.equal(await updateService.getLatestPypiVersion(), null);
+		assert.equal(updateService.pendingPypiVersion, null);
+	} finally {
+		updateService.pypiMaxResponseBytes = savedCap;
+	}
+
+	// 5. Once ALL THREE views agree on 0.136.37 (testing gzip + deflate + identity),
+	// checkForBackendUpdates emits backend-update-available.
+	state.autoRespond = (record) => {
+		if (record.url === "https://pypi.org/pypi/local-operator/json") {
+			return {
+				headers: { "content-encoding": "gzip" },
+				body: gzipSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+			};
+		}
+		if (record.url === "https://pypi.org/pypi/local-operator/0.136.37/json") {
+			return {
+				headers: { "content-encoding": "deflate" },
+				body: deflateSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+			};
+		}
+		if (record.url === "https://pypi.org/simple/local-operator/") {
+			return {
+				headers: { "content-encoding": "identity" },
+				body: simpleJsonBody(["0.136.36", "0.136.37"]),
+			};
+		}
+		return { statusCode: 404, body: "" };
+	};
+	sent.length = 0;
+	const converged = await updateService.checkForBackendUpdates(true);
+	assert.equal(converged.status, "available");
+	assert.equal(converged.info?.latestVersion, "0.136.37");
+	assert.equal(updateService.pendingPypiVersion, null);
+	const offer = sent.find(([ch]) => ch === "backend-update-available")?.[1];
+	assert.equal(offer?.latestVersion, "0.136.37");
+
+	// 6. Steady-state short-circuit (Wave 1 MAJOR-1): when the serving install
+	// is already at 0.136.37 and project-json reports 0.136.37, manual checks
+	// make ONLY 1 request (project-json), clear pendingPypiVersion, and report
+	// "current" — even if simple-json lags at 0.136.36, returns HTTP 503, or
+	// project-json itself has urls: [] for 0.136.37.
+	updateService.readRunningBackend = async () => ({
+		version: "0.136.37",
+		prefix: null,
+		installKind: "uv-tool",
+		updateTargetVersion: true,
+	});
+	updateService.resolveBackendUpdatePlan = async () => ({
+		canManageUpdate: true,
+		managedRoute: "entry-point",
+		detail: "test",
+		remedy: "",
+		updateCommand: "local-operator update",
+		installedInstallVersion: "0.136.37",
+		sourceBuild: false,
+		appOwned: false,
+	});
+	const steadyStateCases = [
+		{
+			name: "lagging simple-json at 0.136.36",
+			project: {
+				headers: { "content-encoding": "gzip" },
+				body: gzipSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+			},
+			simple: {
+				headers: { "content-encoding": "gzip" },
+				body: gzipSync(Buffer.from(simpleJsonBody(["0.136.36"]), "utf8")),
+			},
+		},
+		{
+			name: "failing simple-json HTTP 503",
+			project: {
+				headers: { "content-encoding": "gzip" },
+				body: gzipSync(Buffer.from(releaseJsonBody("0.136.37"), "utf8")),
+			},
+			simple: { statusCode: 503, body: "Service Unavailable" },
+		},
+		{
+			name: "pending project-json for already-installed 0.136.37",
+			project: {
+				headers: { "content-encoding": "gzip" },
+				body: gzipSync(
+					Buffer.from(
+						JSON.stringify({ info: { version: "0.136.37" }, urls: [] }),
+						"utf8",
+					),
+				),
+			},
+			simple: { statusCode: 503, body: "Service Unavailable" },
+		},
+	];
+	for (const scenario of steadyStateCases) {
+		updateService.pendingPypiVersion = "0.136.37";
+		state.calls.length = 0;
+		sent.length = 0;
+		state.autoRespond = (record) => {
+			if (record.url === "https://pypi.org/pypi/local-operator/json") {
+				return scenario.project;
+			}
+			return scenario.simple;
+		};
+		const steady = await updateService.checkForBackendUpdates(false);
+		assert.equal(
+			steady.status,
+			"current",
+			`steady-state check must return current (${scenario.name})`,
+		);
+		assert.equal(
+			state.calls.length,
+			1,
+			`steady-state check must spend only 1 PyPI request (${scenario.name})`,
+		);
+		assert.equal(
+			state.calls[0].url,
+			"https://pypi.org/pypi/local-operator/json",
+		);
+		assert.equal(
+			updateService.pendingPypiVersion,
+			null,
+			`steady-state check must clear pendingPypiVersion (${scenario.name})`,
+		);
+		assert.equal(
+			sent.some(([ch]) => ch === "backend-update-error"),
+			false,
+			`steady-state check must never emit publishing/unavailable error (${scenario.name})`,
+		);
+	}
+});
+
+test("Phase 18C: standalone global updates pin --target-version for owned and adopted EXISTING_SERVER generation installs, fall back on older servers, and keep combined strictly fail-closed", async (t) => {
+	if (process.platform === "win32") {
+		t.skip("POSIX generation entry-point layout is non-Windows");
+		return;
+	}
+	const dir = mkdtempSync(join(tmpdir(), "lo-phase18c-standalone-pin-"));
+	const stableRoot = join(dir, "lop-home");
+	const originalPaths = globalThis.__loTestPaths;
+	const originalDownload = globalThis.__loTestDownload;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	globalThis.__loTestDownload = async () => ["combined-app.zip"];
+
+	const oldGen = createGlobalGenerationTree(stableRoot, "g-013636", "0.136.36");
+	const targets = { app: "0.86.0", server: "0.136.37" };
+
+	let activePrefix = oldGen.prefix;
+	let activeVersion = "0.136.36";
+	let activeBootVersion = "0.136.36";
+	let activeInstance = "inst-old";
+	let healthTargetFlag = true;
+
+	const server = createServer((req, res) => {
+		if (req.url === "/health") {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					status: 200,
+					message: "OK",
+					result: {
+						version: activeVersion,
+						prefix: activePrefix,
+						install_kind: "uv-tool",
+						...(healthTargetFlag === undefined
+							? {}
+							: { update_target_version: healthTargetFlag }),
+					},
+				}),
+			);
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address();
+
+	const { service: mod, serviceDir } = await loadUpdateServiceModule();
+	const { UpdateService, LocalOperatorStartupMode } = mod;
+
+	let startupMode = LocalOperatorStartupMode.GLOBAL_INSTALL;
+	let external = false;
+	let owned = true;
+	let restarts = 0;
+	const backend = {
+		getStartupMode: () => startupMode,
+		isUsingExternalBackend: () => external,
+		getBackendUrl: () => `http://127.0.0.1:${port}`,
+		checkIsAutoUpdating: () => false,
+		setAutoUpdating: () => {},
+		start: async () => true,
+		restart: async () => {
+			restarts += 1;
+			return true;
+		},
+		servingInstall: () => ({
+			readings: {
+				bootVersion: activeBootVersion,
+				instanceId: activeInstance,
+				prefix: activePrefix,
+				installKind: "uv-tool",
+			},
+			owned: { owned, because: owned ? "test-owned" : "test-adopted" },
+		}),
+	};
+
+	const frame = {};
+	const webContents = {
+		mainFrame: frame,
+		isDestroyed: () => false,
+		send: () => {},
+	};
+	const owner = { sender: webContents, senderFrame: frame };
+	const service = new UpdateService(
+		{ webContents, isDestroyed: () => false },
+		backend,
+		{ quietReason: "test: no periodic checks" },
+	);
+	service.quietReason = null;
+	service.networkIsReachable = () => true;
+	service.getLatestPypiVersion = async () => targets.server;
+	service.readServerReleaseNotes = async () => null;
+	service.settleBackendVersionDrift = async () => {};
+	service.readFleetSnapshot = async () => [];
+	service.readStragglerCensus = async () => ({ count: 0, source: "build" });
+	service.resolveLocalOperatorPath = () =>
+		join(
+			stableRoot,
+			"current",
+			"tools",
+			"local-operator",
+			"bin",
+			"local-operator",
+		);
+	service.prepareStrictAppInstall = async () => ({
+		targetVersion: targets.app,
+		handoff: { stagingRoot: join(dir, "staged-app") },
+	});
+	service.commitAppInstall = async () => true;
+	service.lastUpdateInfo = { version: targets.app };
+	service.combinedAppOfferVersion = targets.app;
+
+	const spawnedCommands = [];
+	let rolloutCount = 0;
+	service.runGlobalUpdate = async (command) => {
+		spawnedCommands.push(command);
+		rolloutCount += 1;
+		const newGen = createGlobalGenerationTree(
+			stableRoot,
+			`g-013637-${rolloutCount}`,
+			targets.server,
+		);
+		activePrefix = newGen.prefix;
+		activeVersion = targets.server;
+		activeBootVersion = targets.server;
+		activeInstance = `inst-new-${rolloutCount}`;
+		return {
+			exitCode: 0,
+			stdout: "",
+			stderr: "",
+			ran: true,
+			groupPid: null,
+			timedOut: false,
+			groupStillRunning: false,
+		};
+	};
+
+	service.setupIpcHandlers();
+	const updateBackendIpc = globalThis.__loIpcHandlers["update-backend"];
+	const installCombined = globalThis.__loIpcHandlers["install-combined-update"];
+
+	t.after(async () => {
+		service.dispose();
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(resolve));
+		globalThis.__loTestPaths = originalPaths;
+		globalThis.__loTestDownload = originalDownload;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	const resetToOld = () => {
+		rmSync(join(stableRoot, "current"), { force: true });
+		symlinkSync(oldGen.genDir, join(stableRoot, "current"));
+		activePrefix = oldGen.prefix;
+		activeVersion = "0.136.36";
+		activeBootVersion = "0.136.36";
+		activeInstance = "inst-old";
+		spawnedCommands.length = 0;
+		restarts = 0;
+	};
+
+	// 1. Desktop-owned GLOBAL_INSTALL with update_target_version: true pins --target-version.
+	resetToOld();
+	startupMode = LocalOperatorStartupMode.GLOBAL_INSTALL;
+	external = false;
+	owned = true;
+	healthTargetFlag = true;
+	assert.equal(await updateBackendIpc(owner, targets.server), true);
+	assert.equal(spawnedCommands.length, 1);
+	assert.equal(spawnedCommands[0].path, oldGen.script);
+	assert.deepEqual(spawnedCommands[0].args, [
+		"update",
+		"--target-version",
+		targets.server,
+	]);
+
+	// 2. Adopted EXISTING_SERVER with update_target_version: true ALSO pins --target-version
+	// without restarting the external daemon.
+	resetToOld();
+	startupMode = LocalOperatorStartupMode.EXISTING_SERVER;
+	external = true;
+	owned = false;
+	healthTargetFlag = true;
+	assert.equal(await updateBackendIpc(owner, targets.server), true);
+	assert.equal(spawnedCommands.length, 1);
+	assert.equal(spawnedCommands[0].path, oldGen.script);
+	assert.deepEqual(spawnedCommands[0].args, [
+		"update",
+		"--target-version",
+		targets.server,
+	]);
+	assert.equal(restarts, 0, "must never restart an adopted EXISTING_SERVER");
+
+	// 3. Older server (update_target_version false or absent) falls back cleanly to bare ["update"].
+	for (const oldFlag of [false, undefined]) {
+		resetToOld();
+		startupMode = LocalOperatorStartupMode.EXISTING_SERVER;
+		external = true;
+		owned = false;
+		healthTargetFlag = oldFlag;
+		assert.equal(await updateBackendIpc(owner, targets.server), true);
+		assert.equal(spawnedCommands.length, 1);
+		assert.deepEqual(spawnedCommands[0].args, ["update"]);
+	}
+
+	// 4. Combined update remains strictly fail-closed when backendIsAppOwned() flips false
+	// after offer, never launching bare or pinned global update.
+	resetToOld();
+	startupMode = LocalOperatorStartupMode.GLOBAL_INSTALL;
+	external = false;
+	owned = true;
+	healthTargetFlag = true;
+	const offer = await service.checkForBackendUpdates(true);
+	assert.equal(offer.info?.combinedInstallable, true);
+	owned = false;
+	assert.deepEqual(await installCombined(owner, targets), {
+		status: "server_failed",
+	});
+	assert.equal(
+		spawnedCommands.length,
+		0,
+		"combined update must refuse when backendIsAppOwned() becomes false",
+	);
+
+	// 5. Wave 1 MAJOR-2: when <stable>/current on disk is already strictly newer
+	// (0.136.38) than a stale standalone click target (0.136.37) while the
+	// running daemon is still on 0.136.36, standalone falls back to bare
+	// ["update"] rather than asking `lop update --target-version 0.136.37` to
+	// downgrade.
+	resetToOld();
+	const aheadGen = createGlobalGenerationTree(
+		stableRoot,
+		"g-013638-ahead",
+		"0.136.38",
+	);
+	startupMode = LocalOperatorStartupMode.GLOBAL_INSTALL;
+	external = false;
+	owned = true;
+	healthTargetFlag = true;
+	const origRunGlobal = service.runGlobalUpdate;
+	service.runGlobalUpdate = async (command) => {
+		spawnedCommands.push(command);
+		activePrefix = aheadGen.prefix;
+		activeVersion = "0.136.38";
+		activeBootVersion = "0.136.38";
+		activeInstance = "inst-ahead-38";
+		return {
+			exitCode: 0,
+			stdout: "",
+			stderr: "",
+			ran: true,
+			groupPid: null,
+			timedOut: false,
+			groupStillRunning: false,
+		};
+	};
+	assert.equal(await updateBackendIpc(owner, targets.server), true);
+	assert.equal(spawnedCommands.length, 1);
+	assert.deepEqual(
+		spawnedCommands[0].args,
+		["update"],
+		"standalone must fall back to unpinned update when <stable>/current on disk is already ahead of target",
+	);
+
+	// 6. When <stable>/current on disk EQUALS target (0.136.37 === 0.136.37)
+	// while the running daemon is still on 0.136.36, standalone STILL pins
+	// --target-version 0.136.37 so the stale daemon rolls onto that exact build.
+	resetToOld();
+	const sameTargetGen = createGlobalGenerationTree(
+		stableRoot,
+		"g-013637-exact",
+		targets.server,
+	);
+	service.runGlobalUpdate = async (command) => {
+		spawnedCommands.push(command);
+		activePrefix = sameTargetGen.prefix;
+		activeVersion = targets.server;
+		activeBootVersion = targets.server;
+		activeInstance = "inst-exact-37";
+		return {
+			exitCode: 0,
+			stdout: "",
+			stderr: "",
+			ran: true,
+			groupPid: null,
+			timedOut: false,
+			groupStillRunning: false,
+		};
+	};
+	assert.equal(await updateBackendIpc(owner, targets.server), true);
+	assert.equal(spawnedCommands.length, 1);
+	assert.deepEqual(
+		spawnedCommands[0].args,
+		["update", "--target-version", targets.server],
+		"standalone keeps --target-version pinned when disk equals target",
+	);
+
+	// 7. Combined update (combined: true) stays strictly fail-closed when
+	// <stable>/current on disk is already 0.136.38 > 0.136.37: never falls back
+	// to unpinned ["update"] and refuses the mismatched version.
+	resetToOld();
+	const combinedOffer = await service.checkForBackendUpdates(true);
+	assert.equal(combinedOffer.info?.combinedInstallable, true);
+	// Another actor advances <stable>/current to 0.136.38 before click.
+	rmSync(join(stableRoot, "current"), { force: true });
+	symlinkSync(aheadGen.genDir, join(stableRoot, "current"));
+	service.runGlobalUpdate = async (command) => {
+		spawnedCommands.push(command);
+		return {
+			exitCode: 1,
+			stdout: "",
+			stderr: "refusing downgrade from 0.136.38 to 0.136.37",
+			ran: true,
+			groupPid: null,
+			timedOut: false,
+			groupStillRunning: false,
+		};
+	};
+	assert.deepEqual(await installCombined(owner, targets), {
+		status: "server_failed",
+	});
+	assert.equal(spawnedCommands.length, 1);
+	assert.deepEqual(
+		spawnedCommands[0].args,
+		["update", "--target-version", targets.server],
+		"combined update must stay strictly pinned and fail closed when disk is ahead of target",
+	);
+	service.runGlobalUpdate = origRunGlobal;
 });
