@@ -127,6 +127,11 @@ const SHEBANG_HEADER_BYTES = 512;
 const PYVENV_HOME_LINE = /^\s*home\s*=\s*(.+)$/m;
 const DISTLIB_EXEC_TRICK = /'''exec'\s+('(?:[^'\\]|'\\''|\\.)*'|\S+)/;
 const SHEBANG_TRAILING_FLAG = /\s+-[A-Za-z]+$/;
+const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+
+function isAbsoluteTargetPath(value: string): boolean {
+	return isAbsolute(value) || WINDOWS_ABSOLUTE_PATH.test(value);
+}
 
 function extractShebangInterpreter(filePath: string): string | null {
 	let fd: number | null = null;
@@ -285,10 +290,15 @@ export function withPythonBytecodeCache(
 	userDataDir: string,
 	executablePath?: string | null,
 ): Record<string, string | undefined> {
+	const trimmedTarget =
+		typeof executablePath === "string" ? executablePath.trim() : "";
+	// Require an absolute executable path before stripping guards: a bare name
+	// (`"python3"`) or relative path (`"./python"`) cannot be proven outside a
+	// sealed bundle without PATH/cwd resolution, so fail safe and keep guards.
 	if (
-		typeof executablePath === "string" &&
-		executablePath.trim() !== "" &&
-		!isInsideAppBundle(executablePath)
+		trimmedTarget !== "" &&
+		isAbsoluteTargetPath(trimmedTarget) &&
+		!isInsideAppBundle(trimmedTarget)
 	) {
 		const {
 			PYTHONPYCACHEPREFIX: _prefix,
@@ -367,6 +377,14 @@ export async function pruneStalePythonBytecodeCache(options: {
 			skippedReason: "aborted",
 		};
 	}
+	const userDataDir = options.userDataDir?.trim() ?? "";
+	if (!userDataDir || !isAbsoluteTargetPath(userDataDir)) {
+		return {
+			removedEntries: 0,
+			remainingEntries: 0,
+			skippedReason: "invalid-user-data-dir",
+		};
+	}
 	if (options.hasInBundlePython?.()) {
 		return {
 			removedEntries: 0,
@@ -375,7 +393,7 @@ export async function pruneStalePythonBytecodeCache(options: {
 		};
 	}
 
-	const cacheDir = resolve(pythonBytecodeCacheDir(options.userDataDir));
+	const cacheDir = resolve(pythonBytecodeCacheDir(userDataDir));
 	let entries: string[];
 	try {
 		const stats = await lstat(cacheDir);

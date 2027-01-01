@@ -191,6 +191,10 @@ export const READINESS_BUDGET_MS = 30_000;
  * progress (emitting stdout/stderr output or answering HTTP) under heavy host
  * load so Electron does not SIGTERM a healthy booting server at 30 s. */
 export const READINESS_PROGRESS_CEILING_MS = 90_000;
+/** Minimum extension increment before bumping the readiness budget, logging,
+ * and pushing an updated startup snapshot so normal fast boots (150 ms-2 s)
+ * never emit noisy budget-extension logs or redundant IPC snapshots. */
+export const READINESS_PROGRESS_STEP_MS = 5_000;
 /** How long a positive launcher usability verdict is reused across back-to-back
  * startup checks for the same resolved launcher fingerprint. */
 export const LAUNCHER_PROBE_CACHE_TTL_MS = 15_000;
@@ -202,24 +206,31 @@ const HEALTH_CHECK_TIMEOUT_MS = 3_000;
  * Pure function of the virtual readiness schedule so tests remain deterministic:
  * - A silent/stalled process stays at `baseBudgetMs` (`READINESS_BUDGET_MS`).
  * - A live process that emitted output or answered HTTP extends its budget to
- *   `lastProgressAtWaitedMs + baseBudgetMs`, capped at `ceilingMs`.
+ *   `lastProgressAtWaitedMs + baseBudgetMs` (capped at `ceilingMs`) once the
+ *   extension grows by at least `stepMs` (or reaches `ceilingMs`).
  */
 export function resolveReadinessBudgetMs(input: {
-	waitedMs: number;
 	currentBudgetMs: number;
 	lastProgressAtWaitedMs: number | null;
 	baseBudgetMs?: number;
 	ceilingMs?: number;
+	stepMs?: number;
 }): number {
 	const base = input.baseBudgetMs ?? READINESS_BUDGET_MS;
 	const ceiling = input.ceilingMs ?? READINESS_PROGRESS_CEILING_MS;
+	const step = input.stepMs ?? READINESS_PROGRESS_STEP_MS;
+	const current = Math.min(input.currentBudgetMs, ceiling);
 	if (input.lastProgressAtWaitedMs === null) {
-		return Math.min(input.currentBudgetMs, ceiling);
+		return current;
 	}
-	return Math.min(
-		ceiling,
-		Math.max(input.currentBudgetMs, input.lastProgressAtWaitedMs + base),
-	);
+	const desired = Math.min(ceiling, input.lastProgressAtWaitedMs + base);
+	if (desired <= current) {
+		return current;
+	}
+	if (desired < ceiling && desired - current < step) {
+		return current;
+	}
+	return desired;
 }
 
 /**
@@ -2779,15 +2790,22 @@ export class BackendServiceManager {
 		 * by an older one. Positives carry a brief TTL so startup calls back-to-back
 		 * share one `--version` probe without holding a stale verdict indefinitely.
 		 */
-		verdict.then((answer) => {
-			if (this.launcherVerdict !== entry) return;
-			if (!answer.usable) {
-				this.launcherVerdict = null;
-			} else {
-				entry.settledAt = Date.now();
-				entry.usable = true;
-			}
-		});
+		verdict.then(
+			(answer) => {
+				if (this.launcherVerdict !== entry) return;
+				if (!answer.usable) {
+					this.launcherVerdict = null;
+				} else {
+					entry.settledAt = Date.now();
+					entry.usable = true;
+				}
+			},
+			() => {
+				if (this.launcherVerdict === entry) {
+					this.launcherVerdict = null;
+				}
+			},
+		);
 		return verdict;
 	}
 
@@ -4037,25 +4055,26 @@ export class BackendServiceManager {
 					lastProgressAtWaitedMs = readinessWaitedMs;
 				}
 				const nextBudgetMs = resolveReadinessBudgetMs({
-					waitedMs: readinessWaitedMs,
 					currentBudgetMs: readinessBudgetMs,
 					lastProgressAtWaitedMs,
 				});
 				if (nextBudgetMs > readinessBudgetMs) {
 					readinessBudgetMs = nextBudgetMs;
-					logger.info(
-						`Backend process is alive and making startup progress; extending readiness budget to ${Math.round(readinessBudgetMs / 1000)} s.`,
-						LogFileType.BACKEND,
-					);
-					this.setStartup({
-						phase: "starting",
-						startedAt: startupStartedAt,
-						budgetMs: readinessBudgetMs,
-						attempt: this.startupAttempts,
-						settledAt: null,
-						failure: null,
-						failuresInRow: this.failuresInRow,
-					});
+					if (readinessBudgetMs > READINESS_BUDGET_MS) {
+						logger.info(
+							`Backend process is alive and making startup progress; extending readiness budget to ${Math.round(readinessBudgetMs / 1000)} s.`,
+							LogFileType.BACKEND,
+						);
+						this.setStartup({
+							phase: "starting",
+							startedAt: startupStartedAt,
+							budgetMs: readinessBudgetMs,
+							attempt: this.startupAttempts,
+							settledAt: null,
+							failure: null,
+							failuresInRow: this.failuresInRow,
+						});
+					}
 				}
 
 				const delay = readinessPollDelayMs(readinessWaitedMs);

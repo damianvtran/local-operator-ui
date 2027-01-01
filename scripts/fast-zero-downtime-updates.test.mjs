@@ -217,6 +217,30 @@ test("Fix 1: withPythonBytecodeCache strips bytecode vars for out-of-bundle inst
 		pythonBytecodeCacheDir(userData),
 	);
 	assert.equal(unknownEnv.PYTHONDONTWRITEBYTECODE, "1");
+
+	// MINOR-1: Bare command names and relative paths fail safe and retain guards.
+	for (const nonAbsolute of [
+		"python3",
+		"local-operator",
+		"./python",
+		"../bin/python",
+	]) {
+		const guarded = withPythonBytecodeCache(
+			{ PATH: "/usr/bin", PYTHONDONTWRITEBYTECODE: "0" },
+			userData,
+			nonAbsolute,
+		);
+		assert.equal(
+			guarded.PYTHONPYCACHEPREFIX,
+			pythonBytecodeCacheDir(userData),
+			`${nonAbsolute}: bare/relative executable must keep out-of-bundle prefix`,
+		);
+		assert.equal(
+			guarded.PYTHONDONTWRITEBYTECODE,
+			"1",
+			`${nonAbsolute}: bare/relative executable must keep PYTHONDONTWRITEBYTECODE=1`,
+		);
+	}
 });
 
 test("Fix 1: hasInBundlePythonRuntime ignores seed dir and pruneStalePythonBytecodeCache safely prunes leaked cache", async () => {
@@ -268,6 +292,16 @@ test("Fix 1: hasInBundlePythonRuntime ignores seed dir and pruneStalePythonBytec
 	});
 	assert.equal(aborted.skippedReason, "aborted");
 	assert.equal(aborted.removedEntries, 0);
+
+	// MINOR-5: Empty or relative userDataDir safely no-ops without touching cwd.
+	for (const badDir of ["", "   ", "relative/userdata", "./userdata"]) {
+		const invalid = await pruneStalePythonBytecodeCache({
+			userDataDir: badDir,
+			hasInBundlePython: () => false,
+		});
+		assert.equal(invalid.skippedReason, "invalid-user-data-dir", badDir);
+		assert.equal(invalid.removedEntries, 0, badDir);
+	}
 
 	// Bounded by maxEntries: removes 1 entry first, leaving the remaining 2.
 	const bounded = await pruneStalePythonBytecodeCache({
@@ -831,6 +865,221 @@ test("Fix 2: owned healthy generation server with pending background rollover co
 		1,
 		"timeout while unhealthy must fall back to restart",
 	);
+
+	// MAJOR-1: Owned rollover emits `converging: true` synchronously BEFORE any
+	// `convergenceEnded: true` observation can fire, and makes zero extra
+	// `getInstalledBackendVersion()` round-trip between them.
+	{
+		rmSync(currentLink, { force: true });
+		symlinkSync(genOld.gen, currentLink);
+		const harness = await loadUpdateServiceHarness(userData);
+		let versionReads = 0;
+		const currentRecord = {
+			bootVersion: "0.136.22",
+			instanceId: "inst-old",
+			prefix: genOld.venv,
+			installKind: "uv-tool",
+			startedByApp: true,
+			reloadable: true,
+		};
+		const backend = {
+			getStartupMode: () => harness.LocalOperatorStartupMode.GLOBAL_INSTALL,
+			isUsingExternalBackend: () => false,
+			checkIsAutoUpdating: () => false,
+			setAutoUpdating: () => {},
+			getStatusSnapshot: () => ({ state: "attached", owned: true }),
+			servingInstall: () => ({
+				readings: currentRecord,
+				owned: { owned: true, reason: "test-owned" },
+			}),
+			servingSessionFleet: async () => [],
+			requestDesktop: async () => ({
+				status: 200,
+				body: { result: { runtimes: [] } },
+			}),
+			restart: async () => true,
+			start: async () => true,
+		};
+		const service = new harness.UpdateService(harness.mainWindow, backend, {
+			quietReason: "test",
+		});
+		service.resolveLocalOperatorPath = () => globalCli;
+		service.readRunningBackend = async () => ({
+			version: currentRecord.bootVersion,
+			prefix: currentRecord.prefix,
+			installKind: "uv-tool",
+		});
+		service.getInstalledBackendVersion = async () => {
+			versionReads++;
+			return currentRecord.bootVersion;
+		};
+		service.checkBackendHealth = async () => true;
+		service.runGlobalUpdate = async () => {
+			const tmpLink = join(root, `next-order-${Date.now()}-${Math.random()}`);
+			symlinkSync(genNew.gen, tmpLink);
+			renameSync(tmpLink, currentLink);
+			return {
+				exitCode: 0,
+				stdout: buildPendingReport(genNew.gen),
+				stderr: "",
+				ran: true,
+				groupPid: null,
+				timedOut: false,
+				groupStillRunning: false,
+			};
+		};
+		try {
+			const ok = await service.updateBackend("0.136.23");
+			assert.equal(ok, true);
+			assert.equal(
+				versionReads,
+				0,
+				"MAJOR-1: no extra getInstalledBackendVersion round-trip during owned rollover",
+			);
+			currentRecord.bootVersion = "0.136.23";
+			currentRecord.instanceId = "inst-new";
+			currentRecord.prefix = genNew.venv;
+			service.observeAttachedPromotion(false);
+			const completedIdx = harness.sent.findIndex(
+				(e) =>
+					e.channel === "backend-update-completed" &&
+					e.payload?.converging === true,
+			);
+			const endedIdx = harness.sent.findIndex(
+				(e) =>
+					e.channel === "backend-update-not-available" &&
+					e.payload?.convergenceEnded === true,
+			);
+			assert.ok(completedIdx >= 0 && endedIdx > completedIdx);
+			assert.ok(
+				harness.sent[endedIdx].payload.observationId >
+					harness.sent[completedIdx].payload.observationId,
+				"MAJOR-1: convergenceEnded observationId must strictly follow converging completion",
+			);
+		} finally {
+			service.dispose();
+		}
+	}
+
+	// MAJOR-2: handleOwnedPromotionTimeout emits terminal `convergenceEnded: true`
+	// when checkBackendHealth() or backend.restart() throws, and NEVER calls
+	// backend.restart() after dispose().
+	for (const fault of [
+		"restart-throws",
+		"health-throws",
+		"dispose-mid-health",
+	]) {
+		rmSync(currentLink, { force: true });
+		symlinkSync(genOld.gen, currentLink);
+		const harness = await loadUpdateServiceHarness(userData);
+		let restarts = 0;
+		const currentRecord = {
+			bootVersion: "0.136.22",
+			instanceId: "inst-old",
+			prefix: genOld.venv,
+			installKind: "uv-tool",
+			startedByApp: true,
+			reloadable: true,
+		};
+		const backend = {
+			getStartupMode: () => harness.LocalOperatorStartupMode.GLOBAL_INSTALL,
+			isUsingExternalBackend: () => false,
+			checkIsAutoUpdating: () => false,
+			setAutoUpdating: () => {},
+			getStatusSnapshot: () => ({ state: "attached", owned: true }),
+			servingInstall: () => ({
+				readings: currentRecord,
+				owned: { owned: true, reason: "test-owned" },
+			}),
+			servingSessionFleet: async () => [],
+			requestDesktop: async () => ({
+				status: 200,
+				body: { result: { runtimes: [] } },
+			}),
+			restart: async () => {
+				restarts++;
+				if (fault === "restart-throws") {
+					throw new Error("synthetic restart rejection");
+				}
+				return true;
+			},
+			start: async () => true,
+		};
+		const service = new harness.UpdateService(harness.mainWindow, backend, {
+			quietReason: "test",
+		});
+		service.resolveLocalOperatorPath = () => globalCli;
+		service.readRunningBackend = async () => ({
+			version: currentRecord.bootVersion,
+			prefix: currentRecord.prefix,
+			installKind: "uv-tool",
+		});
+		service.checkBackendHealth = async () => true;
+		service.runGlobalUpdate = async () => {
+			const tmpLink = join(root, `next-m2-${Date.now()}-${Math.random()}`);
+			symlinkSync(genNew.gen, tmpLink);
+			renameSync(tmpLink, currentLink);
+			return {
+				exitCode: 0,
+				stdout: buildPendingReport(genNew.gen),
+				stderr: "",
+				ran: true,
+				groupPid: null,
+				timedOut: false,
+				groupStillRunning: false,
+			};
+		};
+		try {
+			assert.equal(await service.updateBackend("0.136.23"), true);
+			if (fault === "restart-throws") {
+				service.checkBackendHealth = async () => false;
+				service.observeAttachedPromotion(true);
+				await new Promise((r) => setTimeout(r, 25));
+				assert.equal(restarts, 1);
+				const ended = harness.sent.findLast(
+					(e) => e.channel === "backend-update-not-available",
+				)?.payload;
+				assert.equal(
+					ended?.convergenceEnded,
+					true,
+					"MAJOR-2: restart throw must still emit convergenceEnded: true",
+				);
+			} else if (fault === "health-throws") {
+				service.checkBackendHealth = async () => {
+					throw new Error("synthetic health check error");
+				};
+				service.observeAttachedPromotion(true);
+				await new Promise((r) => setTimeout(r, 25));
+				assert.equal(restarts, 0);
+				const ended = harness.sent.findLast(
+					(e) => e.channel === "backend-update-not-available",
+				)?.payload;
+				assert.equal(
+					ended?.convergenceEnded,
+					true,
+					"MAJOR-2: health check throw must still emit convergenceEnded: true",
+				);
+			} else {
+				let resolveHealth = null;
+				service.checkBackendHealth = () =>
+					new Promise((resolve) => {
+						resolveHealth = resolve;
+					});
+				service.observeAttachedPromotion(true);
+				await new Promise((r) => setTimeout(r, 10));
+				service.dispose();
+				resolveHealth(false);
+				await new Promise((r) => setTimeout(r, 25));
+				assert.equal(
+					restarts,
+					0,
+					"MAJOR-2: dispose() while checkBackendHealth() is pending must never call backend.restart()",
+				);
+			}
+		} finally {
+			service.dispose();
+		}
+	}
 });
 
 test("Fix 3(a)+(b): manual background prestage reuse, single-flight join, abort, and preflight verification caches", async () => {
@@ -974,6 +1223,32 @@ test("Fix 3(a)+(b): manual background prestage reuse, single-flight join, abort,
 		assert.equal(await service.probeInstalledBundleSeal("0.84.18"), null);
 		assert.equal(sealProbes, 4, "unavailable seal result must never be cached");
 
+		// MINOR-3: Legacy bundle carrying Contents/Resources/python_aarch64 MUST
+		// bypass the incumbent seal cache so post-startup `.pyc` writes are caught.
+		const legacyPyDir = join(
+			bundlePath,
+			"Contents",
+			"Resources",
+			"python_aarch64",
+		);
+		mkdirSync(legacyPyDir, { recursive: true });
+		service.readBundleSeal = async () => {
+			sealProbes++;
+			return {
+				seal: { kind: "sealed", detail: "valid on disk" },
+				probe: { ran: true, exitCode: 0, stdout: "", stderr: "" },
+			};
+		};
+		assert.equal(await service.probeInstalledBundleSeal("0.84.18"), null);
+		assert.equal(sealProbes, 5);
+		assert.equal(await service.probeInstalledBundleSeal("0.84.18"), null);
+		assert.equal(
+			sealProbes,
+			6,
+			"MINOR-3: legacy bundle with in-bundle Python must bypass incumbent seal cache",
+		);
+		rmSync(legacyPyDir, { recursive: true, force: true });
+
 		// Restore sealed probe for 3(a) manual prestage tests.
 		service.readBundleSeal = async () => ({
 			seal: { kind: "sealed", detail: "valid on disk" },
@@ -1100,6 +1375,134 @@ test("Fix 3(a)+(b): manual background prestage reuse, single-flight join, abort,
 			"cancellation aborted in-flight manual prestage",
 		);
 		assert.equal(service.stagedManualApp, null);
+
+		// Scenario 4 (MAJOR-4): With automatic updates enabled (canScheduleOvernight
+		// + automaticPreference=true + backgroundPrestageInitialDelayMs=0), emitting
+		// `update-downloaded` runs AT MOST ONE stageInstallerHandoff (never concurrent
+		// manual + stay-closed extractions), and clicking Install Now adopts the
+		// stay-closed bundle and flips its state plist to launchAfterInstallation: true.
+		const prevElectron = Object.getOwnPropertyDescriptor(
+			process.versions,
+			"electron",
+		);
+		Object.defineProperty(process.versions, "electron", {
+			value: "45.1.0",
+			configurable: true,
+		});
+		try {
+			const autoRoot = makeTempDir("lo-fix3-major4-");
+			const autoUserData = join(autoRoot, "userData");
+			mkdirSync(autoUserData, { recursive: true });
+			const autoHarness = await loadUpdateServiceHarness(autoUserData);
+			const autoService = new autoHarness.UpdateService(
+				autoHarness.mainWindow,
+				null,
+				{
+					quietReason: null,
+					overnightWindowless: () => false,
+					backgroundPrestageInitialDelayMs: 0,
+				},
+			);
+			autoService.runningBundleProbe = () => bundlePath;
+			autoService.runningFromDiskImage = () => null;
+			autoService.freeBytesAt = () => 50 * 1024 * 1024 * 1024;
+			autoService.inspectStagedSignature = async () => null;
+			autoService.downloadedArtifactPath = zipPath;
+			autoService.bundleIdentifier = () => "com.local-operator";
+			autoService.readBundleSeal = async () => ({
+				seal: { kind: "sealed", detail: "valid on disk" },
+				probe: { ran: true, exitCode: 0, stdout: "", stderr: "" },
+			});
+			let autoStageCalls = 0;
+			let activeStages = 0;
+			let peakConcurrentStages = 0;
+			const intentsSeen = [];
+			autoService.stageInstallerHandoff = async (stageInfo, intent) => {
+				autoStageCalls++;
+				activeStages++;
+				peakConcurrentStages = Math.max(peakConcurrentStages, activeStages);
+				intentsSeen.push(intent);
+				await new Promise((r) => setTimeout(r, 15));
+				activeStages--;
+				const stagingRoot = updateStagingDir({
+					userDataDir: autoUserData,
+					version: stageInfo.version,
+					nonce: `auto-${autoStageCalls}`,
+				});
+				const stagedAppPath = join(stagingRoot, "Local Operator.app");
+				const statePath = stagingStatePath(stagingRoot);
+				mkdirSync(stagedAppPath, { recursive: true });
+				writeFileSync(
+					statePath,
+					JSON.stringify({
+						bundleIdentifier: "com.local-operator",
+						targetBundleURL: `file://${encodeURI(bundlePath)}/`,
+						updateBundleURL: `file://${encodeURI(stagedAppPath)}/`,
+						launchAfterInstallation: intent !== "stay-closed",
+						useUpdateBundleName: true,
+					}),
+				);
+				return {
+					kind: "staged",
+					handoff: {
+						stagingRoot,
+						stagedAppPath,
+						shipItPath,
+						statePath,
+						label: "com.local-operator.ShipIt",
+						logPath: join(autoRoot, "ShipIt_stderr.log"),
+					},
+				};
+			};
+			try {
+				await autoHarness.autoUpdater.emitAsync("update-downloaded", info);
+				if (autoService.backgroundPrestagePromise) {
+					await autoService.backgroundPrestagePromise;
+				}
+				if (autoService.manualPrestageInFlight) {
+					await autoService.manualPrestageInFlight.promise;
+				}
+				assert.equal(
+					autoStageCalls,
+					1,
+					`MAJOR-4: automatic updates enabled must run at most ONE extraction (saw intents ${JSON.stringify(intentsSeen)})`,
+				);
+				assert.equal(
+					peakConcurrentStages,
+					1,
+					"MAJOR-4: never run two concurrent extractions",
+				);
+				assert.deepEqual(intentsSeen, ["stay-closed"]);
+				assert.ok(autoService.stagedQuitApp);
+
+				// Clicking Install Now adopts the stay-closed staged app and flips ONLY
+				// the sibling state plist to launchAfterInstallation: true (0 re-extraction!).
+				const adopted = await autoService.prepareAppInstall(info, "manual");
+				assert.equal(
+					autoStageCalls,
+					1,
+					"MAJOR-4: manual Install Now adopted stay-closed bundle without re-extracting",
+				);
+				assert.ok(adopted?.handoff);
+				const stateJson = JSON.parse(
+					readFileSync(adopted.handoff.statePath, "utf8"),
+				);
+				assert.equal(
+					stateJson.launchAfterInstallation,
+					true,
+					"MAJOR-4: adopted state plist must enable relaunch for manual Install Now",
+				);
+				autoService.discardPreparedApp(adopted.handoff);
+			} finally {
+				autoService.dispose();
+			}
+		} finally {
+			if (prevElectron) {
+				Object.defineProperty(process.versions, "electron", prevElectron);
+			} else {
+				Reflect.deleteProperty(process.versions, "electron");
+			}
+		}
 	} finally {
 		service.dispose();
 	}
@@ -1259,6 +1662,29 @@ test("Fix 4(a): checkLocalOperatorExists coalesces concurrent and back-to-back s
 		nextVerdict = { usable: true, interpreter: null, version: "0.136.23" };
 		assert.equal(await manager.checkLocalOperatorExists(), true);
 		assert.equal(probeCalls, 4, "settled negative must re-probe on next call");
+
+		// 5. MINOR-4: Rejected probe clears launcherVerdict so the next call re-probes.
+		rmSync(launcherLink, { force: true });
+		writeFileSync(launcherLink, "#!/bin/sh\necho 0.136.24\n");
+		let rejectOnce = true;
+		globalThis.__fix4aProbe = async () => {
+			probeCalls++;
+			if (rejectOnce) {
+				rejectOnce = false;
+				throw new Error("synthetic probe rejection");
+			}
+			return { usable: true, interpreter: null, version: "0.136.24" };
+		};
+		await assert.rejects(() => manager.checkLocalOperatorExists(), {
+			message: "synthetic probe rejection",
+		});
+		assert.equal(probeCalls, 5);
+		assert.equal(await manager.checkLocalOperatorExists(), true);
+		assert.equal(
+			probeCalls,
+			6,
+			"MINOR-4: rejected probe must clear cached launcherVerdict slot",
+		);
 	} finally {
 		await manager.stop(false).catch(() => {});
 	}
@@ -1332,12 +1758,11 @@ if (mode === "progress-then-ready") {
 		`,
 	);
 
-	// 1. Pure schedule unit assertions.
+	// 1. Pure schedule unit assertions (including MINOR-2 coarse stepping).
 	assert.equal(READINESS_BUDGET_MS, 30_000);
 	assert.equal(READINESS_PROGRESS_CEILING_MS, 90_000);
 	assert.equal(
 		resolveReadinessBudgetMs({
-			waitedMs: 29_000,
 			currentBudgetMs: 30_000,
 			lastProgressAtWaitedMs: null,
 		}),
@@ -1346,16 +1771,22 @@ if (mode === "progress-then-ready") {
 	);
 	assert.equal(
 		resolveReadinessBudgetMs({
-			waitedMs: 25_000,
+			currentBudgetMs: 30_000,
+			lastProgressAtWaitedMs: 150,
+		}),
+		30_000,
+		"MINOR-2: fast 150 ms boot progress does not spam budget extension past 30 s",
+	);
+	assert.equal(
+		resolveReadinessBudgetMs({
 			currentBudgetMs: 30_000,
 			lastProgressAtWaitedMs: 20_000,
 		}),
 		50_000,
-		"recent progress extends budget to lastProgress + base",
+		"recent progress >= step extends budget to lastProgress + base",
 	);
 	assert.equal(
 		resolveReadinessBudgetMs({
-			waitedMs: 85_000,
 			currentBudgetMs: 80_000,
 			lastProgressAtWaitedMs: 80_000,
 		}),

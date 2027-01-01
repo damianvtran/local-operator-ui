@@ -5906,9 +5906,6 @@ app
 		// Deferred, bounded, non-blocking, and unref'd so it never delays startup
 		// or holds the app open on quit.
 		const bytecodePruneAbort = new AbortController();
-		app.once("before-quit", () => {
-			bytecodePruneAbort.abort();
-		});
 		const bytecodePruneTimer = setTimeout(() => {
 			void pruneStalePythonBytecodeCache({
 				userDataDir: app.getPath("userData"),
@@ -5931,6 +5928,10 @@ app
 				});
 		}, 20_000);
 		bytecodePruneTimer.unref();
+		app.once("before-quit", () => {
+			clearTimeout(bytecodePruneTimer);
+			bytecodePruneAbort.abort();
+		});
 
 		// Check if backend manager is disabled via environment variable
 		const isBackendManagerDisabled =

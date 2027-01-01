@@ -3085,9 +3085,9 @@ export const UpdateNotification = ({
 							observationId,
 							notRestarted: true,
 							unattended: false,
-							restartable: false,
+							restartable: info.restartable === true,
 							releaseRead: true,
-							appOwnedEnvironment: false,
+							appOwnedEnvironment: info.appOwnedEnvironment === true,
 							kind: "landed",
 						});
 					}
