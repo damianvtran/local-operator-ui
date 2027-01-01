@@ -93,16 +93,18 @@ const paintCache = await import(
 	`data:text/javascript;base64,${Buffer.from(paintBundle.outputFiles[0].text).toString("base64")}`
 );
 
-/** A tracer on a fake clock, frame queue and timer list. */
+/** A tracer on a fake clock, frame queue, task queue and timer list. */
 function rig() {
 	const clock = { now: 0 };
 	const frames = [];
+	const tasks = [];
 	const timers = new Map();
 	let nextTimer = 1;
 	const lines = [];
 	const tracer = createOpenTracer({
 		now: () => clock.now,
 		nextFrame: (cb) => frames.push(cb),
+		nextTask: (cb) => tasks.push(cb),
 		log: (line) => lines.push(line),
 		setTimer: (cb, ms) => {
 			const id = nextTimer++;
@@ -120,6 +122,10 @@ function rig() {
 		flushFrames(ms) {
 			if (ms !== undefined) clock.now = ms;
 			for (const cb of frames.splice(0)) cb();
+		},
+		flushTasks(ms) {
+			if (ms !== undefined) clock.now = ms;
+			for (const cb of tasks.splice(0)) cb();
 		},
 		fireTimers(ms) {
 			clock.now = ms;
@@ -167,7 +173,7 @@ test("a full switch reports every stage in ms from the click and settles once", 
 	assert.equal(r.lines.length, 1);
 	assert.equal(
 		r.lines[0],
-		`[open-trace] t=${t} clickEpochMs=${fields(r.lines[0]).clickEpochMs} session=abc123 via=sidebar outcome=settled store=- routed=4 request=- snapshot=800 content=900 painted=916 sendable=810 settled=916 paint=- paintAt=- paintRows=- paintBytes=- paintReason=- paintFills=- seed=- replay=- flush=-`,
+		`[open-trace] t=${t} clickEpochMs=${fields(r.lines[0]).clickEpochMs} session=abc123 via=sidebar outcome=settled store=- taskEnd=- freeTask=916 routed=4 request=- snapshot=800 content=900 painted=916 sendable=810 settled=916 paint=- paintAt=- paintRows=- paintBytes=- paintReason=- paintFills=- seed=- replay=- flush=-`,
 	);
 	assert.ok(Number(fields(r.lines[0]).clickEpochMs) >= beforeClickEpoch);
 	assert.ok(Number(fields(r.lines[0]).clickEpochMs) <= afterClickEpoch);
@@ -221,6 +227,55 @@ test("first write wins for every stage", () => {
 	r.tracer.note("s1", "content");
 	r.flushFrames(520);
 	assert.equal(fields(r.lines[0]).snapshot, "10");
+});
+
+test("the task boundary pair splits the click's own task from the frame after it", () => {
+	const r = rig();
+	r.at(1000);
+	r.tracer.begin("s1", "sidebar");
+	// The posted task runs once the click task (handler + sync commit + layout
+	// effects) is over: that task's end is where the commit JS stops.
+	r.at(1090);
+	r.flushTasks(1090);
+	// The frame after the click renders; the first task after THAT is freeTask.
+	r.at(1100);
+	r.tracer.note("s1", "sendable");
+	r.tracer.note("s1", "content");
+	r.flushFrames(1140);
+	const f = fields(r.lines[0]);
+	assert.equal(f.taskEnd, "90", "taskEnd is the first task after the click");
+	assert.equal(
+		f.freeTask,
+		"140",
+		"freeTask is the first task after that frame",
+	);
+	assert.equal(f.painted, "140");
+});
+
+test("a superseded trace's task and free-task probes stamp nothing on its successor", () => {
+	const r = rig();
+	r.at(0);
+	r.tracer.begin("aaa", "open");
+	r.at(40);
+	r.tracer.begin("bbb", "open");
+	r.at(60);
+	r.flushTasks(60); // A's task probe and B's, both from the queue
+	r.at(70);
+	r.flushFrames(70); // A's frame probe and B's
+	r.at(80);
+	r.tracer.note("bbb", "content");
+	r.tracer.note("bbb", "sendable");
+	r.flushFrames(96);
+	assert.equal(r.lines.length, 2, "A superseded at B's begin, then B settled");
+	const fa = fields(r.lines[0]);
+	assert.equal(fa.session, "aaa");
+	assert.equal(fa.outcome, "superseded");
+	assert.equal(fa.taskEnd, "-", "A's probe runs after A's line is written");
+	assert.equal(fa.freeTask, "-");
+	const fb = fields(r.lines[1]);
+	assert.equal(fb.outcome, "settled");
+	assert.equal(fb.taskEnd, "20", "B's own posted task, timed from B's click");
+	assert.equal(fb.freeTask, "30");
 });
 
 test("A->B before A paints: A is superseded, and its late frame never lands on B", () => {
@@ -314,7 +369,7 @@ test("fail ends only the matching trace", () => {
 
 test("no-content guard: the line is a fixed grammar of ids, labels and numbers", () => {
 	const shape =
-		/^\[open-trace\] t=\d+ clickEpochMs=(\d+(\.\d+)?|-) session=([A-Za-z0-9_-]{1,80}|\?) via=(sidebar|open|native) outcome=(settled|superseded|missing|left|timeout) store=(\d+|-) routed=(\d+|-) request=(\d+|-) snapshot=(\d+|-) content=(\d+|-) painted=(\d+|-) sendable=(\d+|-) settled=(\d+|-) paint=(cache|none|empty|-) paintAt=(\d+|-) paintRows=(\d+|-) paintBytes=(\d+|-) paintReason=(no-entry|empty-after-trim|evicted|-) paintFills=([01]|-)( seed=([01]|-))?( replay=(\d+|-))?( flush=(\d+|-))?( by=t\d+)?$/;
+		/^\[open-trace\] t=\d+ clickEpochMs=(\d+(\.\d+)?|-) session=([A-Za-z0-9_-]{1,80}|\?) via=(sidebar|open|native) outcome=(settled|superseded|missing|left|timeout) store=(\d+|-) taskEnd=(\d+|-) freeTask=(\d+|-) routed=(\d+|-) request=(\d+|-) snapshot=(\d+|-) content=(\d+|-) painted=(\d+|-) sendable=(\d+|-) settled=(\d+|-) paint=(cache|none|empty|-) paintAt=(\d+|-) paintRows=(\d+|-) paintBytes=(\d+|-) paintReason=(no-entry|empty-after-trim|evicted|-) paintFills=([01]|-)( seed=([01]|-))?( replay=(\d+|-))?( flush=(\d+|-))?( by=t\d+)?$/;
 	const line = formatOpenTraceLine(
 		{
 			token: 7,
@@ -955,6 +1010,8 @@ function paneRig(init = {}) {
 		...init,
 	};
 	const stamps = [];
+	const frames = [];
+	let boxesReads = 0;
 	const deps = {
 		activeSessionId: () => live.target,
 		currentToken: () => live.token,
@@ -965,9 +1022,22 @@ function paneRig(init = {}) {
 		get visibleRows() {
 			return live.visibleRows;
 		},
-		boxes: () => live.boxes,
+		afterFrame: (measure) => frames.push(measure),
+		boxes: () => {
+			boxesReads += 1;
+			return live.boxes;
+		},
 	};
-	return { live, stamps, deps };
+	return {
+		live,
+		stamps,
+		deps,
+		boxesReads: () => boxesReads,
+		/** Runs whatever the pane deferred to the next frame. */
+		flushFrame() {
+			for (const measure of frames.splice(0)) measure();
+		},
+	};
 }
 
 const seededEntry = (rows, bytes) => ({ transcript: { records: rows }, bytes });
@@ -998,6 +1068,7 @@ test("R1-1: a trace active at the first commit is stamped once, with that run's 
 	});
 	const trace = createPanePaintTrace();
 	tracePanePaint(trace, pane.deps);
+	pane.flushFrame();
 	// A newer trace begins, and this pane commits again on the same mount.
 	pane.live.token = 4;
 	pane.live.cached = seededEntry([], 0);
@@ -1057,6 +1128,7 @@ test("R1-2: the fill is the scroller's inner box, not its clientHeight", () => {
 		visibleRows: 2,
 	});
 	tracePanePaint(createPanePaintTrace(), pane.deps);
+	pane.flushFrame();
 	const fill = pane.stamps.find((stamp) => stamp.stamp.kind === "fills");
 	assert.equal(fill?.stamp.fills, true, "padding comes off the scroller's box");
 
@@ -1068,11 +1140,37 @@ test("R1-2: the fill is the scroller's inner box, not its clientHeight", () => {
 	});
 	short.live.boxes = { ...short.live.boxes, contentHeight: 480 };
 	tracePanePaint(createPanePaintTrace(), short.deps);
+	short.flushFrame();
 	assert.equal(
 		short.stamps.find((stamp) => stamp.stamp.kind === "fills")?.stamp.fills,
 		false,
 		"a pane that really under-fills still reads as short",
 	);
+});
+
+test("R1-2: the fill is measured on the next frame, never in the commit's own layout effect", () => {
+	const pane = paneRig({
+		target: "abc",
+		token: 3,
+		cached: seededEntry([1, 2], 20),
+		visibleRows: 2,
+	});
+	tracePanePaint(createPanePaintTrace(), pane.deps);
+	assert.equal(
+		pane.boxesReads(),
+		0,
+		"the commit reads no geometry: no forced style recalc + layout in the click's task",
+	);
+	assert.deepEqual(
+		pane.stamps.map((stamp) => stamp.stamp.kind),
+		["seed"],
+		"the seed is still stamped at the commit",
+	);
+	pane.flushFrame();
+	assert.equal(pane.boxesReads(), 1);
+	const fill = pane.stamps.find((stamp) => stamp.stamp.kind === "fills");
+	assert.equal(fill?.stamp.fills, true, "the same comparison, one frame later");
+	assert.equal(fill?.token, 3, "stamped under the commit's own trace token");
 });
 
 test("R1-2: a pane whose refs are not attached stamps the seed and no fill", () => {
@@ -1083,6 +1181,7 @@ test("R1-2: a pane whose refs are not attached stamps the seed and no fill", () 
 	});
 	pane.live.boxes = null;
 	tracePanePaint(createPanePaintTrace(), pane.deps);
+	pane.flushFrame();
 	assert.deepEqual(
 		pane.stamps.map((stamp) => stamp.stamp.kind),
 		["seed"],
@@ -1188,6 +1287,63 @@ test("dropPaint forgets the miss note with the entry", () => {
 	);
 });
 
+test("a departed pane's paint write is queued off the caller's task, and a read applies it first", () => {
+	paintCache.__resetPaintCache();
+	paintCache.queueWritePaint("queued", { transcript: stateOf([row("q", 10)]) });
+	assert.equal(
+		paintCache.__pendingPaintWrites(),
+		1,
+		"queued, not written in the click's own task",
+	);
+	// Re-entering before the task runs: the mount's read applies the queued write
+	// first, so the pane seeds from the same entry a synchronous write would have
+	// left. No stale or absent entry is ever observable.
+	const paint = paintCache.readPaint("queued");
+	assert.equal(paint?.transcript.records[0]?.id, "q");
+	assert.equal(
+		paintCache.__pendingPaintWrites(),
+		0,
+		"the read flushed the queue",
+	);
+});
+
+test("a queued paint write lands in a task of its own when nothing reads it first", async () => {
+	paintCache.__resetPaintCache();
+	paintCache.queueWritePaint("bg", { transcript: stateOf([row("b", 12)]) });
+	assert.equal(paintCache.__pendingPaintWrites(), 1);
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(
+		paintCache.__pendingPaintWrites(),
+		0,
+		"the posted task flushed the queue",
+	);
+	assert.equal(paintCache.readPaint("bg")?.transcript.records[0]?.id, "b");
+});
+
+test("dropPaint cancels a queued write for the conversation the backend says is gone", () => {
+	paintCache.__resetPaintCache();
+	paintCache.queueWritePaint("gone-queued", {
+		transcript: stateOf([row("g", 10)]),
+	});
+	paintCache.dropPaint("gone-queued");
+	assert.equal(paintCache.__pendingPaintWrites(), 0);
+	assert.equal(paintCache.readPaint("gone-queued"), null);
+});
+
+test("a direct writePaint after a queued one applies the queued write first, in call order", () => {
+	paintCache.__resetPaintCache();
+	paintCache.queueWritePaint("ordered", {
+		transcript: stateOf([row("older", 4)]),
+	});
+	paintCache.writePaint("ordered", { transcript: stateOf([row("newer", 4)]) });
+	assert.equal(
+		paintCache.readPaint("ordered")?.transcript.records[0]?.id,
+		"newer",
+		"the newer direct write is the one left in the cache",
+	);
+	assert.equal(paintCache.__pendingPaintWrites(), 0);
+});
+
 test("wiring: the pane delegates its first commit to the tested tracePanePaint", () => {
 	const transcript = read("features/chat/canonical/canonical-transcript.tsx");
 	/*
@@ -1208,6 +1364,16 @@ test("wiring: the pane delegates its first commit to the tested tracePanePaint",
 	);
 	assert.match(transcript, /readPaint,\s*missReason: paintMissReason,/);
 	assert.match(transcript, /visibleRows: visible\.length,/);
+	/*
+	 * The fill is measured on the NEXT frame, never in the layout effect that
+	 * commits the rows: reading geometry there forced a style recalc + layout of
+	 * the fresh pane inside the click's own task (architect job 2c7355d0a83d).
+	 */
+	assert.match(transcript, /afterFrame: \(measure\) => \{/);
+	assert.match(
+		transcript,
+		/afterFrame: \(measure\) => \{\s*if \(typeof requestAnimationFrame === "function"\)\s*requestAnimationFrame\(\(\) => measure\(\)\);/,
+	);
 	assert.match(
 		transcript,
 		/contentHeight: content\.getBoundingClientRect\(\)\.height,/,
@@ -1235,6 +1401,13 @@ const read = (rel) => readFileSync(join(SRC, rel), "utf8");
 test("wiring: every stage has its one hook and the entrances start traces", () => {
 	const open = read("features/chat/open-conversation.ts");
 	const hook = read("shared/hooks/use-canonical-session.ts");
+	/*
+	 * The departing pane's paint write is QUEUED off the click's task (architect
+	 * job 2c7355d0a83d): the cleanup must not call the synchronous writer, whose
+	 * record walk and re-measure ran in the click's own task/frame.
+	 */
+	assert.match(hook, /queueWritePaint\(sessionId, \{/);
+	assert.doesNotMatch(hook, /\bwritePaint\(sessionId, \{/);
 	assert.match(
 		open,
 		/*

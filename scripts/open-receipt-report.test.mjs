@@ -363,10 +363,12 @@ test("the reporter is single-shot, deferred and silent on a throwing transport",
 test("a trace end carries epoch stamps derived from the click bridge", () => {
 	const clock = { now: 500 };
 	const frames = [];
+	const tasks = [];
 	const lines = [];
 	const tracer = createOpenTracer({
 		now: () => clock.now,
 		nextFrame: (callback) => frames.push(callback),
+		nextTask: (callback) => tasks.push(callback),
 		log: (line) => lines.push(line),
 		setTimer: () => 1,
 		clearTimer: () => {},

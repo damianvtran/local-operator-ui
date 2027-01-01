@@ -156,10 +156,10 @@ import {
 	deliveredHistoryProjection,
 	dropPaint,
 	freshPaintScroll,
+	queueWritePaint,
 	readCompatiblePaint,
 	readPaintCursor,
 	requestedHistoryProjection,
-	writePaint,
 } from "@shared/store/paint-cache";
 import type {
 	DeltaResumeFrontendBaseline,
@@ -9122,8 +9122,16 @@ export function useCanonicalSessionStream(
 			const painted = viewRef.current.transcript;
 			// Nothing to cache for a conversation this window never painted: an
 			// empty transcript would be a cache hit that correctly paints nothing.
+			//
+			// QUEUED, NOT WRITTEN HERE (architect job 2c7355d0a83d): this cleanup
+			// runs inside the click's own task/frame, and `writePaint` walks every
+			// record and re-measures up to 200 of them. `queueWritePaint` defers
+			// that work to a task of its own while keeping the semantics a read
+			// depends on: a read of this conversation first applies its queued
+			// write, so a re-entry before the task runs sees the same entry the
+			// synchronous write would have left.
 			if (painted.records.length > 0)
-				writePaint(sessionId, {
+				queueWritePaint(sessionId, {
 					transcript: painted,
 					projection: paintProjectionRef.current ?? null,
 					/*

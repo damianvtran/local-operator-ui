@@ -7740,6 +7740,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			readPaint,
 			missReason: paintMissReason,
 			visibleRows: visible.length,
+			/*
+			 * MEASURED ON THE NEXT FRAME, NOT IN THIS EFFECT (architect job
+			 * 2c7355d0a83d): this layout effect runs inside the click's own task, and
+			 * `boxes()` reads `getComputedStyle` + `getBoundingClientRect` on the DOM
+			 * the commit just wrote, forcing a synchronous style recalc and layout of
+			 * the whole fresh pane before the browser could paint it. A rAF callback
+			 * runs at the start of the next frame, whose own layout it then pays for.
+			 */
+			afterFrame: (measure) => {
+				if (typeof requestAnimationFrame === "function")
+					requestAnimationFrame(() => measure());
+				else measure();
+			},
 			boxes: () => {
 				const content = contentRef.current;
 				const scroller = containerRef.current;

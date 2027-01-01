@@ -26,6 +26,18 @@
  *                store subscriber the write wakes (the persisted write, the
  *                sidebar's own derived selectors), i.e. the part of the click
  *                that runs before React is asked to render at all.
+ *   - `taskEnd`  the click's OWN TASK has ended: a message posted from the
+ *                click handler (`begin`) ran. `store`..`taskEnd` is the click
+ *                handler, the store write, React's render + commit and every
+ *                layout effect that commit ran - including any layout they
+ *                FORCED by reading geometry (`getComputedStyle`,
+ *                `getBoundingClientRect`).
+ *   - `freeTask` the first task the main thread ran once the frame that
+ *                followed the click was done with its style, layout and paint
+ *                (`afterNextPaint`: a rAF callback, then a posted message).
+ *                `taskEnd`..`freeTask` is that frame's rendering work plus
+ *                whatever task got there before the message (React's
+ *                passive-effect flush, a departing pane's cleanup).
  *   - `routed`   the transcript pane committed with the target session id.
  *                `store`..`routed` is React's render and commit for the switch:
  *                unmounting the transcript being left and mounting the one being
@@ -156,6 +168,8 @@
 export type OpenEntrance = "sidebar" | "open" | "native";
 export type OpenStage =
 	| "store"
+	| "taskEnd"
+	| "freeTask"
 	| "routed"
 	| "request"
 	| "snapshot"
@@ -233,6 +247,8 @@ export type ReplayStamp =
 /** Stage order as printed; `settled` is derived and appended. */
 export const OPEN_STAGES: readonly OpenStage[] = [
 	"store",
+	"taskEnd",
+	"freeTask",
 	"routed",
 	"request",
 	"snapshot",
@@ -261,6 +277,12 @@ const ENTRANCES: readonly OpenEntrance[] = ["sidebar", "open", "native"];
 export interface OpenTraceDeps {
 	now(): number;
 	nextFrame(callback: () => void): void;
+	/**
+	 * Posts a task: `callback` runs in the first task AFTER the one it is
+	 * posted from (a `MessageChannel` message, not a timer - a timer is clamped
+	 * and a microtask stays in the same task).
+	 */
+	nextTask(callback: () => void): void;
 	log(line: string): void;
 	setTimer(callback: () => void, ms: number): unknown;
 	clearTimer(handle: unknown): void;
@@ -517,6 +539,20 @@ export function createOpenTracer(deps: OpenTraceDeps): OpenTracer {
 				if (current === trace) finish("timeout");
 			}, OPEN_TRACE_TIMEOUT_MS);
 			current = trace;
+			/*
+			 * THE TASK-BOUNDARY PAIR (see the header): what happened inside the
+			 * click's own task, and what happened before the main thread was free
+			 * to run a task again after the frame that followed. Both are
+			 * scheduled HERE, inside the click handler, so "after the current
+			 * task" is defined by the click itself. Token-checked like the
+			 * `content` frame so a superseded trace's late tasks stamp nothing.
+			 */
+			deps.nextTask(() => {
+				if (current === trace) record(trace, "taskEnd");
+			});
+			deps.nextFrame(() => {
+				if (current === trace) record(trace, "freeTask");
+			});
 			return token;
 		},
 		note(sessionId, stage, token, options) {
@@ -653,6 +689,14 @@ export interface PanePaintDeps {
 	missReason(sessionId: string): PaintMiss | null;
 	/** Rows this pane has on screen; zero means nothing was painted to measure. */
 	visibleRows: number;
+	/**
+	 * Runs `measure` in the frame after this commit (the pane passes a rAF
+	 * callback) - never in the commit's own layout effect. Reading
+	 * `getComputedStyle`/`getBoundingClientRect` there would force a synchronous
+	 * style recalc and layout of the DOM the commit just wrote, inside the
+	 * click's own task; the frame after pays for that layout anyway.
+	 */
+	afterFrame(measure: () => void): void;
 	/** The committed boxes, or null when the refs are not attached. */
 	boxes(): PanePaintBoxes | null;
 }
@@ -721,22 +765,34 @@ export function tracePanePaint(
 	// No rows on screen (filtered out, or a hold): there is no painted height to
 	// compare, and a zero-row commit would report every pane as under-filled.
 	if (deps.visibleRows === 0) return;
-	const boxes = deps.boxes();
-	if (boxes === null) return;
 	/*
-	 * The scroller's INNER box, not `clientHeight`: `clientHeight` includes the
-	 * container's own padding (`p-4`), so a conversation that exactly fills the
-	 * visible area would read as 32px short of it. Padding comes from the computed
-	 * style rather than a constant because the collapsed pane is `p-0`. Guarded
-	 * because a diagnostic must never be able to break a mount.
+	 * THE FILL IS MEASURED ON THE NEXT FRAME, NEVER IN THIS COMMIT (architect job
+	 * 2c7355d0a83d). `boxes()` reads `getComputedStyle` and
+	 * `getBoundingClientRect` on the DOM this commit just wrote, which forces a
+	 * full style recalc + layout of the fresh DOM INSIDE the click's own task -
+	 * measured 87-141 ms of main-thread busy time after the click, before the
+	 * browser could paint the conversation the reader clicked. The same fields,
+	 * the same comparison, read a frame later with the layout that frame does
+	 * anyway.
 	 */
-	const padding = boxes.paddingTop + boxes.paddingBottom;
-	const inner = Number.isFinite(padding)
-		? boxes.scrollerClientHeight - padding
-		: boxes.scrollerClientHeight;
-	deps.notePaint(target, token, {
-		kind: "fills",
-		fills: boxes.contentHeight >= inner,
+	deps.afterFrame(() => {
+		const boxes = deps.boxes();
+		if (boxes === null) return;
+		/*
+		 * The scroller's INNER box, not `clientHeight`: `clientHeight` includes the
+		 * container's own padding (`p-4`), so a conversation that exactly fills the
+		 * visible area would read as 32px short of it. Padding comes from the computed
+		 * style rather than a constant because the collapsed pane is `p-0`. Guarded
+		 * because a diagnostic must never be able to break a mount.
+		 */
+		const padding = boxes.paddingTop + boxes.paddingBottom;
+		const inner = Number.isFinite(padding)
+			? boxes.scrollerClientHeight - padding
+			: boxes.scrollerClientHeight;
+		deps.notePaint(target, token, {
+			kind: "fills",
+			fills: boxes.contentHeight >= inner,
+		});
 	});
 }
 
@@ -783,6 +839,11 @@ export const openTrace: OpenTracer = createOpenTracer({
 				(cb) => requestAnimationFrame(() => cb()),
 				postMessageTask,
 			);
+		else setTimeout(callback, 0);
+	},
+	nextTask: (callback) => {
+		if (hasDom && typeof MessageChannel === "function")
+			postMessageTask(callback);
 		else setTimeout(callback, 0);
 	},
 	log: (line) => console.warn(line),
