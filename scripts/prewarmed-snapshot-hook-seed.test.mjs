@@ -219,6 +219,7 @@ const hookBundle = await build({
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { __resetPaintCache, writePaint, readPaint } from "./src/renderer/src/shared/store/paint-cache";
 			export { registerPrewarmedSnapshotReader } from "./src/renderer/src/shared/api/local-operator/stream-prewarm-seam";
+			export { openTrace } from "./src/renderer/src/features/chat/open-trace";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -271,6 +272,7 @@ const {
 	useCanonicalSessionsStore,
 	__resetPaintCache,
 	registerPrewarmedSnapshotReader,
+	openTrace,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(hookBundle.outputFiles[0].text).toString("base64")}`
 );
@@ -645,5 +647,101 @@ test("C7 a refused prewarm (decision requested) withdraws the seed so a gap:fals
 	assert.equal(settled.stale, false);
 	assert.equal(settled.verifiedSessionId, SESSION);
 	assert.ok(settled.transcript.records.some((r) => r.id === "e9"));
+	runtime.unmount();
+});
+
+test("C8 a covered replay snapshot flushes in its delivery task, not on the next rAF", () => {
+	resetHarness();
+	const frame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello"), makeDurableEntry("e2", "world")],
+	});
+	registerPrewarmedSnapshotReader(() => peekOf(frame));
+	const { runtime, views, latest } = mountStream();
+	const seededFrontend = latest().frontend;
+	const seededTranscript = latest().transcript;
+	const rendersBefore = views.length;
+
+	// The prewarmed replay delivers `open` then the covered snapshot in one task.
+	// No rAF is pumped: the covered batch must flush in that same task.
+	deliver(openFrame(12));
+	deliver(frame);
+
+	assert.ok(
+		latest().subscriptionId,
+		"the open frame's batch flushed in the delivery task, without an rAF turn",
+	);
+	assert.equal(
+		views.length,
+		rendersBefore + 1,
+		"only the open frame's subscription write commits; the covered snapshot folds nothing",
+	);
+	assert.equal(latest().frontend, seededFrontend);
+	assert.equal(latest().transcript, seededTranscript);
+	// The rAF the open frame armed (if any) has nothing left to flush.
+	const afterDelivery = latest();
+	return pump().then(() => {
+		assert.equal(latest(), afterDelivery);
+		assert.equal(views.length, rendersBefore + 1);
+		runtime.unmount();
+	});
+});
+
+test("C9 a pending delta keeps the rAF flush for the covered replay batch", async () => {
+	resetHarness();
+	const frame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello")],
+	});
+	registerPrewarmedSnapshotReader(() => peekOf(frame));
+	const { runtime, latest } = mountStream();
+
+	deliver(openFrame(12));
+	// A state-bearing frame arrives before the covered snapshot: the batch must
+	// not flush synchronously; it stays on the rAF path in arrival order.
+	deliver(eventFrame(13));
+	deliver(frame);
+	assert.ok(
+		!latest().subscriptionId,
+		"a batch holding a delta still waits for the rAF flush",
+	);
+	await pump();
+	assert.ok(latest().subscriptionId);
+	runtime.unmount();
+});
+
+test("C10 the open trace marks the prewarm seed and the covered replay's delivery and flush", async () => {
+	resetHarness();
+	const frame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello")],
+	});
+	registerPrewarmedSnapshotReader(() => peekOf(frame));
+	const lines = [];
+	const warned = console.warn;
+	console.warn = (line) => lines.push(String(line));
+	let runtime;
+	try {
+		openTrace.begin(SESSION, "sidebar");
+		({ runtime } = mountStream());
+		deliver(openFrame(12));
+		deliver(frame);
+		// The trace ends through the public fail path, which logs its line.
+		openTrace.fail(SESSION, "left");
+	} finally {
+		console.warn = warned;
+	}
+	const line = lines.find((l) => l.startsWith("[open-trace]"));
+	assert.ok(line, "the trace line was logged");
+	const f = Object.fromEntries(
+		line
+			.split(" ")
+			.slice(1)
+			.map((part) => part.split("=")),
+	);
+	assert.equal(f.seed, "1", "the connect marked the prewarm seed");
+	assert.match(f.replay, /^\d+$/, "the covered replay's delivery is stamped");
+	assert.match(f.flush, /^\d+$/, "its flush is stamped");
+	assert.ok(
+		Number(f.flush) - Number(f.replay) <= 1,
+		"the covered replay flushed in its delivery task, not on a later rAF",
+	);
 	runtime.unmount();
 });

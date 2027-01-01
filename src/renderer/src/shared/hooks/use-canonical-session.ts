@@ -4056,6 +4056,17 @@ export function useCanonicalSessionStream(
 		 * Cleared at every `connect()` and set by the adoption decision.
 		 */
 		let adoptedSeedCursor: DesktopStreamCursor | null = null;
+		/*
+		 * The covered prewarmed replay snapshots this connection delivered, each
+		 * mapped to the trace token that saw it. The flush that applies the batch
+		 * stamps the trace's `flush` mark from here, so `replay`..`flush` measures
+		 * the wait the rAF flush added (zero when the snapshot applied in its
+		 * delivery task; see open-trace.ts's replay fields).
+		 */
+		const coveredReplayFrames = new WeakMap<
+			object,
+			{ sessionId: string | undefined; token: number | null }
+		>();
 		let askReplayCutoff: (DesktopStreamCursor & { connection: number }) | null =
 			null;
 		const askIngress = new WeakMap<
@@ -5510,6 +5521,15 @@ export function useCanonicalSessionStream(
 			const frames = pending.current;
 			pending.current = [];
 			if (frames.length === 0) return;
+			// The trace's `flush` mark for a covered prewarmed replay: the moment
+			// this batch began applying, so `replay`..`flush` shows the wait the
+			// rAF flush added (equal when the snapshot flushed in its delivery task).
+			for (let i = 0; i < frames.length; i += 1) {
+				const mark = coveredReplayFrames.get(frames[i]);
+				if (mark === undefined) continue;
+				openTrace.noteReplay(mark.sessionId, mark.token, { kind: "flushed" });
+				break;
+			}
 
 			// Single cheap classification pass so steady text/delta flushes skip
 			// snapshot/reconcile/label bookkeeping and inert batches exit early.
@@ -7622,6 +7642,13 @@ export function useCanonicalSessionStream(
 			 */
 			const prewarmSeedForConnect = prewarmSnapshotSeedRef.current ?? null;
 			adoptedSeedCursor = null;
+			// The trace's `seed` mark: whether this open's pane mounted from the
+			// prewarmed snapshot. First write wins, so a later reconnect does not
+			// relabel the visit.
+			openTrace.noteReplay(sessionId, openTraceToken, {
+				kind: "seed",
+				seeded: prewarmSeedForConnect !== null,
+			});
 			/*
 			 * EVERY NEW CONNECTION ASKS THE OWNER AGAIN, whoever opened it (Try again,
 			 * a resync, a capability change), so the notice goes here rather than in
@@ -8125,6 +8152,11 @@ export function useCanonicalSessionStream(
 						return;
 					}
 					if (event.data === undefined) return;
+					// A covered prewarmed replay snapshot whose batch is only its own `open`
+					// frames (set inside the try below): flushed once the frame handler has
+					// returned, so a flush error is reported like the rAF flush's instead
+					// of being swallowed as a malformed frame.
+					let inlineReplayFlush = false;
 					try {
 						/*
 						 * THE PARSE'S OWN SPAN (remote-lag close-out instrumentation, see
@@ -8366,21 +8398,55 @@ export function useCanonicalSessionStream(
 										? captureLiveAsks.current?.()
 										: undefined,
 							});
+						/*
+						 * A COVERED PREWARMED REPLAY SNAPSHOT IS APPLIED IN ITS DELIVERY TASK.
+						 *
+						 * A mount seeded from the prewarmed snapshot
+						 * (`readPrewarmSnapshotSeed`) already holds this snapshot's state, so
+						 * its replay is bookkeeping only (`prewarmedSnapshotCovered` in the
+						 * flush). Queued behind `requestAnimationFrame` it re-ran in the frame
+						 * that stamps `painted`, adding a frame of flush work between
+						 * `content` and the paint probe on every seeded switch. When the
+						 * pending batch holds nothing state-bearing but this covered snapshot
+						 * (the replay's own `open` frames), flush it here, in the same task the
+						 * replay was delivered in, before paint. Any other pending frame (a
+						 * delta, a live event) still goes through the rAF flush.
+						 */
+						const coveredReplaySnapshot =
+							frame.type === "snapshot" &&
+							prewarmedSnapshotCovered(adoptedSeedCursor, frame);
+						if (coveredReplaySnapshot) {
+							coveredReplayFrames.set(frame, {
+								sessionId,
+								token: openTraceToken,
+							});
+							openTrace.noteReplay(sessionId, openTraceToken, {
+								kind: "delivered",
+							});
+						}
+						const replayBatchOnly =
+							coveredReplaySnapshot &&
+							pending.current.every((queued) => queued.type === "open");
 						pending.current.push(frame);
-						// One flush per animation frame while the window paints. A
-						// hidden or backgrounded window stops delivering animation
-						// frames entirely, so a timer backstop keeps state (and the
-						// notification path that reads it) current at a coarser rate.
-						// In practice this window is never told to stop painting (see
-						// `window-attention.ts`), so an unattended one asks for no
-						// frame and the backstop alone drives it.
-						if (!raf && windowAttention.attended())
-							raf = requestAnimationFrame(flush);
-						armFallback();
+						if (replayBatchOnly) {
+							inlineReplayFlush = true;
+						} else {
+							// One flush per animation frame while the window paints. A
+							// hidden or backgrounded window stops delivering animation
+							// frames entirely, so a timer backstop keeps state (and the
+							// notification path that reads it) current at a coarser rate.
+							// In practice this window is never told to stop painting (see
+							// `window-attention.ts`), so an unattended one asks for no
+							// frame and the backstop alone drives it.
+							if (!raf && windowAttention.attended())
+								raf = requestAnimationFrame(flush);
+							armFallback();
+						}
 					} catch {
 						// A malformed frame is skipped, never fatal: the next snapshot
 						// heals any state it would have touched.
 					}
+					if (inlineReplayFlush) flush();
 				},
 				(decision) => {
 					/*

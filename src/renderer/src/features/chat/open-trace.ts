@@ -117,6 +117,19 @@
  *
  * Counts, bytes and milliseconds only, like the stages: no row id, no text.
  *
+ * THE REPLAY FIELDS (appended like the paint ones) answer whether the prewarmed
+ * snapshot a pane's mount was seeded from was applied before or after the
+ * pane's first content commit:
+ *
+ *   - `seed`    `1` when this open's pane mounted from a prewarmed snapshot seed
+ *               (`readPrewarmSnapshotSeed`), `0` when its connect had no seed,
+ *               `-` when no connect stamped the trace.
+ *   - `replay`  when the prewarmed replay's covered snapshot was delivered, ms
+ *               from the click (`-` when no covered replay arrived).
+ *   - `flush`   when the pending batch carrying that covered snapshot was
+ *               flushed, ms from the click. `replay`..`flush` is the wait the
+ *               rAF flush added; a same-task flush leaves the two equal.
+ *
  * WHAT IS NOT ON THIS LINE, deliberately. The renderer-side split of `snapshot`
  * already exists as its own line, `[snapshot-receipt]`
  * (`shared/snapshot-receipt.ts`): the main process's record/fold/emit times, the
@@ -206,6 +219,17 @@ export type PaintStamp =
 	  }
 	| { kind: "fills"; fills: boolean };
 
+/**
+ * One of the replay marks (see the header's replay fields): the mount's seed
+ * fact, and the delivery and flush instants of a covered prewarmed replay.
+ * `delivered` and `flushed` stamp their own moment; `seed` records whether the
+ * connect had a prewarmed snapshot seed at all.
+ */
+export type ReplayStamp =
+	| { kind: "seed"; seeded: boolean }
+	| { kind: "delivered" }
+	| { kind: "flushed" };
+
 /** Stage order as printed; `settled` is derived and appended. */
 export const OPEN_STAGES: readonly OpenStage[] = [
 	"store",
@@ -274,6 +298,16 @@ interface Trace {
 	 * wins, whatever order the two arrive in.
 	 */
 	fallbacks: Partial<Record<OpenStage, number>>;
+	/**
+	 * The replay fields (see the header): `seed` is the mount's prewarm-seed fact,
+	 * `delivered` and `flushed` the covered replay's delivery and flush instants.
+	 * First write wins per field, like `paint`.
+	 */
+	replay?: {
+		seed?: boolean;
+		delivered?: number;
+		flushed?: number;
+	};
 	timer: unknown;
 	frameRequested: boolean;
 	endListeners: Array<(end: OpenTraceEnd) => void>;
@@ -322,6 +356,16 @@ export interface OpenTracer {
 		token: number | null | undefined,
 		stamp: PaintStamp,
 	): void;
+	/**
+	 * Records one of the replay marks (see the header's replay fields) for the
+	 * open trace whose target is `sessionId`, first write wins per field. With
+	 * `token`, also only if that trace is still the open one, like `note`.
+	 */
+	noteReplay(
+		sessionId: string | null | undefined,
+		token: number | null | undefined,
+		stamp: ReplayStamp,
+	): void;
 	/** The open trace's target, for observers that must not do work otherwise. */
 	activeSessionId(): string | null;
 	/** The open trace's token, so an observer can tell its own trace from a newer one. */
@@ -344,6 +388,7 @@ export function formatOpenTraceLine(
 		| "stages"
 		| "clickEpochMs"
 		| "paint"
+		| "replay"
 	>,
 	outcome: OpenOutcome,
 	supersededBy?: number,
@@ -360,6 +405,7 @@ export function formatOpenTraceLine(
 			? Math.max(painted, sendable)
 			: undefined;
 	const paint = trace.paint;
+	const replay = trace.replay;
 	const parts = [
 		OPEN_TRACE_PREFIX,
 		`t=${trace.token}`,
@@ -388,6 +434,15 @@ export function formatOpenTraceLine(
 					: "0"
 				: "-"
 		}`, // i18n: ignore developer trace field; fill bit in the open-trace log line, never rendered as copy
+		/*
+		 * The replay fields (see the header): whether the mount was seeded from the
+		 * prewarmed snapshot, when its covered replay arrived, and when the batch
+		 * carrying it flushed. `replay`..`flush` is the rAF wait, zero when the
+		 * covered snapshot is applied in the delivery task.
+		 */
+		`seed=${replay?.seed === undefined ? "-" : replay.seed ? "1" : "0"}`, // i18n: ignore developer trace field; prewarm seed bit in the open-trace log line, never rendered as copy
+		`replay=${ms(replay?.delivered)}`, // i18n: ignore developer trace field; covered replay delivery offset in the open-trace log line, never rendered as copy
+		`flush=${ms(replay?.flushed)}`, // i18n: ignore developer trace field; covered replay flush offset in the open-trace log line, never rendered as copy
 	];
 	if (supersededBy !== undefined) parts.push(`by=t${supersededBy}`);
 	return parts.join(" ");
@@ -523,6 +578,23 @@ export function createOpenTracer(deps: OpenTraceDeps): OpenTracer {
 					? undefined
 					: (stamp.reason ??
 						(stamp.source === "empty" ? "empty-after-trim" : "no-entry"));
+		},
+		noteReplay(sessionId, token, stamp) {
+			const trace = current;
+			if (!trace || !sessionId || trace.sessionId !== sessionId) return;
+			if (token !== undefined && token !== null && token !== trace.token)
+				return;
+			if (trace.replay === undefined) trace.replay = {};
+			const replay = trace.replay;
+			if (stamp.kind === "seed") {
+				if (replay.seed === undefined) replay.seed = stamp.seeded;
+				return;
+			}
+			if (stamp.kind === "delivered") {
+				if (replay.delivered === undefined) replay.delivered = deps.now();
+				return;
+			}
+			if (replay.flushed === undefined) replay.flushed = deps.now();
 		},
 		activeSessionId() {
 			return current?.sessionId ?? null;
