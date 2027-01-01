@@ -346,6 +346,10 @@ export class DesktopFeedRelay {
 				redirect: "error",
 				signal: controller.signal,
 			});
+			if (this.stopped) {
+				await response.body?.cancel().catch(() => undefined);
+				return;
+			}
 			if (!response.ok || !response.body) {
 				// Includes 401/403/503, which are all "this app cannot hold the
 				// feed": no frames follow, and the reconnect below retries once

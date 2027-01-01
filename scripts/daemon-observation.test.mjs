@@ -427,6 +427,7 @@ async function daemonScene({
 	sessionsStatus = 200,
 	layoutStatus = 404,
 	layout = { visible: ["future-destination"], more: [] },
+	desktopFeed = false,
 	/**
 	 * The status `/v1/desktop/claim` answers. `404` models an install that predates
 	 * the handshake, whose claim ROUTE does not exist - the one refusal a status
@@ -547,7 +548,28 @@ async function daemonScene({
 			return;
 		}
 		if (path === "/v1/capabilities") {
-			json(200, { status: 200, result: { desktop_available: true } });
+			json(200, {
+				status: 200,
+				result: {
+					desktop_available: true,
+					...(desktopFeed ? { features: { desktop_feed: 1 } } : {}),
+				},
+			});
+			return;
+		}
+		if (desktopFeed && path === "/v1/desktop/events") {
+			res.writeHead(200, {
+				"Content-Type": "text/event-stream",
+				"Cache-Control": "no-cache",
+				Connection: "keep-alive",
+			});
+			res.write(
+				'data: {"type":"open","payload":{"subscription_id":"sub-adopted","heartbeat_seconds":15}}\n\n',
+			);
+			return;
+		}
+		if (desktopFeed && path === "/v1/desktop/sessions/presence") {
+			json(200, { status: 200, result: { ok: true } });
 			return;
 		}
 		if (path === "/v1/desktop/claim") {
@@ -2452,6 +2474,11 @@ const server = createServer((req, res) => {
 		json(res, 200, { pid: healthPid });
 		return;
 	}
+	if (path === "/fixture/restore-pid") {
+		healthPid = process.pid;
+		json(res, 200, { pid: healthPid });
+		return;
+	}
 	if (path === "/fixture/reload") {
 		/*
 		 * IN PLACE. The process, the port, the listener and the environment are all
@@ -2767,6 +2794,11 @@ async function ownedDaemonScene({
 		/** Make the live fixture answer /health under a different pid. */
 		async answerWithWrongPid() {
 			const response = await fetch(`${address}/fixture/wrong-pid`);
+			return response.json();
+		},
+		/** Restore /health pid answer to the live fixture's real pid. */
+		async restoreRealPid() {
+			const response = await fetch(`${address}/fixture/restore-pid`);
 			return response.json();
 		},
 		/**
@@ -4380,6 +4412,332 @@ test("stopSuccessorGeneration() refuses SIGKILL (fail-closed) when readProcessSt
 		assert.equal(manager.holdsServingGeneration(), true);
 		assert.equal(manager.isShuttingDown(), false);
 		assert.notEqual(manager.healthCheckInterval, null);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("refused reversible stop() on a successor retires cleanly once it dies and allows live retry (Phase 17B R1 MAJOR-1)", async () => {
+	// Part A: Refused stop -> successor stays alive (start() stays refused), then
+	// successor dies -> health tick retires it and recovers cleanly.
+	{
+		const scene = await ownedDaemonScene();
+		const { manager } = scene;
+		let successorPid = null;
+		try {
+			const handed = await scene.handoff(true);
+			successorPid = handed.successorPid;
+			await waitFor(
+				() => manager.getOwnedPid() === successorPid,
+				"re-anchor onto successor pid",
+			);
+			await scene.trapSigtermCloseHttp();
+			manager.readProcessStartStamp = () => null;
+			manager.shutdownTimeoutMs = { normal: 200, restart: 200, force: 500 };
+
+			await assert.rejects(
+				() => manager.stop(false, { restoreClosingOnFailure: true }),
+				RE_SUCCESSOR_IDENTITY_UNPROVED,
+			);
+			assert.equal(manager.isShuttingDown(), false);
+			assert.equal(manager.ownedServe?.stopInFlight, false);
+			assert.equal(manager.ownedServe?.stopAttempted, true);
+			// While still alive, start() must refuse spawning a second daemon.
+			assert.equal(await manager.start({ quiet: true }), false);
+
+			// Once the refused successor exits, a health tick must retire it and
+			// recover cleanly instead of wedging ownedServe forever.
+			process.kill(successorPid, "SIGKILL");
+			await waitFor(
+				() => !processAlive(successorPid),
+				"killed successor pid to exit",
+			);
+			await manager.checkBackendHealth();
+			assert.notEqual(
+				manager.getOwnedPid(),
+				successorPid,
+				"dead refused successor must be retired by runHealthCheck()",
+			);
+			assert.equal(
+				manager.getStatusSnapshot().state,
+				"attached",
+				"recovery must spawn and attach to a fresh daemon after retiring dead successor",
+			);
+			assert.notEqual(manager.getOwnedPid(), null);
+		} finally {
+			await scene.dispose();
+			if (successorPid) {
+				try {
+					process.kill(successorPid, "SIGKILL");
+				} catch {}
+			}
+		}
+	}
+
+	// Part B: Refused stop -> successor dies -> direct follow-up stop(false)
+	// (retry or app.quit before any health tick) resolves cleanly instead of
+	// re-throwing the stale rejection.
+	{
+		const scene = await ownedDaemonScene();
+		const { manager } = scene;
+		let successorPid = null;
+		try {
+			const handed = await scene.handoff(true);
+			successorPid = handed.successorPid;
+			await waitFor(
+				() => manager.getOwnedPid() === successorPid,
+				"re-anchor onto successor pid",
+			);
+			await scene.trapSigtermCloseHttp();
+			manager.readProcessStartStamp = () => null;
+			manager.shutdownTimeoutMs = { normal: 200, restart: 200, force: 500 };
+
+			await assert.rejects(
+				() => manager.stop(false, { restoreClosingOnFailure: true }),
+				RE_SUCCESSOR_IDENTITY_UNPROVED,
+			);
+			process.kill(successorPid, "SIGKILL");
+			await waitFor(
+				() => !processAlive(successorPid),
+				"killed successor pid to exit",
+			);
+
+			await manager.stop(false);
+			assert.equal(manager.holdsServingGeneration(), false);
+			assert.equal(manager.isOwnedCleanupComplete(), true);
+		} finally {
+			await scene.dispose();
+			if (successorPid) {
+				try {
+					process.kill(successorPid, "SIGKILL");
+				} catch {}
+			}
+		}
+	}
+
+	// Part C: Transient refusal before SIGTERM -> /health recovers -> retrying
+	// stop(false) cleanly terminates the live successor instead of re-throwing.
+	{
+		const scene = await ownedDaemonScene();
+		const { manager } = scene;
+		let successorPid = null;
+		try {
+			const handed = await scene.handoff(true);
+			successorPid = handed.successorPid;
+			await waitFor(
+				() => manager.getOwnedPid() === successorPid,
+				"re-anchor onto successor pid",
+			);
+			await scene.answerWithWrongPid();
+			await assert.rejects(
+				() => manager.stop(false, { restoreClosingOnFailure: true }),
+				RE_REFUSING_SUCCESSOR_SIGNAL,
+			);
+			assert.equal(processAlive(successorPid), true);
+			await scene.restoreRealPid();
+
+			await manager.stop(false);
+			await waitFor(
+				() => !processAlive(successorPid),
+				"live successor to stop on retry after /health recovers",
+			);
+			assert.equal(manager.holdsServingGeneration(), false);
+			assert.equal(manager.isOwnedCleanupComplete(), true);
+		} finally {
+			await scene.dispose();
+			if (successorPid) {
+				try {
+					process.kill(successorPid, "SIGKILL");
+				} catch {}
+			}
+		}
+	}
+});
+
+test("refused reversible stop() and cancelClosing() on a still-attached backend re-notify ready observers so feedRelay reconnects (Phase 17B R1 MAJOR-2)", async () => {
+	// Part A: Refused reversible stop() on a live owned successor re-notifies
+	// onBackendReady so feedRelay restarts and reconnects.
+	{
+		const scene = await ownedDaemonScene();
+		const { manager } = scene;
+		let successorPid = null;
+		try {
+			const handed = await scene.handoff(true);
+			successorPid = handed.successorPid;
+			await waitFor(
+				() => manager.getOwnedPid() === successorPid,
+				"re-anchor onto successor pid",
+			);
+			let readyCount = 0;
+			manager.onBackendReady(() => {
+				readyCount += 1;
+				void manager.getDesktopFeedRelay().start();
+			});
+			const initialRelay = manager.getDesktopFeedRelay();
+			await initialRelay.start();
+			await waitFor(
+				() => initialRelay.isConnected,
+				"initial feedRelay to connect",
+			);
+
+			await scene.answerWithWrongPid();
+			await assert.rejects(
+				() => manager.stop(false, { restoreClosingOnFailure: true }),
+				RE_REFUSING_SUCCESSOR_SIGNAL,
+			);
+			assert.equal(readyCount, 1, "refused reversible stop must notify ready");
+			assert.notEqual(manager.feedRelay, null);
+			assert.notEqual(manager.feedRelay, initialRelay);
+			await waitFor(
+				() => manager.feedRelay?.isConnected === true,
+				"feedRelay to reconnect after refused reversible stop",
+			);
+		} finally {
+			await scene.dispose();
+			if (successorPid) {
+				try {
+					process.kill(successorPid, "SIGKILL");
+				} catch {}
+			}
+		}
+	}
+
+	// Part B: Adopted external daemon where stop(false, { restoreClosingOnFailure: true })
+	// succeeds without killing the external server, then cancelClosing() runs ->
+	// re-notifies onBackendReady so feedRelay reconnects (even though isRunning is false).
+	{
+		const scene = await daemonScene({
+			instanceId: "instance-adopted-feed-recovery",
+			desktopFeed: true,
+		});
+		globalThis.__testConfiguredUrl = scene.address;
+		const { manager } = await adoptAtStartup(scene);
+		try {
+			let readyCount = 0;
+			manager.onBackendReady(() => {
+				readyCount += 1;
+				void manager.getDesktopFeedRelay().start();
+			});
+			const initialRelay = manager.getDesktopFeedRelay();
+			await initialRelay.start();
+			await waitFor(
+				() => initialRelay.isConnected,
+				"adopted daemon feedRelay to connect",
+			);
+
+			await manager.stop(false, { restoreClosingOnFailure: true });
+			assert.equal(manager.feedRelay, null);
+			assert.equal(manager.isShuttingDown(), true);
+
+			manager.cancelClosing();
+			assert.equal(manager.isShuttingDown(), false);
+			assert.equal(
+				readyCount,
+				1,
+				"cancelClosing() on still-attached adopted daemon must notify ready",
+			);
+			await waitFor(
+				() => manager.feedRelay?.isConnected === true,
+				"feedRelay to reconnect after cancelClosing() on adopted daemon",
+			);
+		} finally {
+			await manager.stop(false).catch(() => {});
+			await scene.dispose();
+		}
+	}
+
+	// Part C (negative control): When stop(false, { restoreClosingOnFailure: true })
+	// actually terminated an owned daemon, cancelClosing() must NOT spuriously
+	// call onBackendReady while the owned daemon is dead.
+	{
+		const scene = await ownedDaemonScene();
+		const { manager } = scene;
+		try {
+			let readyCount = 0;
+			manager.onBackendReady(() => {
+				readyCount += 1;
+			});
+			await manager.stop(false, { restoreClosingOnFailure: true });
+			assert.equal(manager.ownedServe, null);
+			manager.cancelClosing();
+			assert.equal(
+				readyCount,
+				0,
+				"cancelClosing() after stopping an owned daemon must not fire ready until replacement starts",
+			);
+		} finally {
+			await scene.dispose();
+		}
+	}
+});
+
+test("emergencyStopOwned() enforces birth-stamp contradiction guard and unlinked-record fallback for successors (Phase 17B R1 MINOR-1)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"re-anchor onto successor pid",
+		);
+		const realReadStamp = manager.readProcessStartStamp;
+		const recordPath = join(scene.root, "run", "serve", `${successorPid}.json`);
+		assert.equal(existsSync(recordPath), true, "successor record must exist");
+
+		// 1. Matching serve record + contradicting birth stamp -> fail-closed.
+		manager.readProcessStartStamp = () => "Tue Jan  2 12:34:56 2027";
+		manager.emergencyStopOwned();
+		assert.equal(
+			processAlive(successorPid),
+			true,
+			"contradicting birth stamp must block SIGKILL even when serve record matches",
+		);
+
+		// Unlink the serve record (simulating lop serve unlinking on SIGTERM).
+		rmSync(recordPath, { force: true });
+
+		// 2. Unlinked record + stopAttempted === false -> fail-closed.
+		manager.readProcessStartStamp = realReadStamp;
+		manager.emergencyStopOwned();
+		assert.equal(
+			processAlive(successorPid),
+			true,
+			"unlinked record without stopAttempted must stay fail-closed",
+		);
+
+		// 3. Unlinked record + stopAttempted === true + mismatched stamp -> fail-closed.
+		manager.ownedServe.stopAttempted = true;
+		manager.readProcessStartStamp = () => "Tue Jan  2 12:34:56 2027";
+		manager.emergencyStopOwned();
+		assert.equal(
+			processAlive(successorPid),
+			true,
+			"unlinked record with mismatched birth stamp must stay fail-closed",
+		);
+
+		// 4. Unlinked record + stopAttempted === true + null stamp -> fail-closed.
+		manager.readProcessStartStamp = () => null;
+		manager.emergencyStopOwned();
+		assert.equal(
+			processAlive(successorPid),
+			true,
+			"unlinked record with unreadable birth stamp must stay fail-closed",
+		);
+
+		// 5. Unlinked record + stopAttempted === true + matching real birth stamp -> SIGKILL.
+		manager.readProcessStartStamp = realReadStamp;
+		manager.emergencyStopOwned();
+		await waitFor(
+			() => !processAlive(successorPid),
+			"unlinked record with matching birth stamp after stopAttempted must send SIGKILL",
+		);
 	} finally {
 		await scene.dispose();
 		if (successorPid) {

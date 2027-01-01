@@ -1101,3 +1101,55 @@ test("trimming preserves live filtering and carried label/replay identity gates"
 	assert.deepEqual([...painted.replayBorn], ["held"]);
 	assert.equal(painted.transcript.index.size, 3);
 });
+
+test("stop() landing while fetch() is in flight cancels the resolved body and never emits connected=true (Phase 17B R1 NIT-1)", async (t) => {
+	const states = [];
+	let fetchStartedResolve;
+	const fetchStarted = new Promise((resolve) => {
+		fetchStartedResolve = resolve;
+	});
+	let resolveFetch;
+	const fetchDeferred = new Promise((resolve) => {
+		resolveFetch = resolve;
+	});
+	let bodyCancelled = false;
+
+	t.mock.method(globalThis, "fetch", async () => {
+		fetchStartedResolve();
+		return fetchDeferred;
+	});
+
+	const relay = new DesktopFeedRelay("http://127.0.0.1:1111", "tok", {
+		request: async () => ({
+			status: 200,
+			body: { result: { features: { desktop_feed: 1 } } },
+		}),
+		beatPresence: async () => ({ status: 200, body: {} }),
+	});
+	relay.watchState((state) => states.push(state));
+
+	await relay.start();
+	await fetchStarted;
+
+	relay.stop();
+	resolveFetch({
+		ok: true,
+		body: {
+			cancel: async () => {
+				bodyCancelled = true;
+			},
+			getReader: () => {
+				throw new Error("must not read body after stop()");
+			},
+		},
+	});
+
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.equal(bodyCancelled, true, "resolved fetch body must be cancelled");
+	assert.equal(relay.isConnected, false);
+	assert.equal(
+		states.some((state) => state.connected),
+		false,
+		`stop() mid-fetch must never emit connected=true: ${JSON.stringify(states)}`,
+	);
+});
