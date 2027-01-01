@@ -2155,6 +2155,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 let ocrOut = try await runVisionOCR(cgImage: cgImage, geometry: captured.frame.geometry)
                 ocrBlocks = ocrOut.blocks
                 ocrLatencyMs = ocrOut.latencyMs
+                if windowScoped {
+                    guard let window = captured.window else { throw WindowClickEvidence.stale() }
+                    captureEngine.bindWindowOCR(observationId: obsId, frameId: captured.frame.frameId,
+                                                window: window, image: cgImage, blocks: ocrOut.blocks)
+                }
             }
 
             // Emit only after the frame is packaged. A display capture's bounds describe
