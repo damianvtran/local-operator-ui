@@ -26,14 +26,14 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { useCanonicalSessionsStore, cloudSummaryToCanonicalRow, mergeCloudCatalogueRows } from "./src/renderer/src/shared/store/canonical-sessions-store";',
-			'export { sectionOf, sectionRows } from "./src/renderer/src/features/chat/chat-list-sections";',
+			'export { sectionOf, sectionRows, relativeTime } from "./src/renderer/src/features/chat/chat-list-sections";',
 			'export { pinnedRows } from "./src/renderer/src/features/chat/chat-sections";',
-			'export { pageFrontierMs } from "./src/renderer/src/features/chat/chat-sidebar-view";',
+			'export { pageFrontierMs, pageOrder } from "./src/renderer/src/features/chat/chat-sidebar-view";',
 			'export { remoteDeviceLabel, remoteClause } from "./src/renderer/src/features/chat/chat-remote";',
 			'export { panePlacement, placementLabel, placementSentence } from "./src/renderer/src/features/chat/device/chat-device-model";',
 			'export { askAgentPlacement } from "./src/renderer/src/features/chat/ask-command";',
 			'export { desktopRequestSchema, desktopEndpoint, desktopRequestByteBudget } from "./src/shared/desktop-contract";',
-			'export { CLOUD_SESSION_PREFIX, cloudCanonicalSessionId, cloudUpstreamSessionId, isCloudSessionRow, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
+			'export { CLOUD_SESSION_PREFIX, cloudCanonicalSessionId, cloudUpstreamSessionId, isCloudSessionRow, normalizeCloudSession, normalizeCloudSessionList } from "./src/renderer/src/shared/cloud-types";',
 			'export { registerCatalogue } from "./src/i18n/messages";',
 			'export { setLocale } from "./src/renderer/src/shared/i18n/index";',
 		].join("\n"),
@@ -316,6 +316,236 @@ test("cloud rows merge into Pinned, Running, Today and Yesterday with server-aut
 		sections.yesterday.map((r) => r.session_id),
 		["cloud:cs_yest"],
 	);
+});
+
+test("Cloud list polls never turn a missing server clock into sidebar activity", (t) => {
+	let now = new Date(2026, 10, 1, 23, 59).getTime();
+	t.mock.method(Date, "now", () => now);
+	const local = {
+		session_id: "here",
+		locality: "local",
+		updated_at: now / 1000 - 480,
+	};
+	const failed = { session_id: "old", status: "failed" };
+	const poll = () => {
+		const { sessions } = m.normalizeCloudSessionList({ summaries: [failed] });
+		const result = mergeCloudCatalogueRows([local], sessions, {
+			capacityEnabled: true,
+		});
+		return m.pageOrder(result.sessions, "active-first", "active");
+	};
+	const first = poll();
+	now += 120_000;
+	const next = poll();
+	assert.deepEqual(next, first);
+	assert.equal(next[0], local);
+	assert.equal(next[1].session_id, "cloud:old");
+	for (const basis of ["active", "created"]) {
+		assert.equal(sectionOf(next[1], now, basis), "older");
+		assert.equal(m.relativeTime(next[1], now, basis), "");
+	}
+});
+
+test("Cloud activity outranks metadata for idle, failed and fresh rows across a local midnight", () => {
+	const now = new Date(2026, 10, 2, 0, 1).getTime();
+	const active = new Date(2026, 10, 1, 0, 30).getTime() / 1000;
+	const born = active - 3600;
+	const iso = new Date(active * 1000)
+		.toISOString()
+		.replace(".000Z", ".987654321Z");
+	const normal = {
+		session_id: "idle",
+		status: "running",
+		turn_running: false,
+		busy: false,
+	};
+	for (const status of ["running", "failed", "hibernated"]) {
+		for (const value of [
+			iso,
+			active,
+			String(active),
+			active * 1000,
+			String(active * 1000),
+		]) {
+			const detail = {
+				...normal,
+				status,
+				last_activity_at: value,
+				created_at: born,
+				updated_at: now,
+			};
+			const row = cloudSummaryToCanonicalRow(m.normalizeCloudSession(detail));
+			assert.equal(row.updated_at, active);
+			assert.equal(sectionOf(row, now, "active"), "yesterday");
+			assert.equal(sectionOf(row, now, "created"), "week");
+		}
+	}
+	const initial = mergeCloudCatalogueRows(
+		[],
+		[
+			m.normalizeCloudSession({
+				...normal,
+				created_at: born,
+				last_activity_at: active,
+			}),
+		],
+		{ capacityEnabled: true },
+	);
+	let state = initial;
+	for (const patch of [
+		{},
+		{ updated_at: now },
+		{ created_at: born, updated_at: now },
+	]) {
+		const failure = m.normalizeCloudSession({
+			...normal,
+			status: "failed",
+			...patch,
+		});
+		state = mergeCloudCatalogueRows(state.sessions, [failure], {
+			capacityEnabled: true,
+			previousSummaries: state.cloudSummaries,
+		});
+		assert.equal(state.sessions[0].updated_at, active);
+		assert.equal(state.sessions[0].created_at, born);
+		assert.equal(state.sessions[0].cloud_status, "failed");
+	}
+});
+
+test("Cloud projections supply only matching clocks when raw summaries are sparse", () => {
+	const old = 1_780_000_000;
+	const a = { session_id: "a", created_at: old - 60, updated_at: old + 86_400 };
+	const b = { session_id: "b", last_activity_at: old + 30 };
+	const row = { id: "cloud:a", mtime: old * 1000 };
+	const other = { id: "cloud:b", mtime: old + 90 };
+	const { sessions } = m.normalizeCloudSessionList({
+		summaries: [a, b],
+		sessions: [other, row],
+	});
+	assert.deepEqual(
+		sessions.map((s) => s.updatedAt),
+		[old, old + 30],
+	);
+	assert.equal(m.normalizeCloudSession({ ...row, cloud: a }).updatedAt, old);
+	assert.equal(
+		m.normalizeCloudSession({ ...a, canonical_row: row }).updatedAt,
+		old,
+	);
+	assert.equal(
+		m.normalizeCloudSession({ ...a, canonical_row: other }).updatedAt,
+		a.created_at,
+	);
+	for (const unknown of [
+		0,
+		"0",
+		-1,
+		"-1",
+		"invalid",
+		"0001-01-01T00:00:00Z",
+		1e30,
+	]) {
+		const s = m.normalizeCloudSession({
+			...a,
+			last_activity_at: unknown,
+			created_at: unknown,
+		});
+		assert.equal(s.updatedAt, a.updated_at);
+		assert.equal(s.createdAt, 0);
+	}
+});
+
+test("Cloud list and detail projections cannot promote metadata, birth or poll time to activity", () => {
+	const born = 1_793_334_660;
+	const active = 1_793_507_460;
+	const now = 1_793_595_660;
+	const session = { session_id: "idle", status: "running", busy: false };
+	const known = m.normalizeCloudSession({
+		...session,
+		created_at: born,
+		last_activity_at: active,
+	});
+	const seed = mergeCloudCatalogueRows([], [known], { capacityEnabled: true });
+	for (const [created_at, updated_at, mtime, cold] of [
+		[null, now, now, now],
+		[born, null, born, born],
+		[born, now, now, born],
+		[null, null, now, 0],
+	]) {
+		const raw = {
+			...session,
+			created_at,
+			updated_at,
+			...(!created_at && !updated_at && { last_activity_at: null }),
+		};
+		const row = { id: "cloud:idle", mtime, cloud: raw };
+		const pair = m.normalizeCloudSessionList({
+			summaries: [raw],
+			sessions: [row],
+		});
+		for (const wire of [
+			pair.sessions[0],
+			m.normalizeCloudSession({ ...raw, canonical_row: row }),
+			m.normalizeCloudSession(row),
+		]) {
+			const next = mergeCloudCatalogueRows(seed.sessions, [wire], {
+				capacityEnabled: true,
+				previousSummaries: seed.cloudSummaries,
+			});
+			assert.equal(next.sessions[0].updated_at, active);
+			assert.equal(wire.updatedAt, cold);
+			assert.equal(wire.activityFallback, true);
+		}
+	}
+	// Neither an earlier correction nor a new turn should stick to the old clock.
+	for (const last_activity_at of [active - 60, now]) {
+		const raw = {
+			...session,
+			last_activity_at,
+			turn_running: last_activity_at === now,
+		};
+		const next = mergeCloudCatalogueRows(
+			seed.sessions,
+			[m.normalizeCloudSession(raw)],
+			{
+				capacityEnabled: true,
+				previousSummaries: seed.cloudSummaries,
+			},
+		);
+		assert.equal(next.sessions[0].updated_at, last_activity_at);
+		if (raw.turn_running)
+			assert.equal(
+				sectionOf(next.sessions[0], now * 1000, "active"),
+				"running",
+			);
+	}
+});
+
+test("Cloud ISO without a zone is UTC, including at local midnight after DST", (t) => {
+	const saved = process.env.TZ;
+	process.env.TZ = "America/Toronto";
+	t.after(() => {
+		if (saved === undefined) Reflect.deleteProperty(process.env, "TZ");
+		else process.env.TZ = saved;
+	});
+	const stamp = 1_793_593_860;
+	const now = (stamp + 1800) * 1000;
+	const session = {
+		session_id: "zoned",
+		status: "failed",
+		canonical_row: { id: "cloud:zoned", mtime: stamp },
+	};
+	for (const last_activity_at of [
+		"2026-11-02T04:31:00",
+		"2026-11-02T04:31:00.123456789Z",
+		"2026-11-01T23:31:00-05:00",
+		"2026-11-02T05:31:00+01:00",
+	]) {
+		const summary = m.normalizeCloudSession({ ...session, last_activity_at });
+		assert.equal(summary.updatedAt, stamp, last_activity_at);
+		const row = cloudSummaryToCanonicalRow(summary);
+		assert.equal(sectionOf(row, now, "active"), "yesterday");
+		assert.equal(m.relativeTime(row, now, "active"), "30m");
+	}
 });
 
 test("pageFrontierMs ignores cloud rows so peer pagination cursor never skips local rows", () => {

@@ -180,6 +180,7 @@ import {
 	PREFERRED_CLOUD_MODE_STORAGE_KEY,
 	cloudCanonicalSessionId,
 	cloudModeDisplayRate,
+	cloudSessionTimes,
 	cloudUpstreamSessionId,
 	isCloudSessionRow,
 	normalizeCloudSession,
@@ -545,6 +546,8 @@ export type CanonicalSessionRow = {
 	/** Upstream cloud session id for `/v1/desktop/cloud-sessions/<id>` BFF calls. */
 	cloud_session_id?: string;
 	cloud_status?: string;
+	/** A fallback date on a mixed page is not a verified activity stamp. */
+	cloud_activity_fallback?: boolean;
 	cloud_compute_mode?: CloudComputeMode;
 	cloud_restore_state?: string | null;
 	cloud_reason_code?: string | null;
@@ -7704,6 +7707,30 @@ export function confirmCloudEcho(
 	store.finishDraft(key, sessionId);
 }
 
+// Apply only after the account/generation fence. A sparse page or status
+// update can omit either clock. Accept genuine corrections in both directions.
+function reconcileCloudTimes(
+	wire: Pick<
+		CloudSessionSummary,
+		"createdAt" | "updatedAt" | "activityFallback"
+	>,
+	listed?: CanonicalSessionRow,
+	prior?: CloudSessionSummary,
+) {
+	const createdAt =
+		wire.createdAt || listed?.created_at || prior?.createdAt || 0;
+	const previous = listed?.updated_at || prior?.updatedAt || 0;
+	const known =
+		(listed?.cloud_activity_fallback ?? prior?.activityFallback) ? 0 : previous;
+	return {
+		createdAt,
+		updatedAt: wire.activityFallback
+			? known || createdAt || previous || wire.updatedAt
+			: wire.updatedAt,
+		activityFallback: !!wire.activityFallback && !known,
+	};
+}
+
 /** Project a server cloud summary into the canonical sidebar row shape (§7.2). */
 export function cloudSummaryToCanonicalRow(
 	summary: CloudSessionSummary,
@@ -7725,6 +7752,7 @@ export function cloudSummaryToCanonicalRow(
 		status,
 		background_work: backgroundWork,
 		cloud_status: summary.status,
+		cloud_activity_fallback: summary.activityFallback,
 		cloud_compute_mode: summary.computeMode,
 		cloud_restore_state: summary.restoreState,
 		cloud_reason_code: summary.reasonCode,
@@ -7787,12 +7815,15 @@ export function mergeCloudCatalogueRows(
 		// A just-created or waking session can lack metadata for a few reads.
 		// Preserve the last real title, but let an explicit rename replace it.
 		const idx = positions.get(id);
-		const priorTitle =
-			summaries[id]?.title || (idx === undefined ? "" : merged[idx].title);
-		const summary =
-			!wire.title && priorTitle ? { ...wire, title: priorTitle } : wire;
+		const prior = summaries[id];
+		const listed = idx === undefined ? undefined : merged[idx];
+		const summary = {
+			...wire,
+			title: wire.title || prior?.title || listed?.title || "",
+			...reconcileCloudTimes(wire, listed, prior),
+		};
 		// Polling returns VM metadata only; it cannot settle an open request.
-		const priorAttention = summaries[id]?.requestAttention;
+		const priorAttention = prior?.requestAttention;
 		const mergedSummary =
 			wire.status === "running" && !wire.requestAttention && priorAttention
 				? { ...summary, requestAttention: priorAttention }
@@ -8413,11 +8444,18 @@ function projectRows(
 			computeMode,
 			busy,
 		});
+		const times = reconcileCloudTimes(
+			cloudSessionTimes({ ...r, mtime }),
+			current.sessionsById[sessionId],
+			current.cloudSummaries[sessionId],
+		);
 		return {
 			...rest,
 			session_id: sessionId,
 			title: name || t("ui.chat.cloud_session.row.name"),
-			updated_at: mtime,
+			created_at: times.createdAt,
+			updated_at: times.updatedAt,
+			cloud_activity_fallback: times.activityFallback,
 			id: sessionId,
 			locality: "cloud",
 			host_kind: CLOUD_HOST_KIND,

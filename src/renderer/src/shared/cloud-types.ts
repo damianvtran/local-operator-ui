@@ -84,9 +84,11 @@ export type CloudSessionSummary = {
 	reasonCode: string | null;
 	repoLabel: string | null;
 	pinned: boolean;
-	/** Epoch seconds (canonical row clock convention). */
+	/** Epoch seconds; zero means unknown on either canonical row clock. */
 	createdAt: number;
 	updatedAt: number;
+	/** A partial read's birth/metadata fallback cannot replace known activity. */
+	activityFallback?: boolean;
 	busy: boolean | null;
 	/** Counts only: a sidebar entry must never cache the card or its binding. */
 	requestAttention?: { pending: number; open: number; question: boolean };
@@ -413,21 +415,58 @@ export function unwrapCloudBody(body: unknown): unknown {
 	return cur;
 }
 
+// Core treats unzoned ISO times as UTC; Date.parse otherwise uses this
+// device's zone and can move the same conversation across local midnight.
+const UNZONED_CLOUD_TIME =
+	/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/i;
+
 /** Parse ISO-8601 string, epoch seconds, or epoch ms into epoch seconds. */
 export function cloudTimestampSeconds(value: unknown): number | null {
-	if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-		// Epoch ms values are ~1e12; epoch seconds are ~1.7e9.
-		return value > 1e11 ? Math.floor(value / 1000) : Math.floor(value);
+	if (typeof value !== "number" && typeof value !== "string") return null;
+	// Date.parse("0") is January 2000, not the wire's unknown sentinel.
+	let seconds = Number(value);
+	if (typeof value === "string" && !Number.isFinite(seconds)) {
+		const text = value.trim();
+		seconds =
+			Date.parse(UNZONED_CLOUD_TIME.test(text) ? `${text}Z` : text) / 1000;
+	} else if (seconds >= 1e11) {
+		seconds /= 1000;
 	}
-	if (typeof value === "string" && value.trim()) {
-		const n = Number(value);
-		if (Number.isFinite(n) && n > 0) {
-			return n > 1e11 ? Math.floor(n / 1000) : Math.floor(n);
-		}
-		const ms = Date.parse(value);
-		if (Number.isFinite(ms)) return Math.floor(ms / 1000);
-	}
-	return null;
+	// Match Core's datetime range: reject zero, Go's sentinel and year 10000+.
+	return seconds >= 1 && seconds < 253_402_300_800 ? Math.floor(seconds) : null;
+}
+
+/** Polls, pins and settlement can change metadata without any chat activity.
+ * Use the same two clocks for the dedicated Cloud list, detail and mixed rows. */
+export function cloudSessionTimes(
+	session: Record<string, unknown>,
+	row?: Record<string, unknown> | null,
+) {
+	const created =
+		cloudTimestampSeconds(session.created_at) ??
+		cloudTimestampSeconds(row?.created_at);
+	const updated =
+		cloudTimestampSeconds(session.updated_at) ??
+		cloudTimestampSeconds(row?.updated_at);
+	const mtime =
+		cloudTimestampSeconds(row?.mtime) ?? cloudTimestampSeconds(session.mtime);
+	// Core projects mtime from these same clocks. An explicit missing activity
+	// means birth or maintenance (even poll time on older daemons), never an
+	// independent event. Only legacy rows can supply a standalone mtime.
+	const projected =
+		"last_activity_at" in session ||
+		(row && "last_activity_at" in row) ||
+		mtime === created ||
+		mtime === updated;
+	const activity =
+		cloudTimestampSeconds(session.last_activity_at) ??
+		cloudTimestampSeconds(row?.last_activity_at) ??
+		(projected ? null : mtime);
+	return {
+		createdAt: created ?? 0,
+		updatedAt: activity ?? created ?? updated ?? 0,
+		activityFallback: activity === null,
+	};
 }
 
 function normalizeCloudModeCapacity(
@@ -559,12 +598,11 @@ export function normalizeCloudSession(
 			? (asStr(r.id)?.slice(CLOUD_SESSION_PREFIX.length) ?? null)
 			: asStr(r.id));
 	if (!rawId || !/^[A-Za-z0-9_-]+$/.test(rawId)) return null;
-	const nowSec = Date.now() / 1000;
-	const createdAt = cloudTimestampSeconds(r.created_at) ?? nowSec;
-	const updatedAt =
-		cloudTimestampSeconds(r.last_activity_at) ??
-		cloudTimestampSeconds(r.updated_at) ??
-		createdAt;
+	const row = asRecord(r.canonical_row);
+	const times = cloudSessionTimes(
+		r,
+		cloudUpstreamSessionId(row) === rawId ? row : null,
+	);
 	const restoreRaw = asStr(r.restore_state);
 	const repoObj = asRecord(r.repo);
 	const repoUrl = asStr(r.repo_url) ?? (repoObj ? asStr(repoObj.url) : null);
@@ -589,8 +627,7 @@ export function normalizeCloudSession(
 				? repoLabel.trim()
 				: null,
 		pinned: r.pinned === true,
-		createdAt,
-		updatedAt,
+		...times,
 		// Cross-lane v1 §2 carries `turn_running` and mirrors it into `busy`; read both
 		// so active-turn truth survives even when only one field is present.
 		busy:
@@ -630,9 +667,23 @@ export function normalizeCloudSessionList(raw: unknown): {
 				: Array.isArray(raw)
 					? (raw as unknown[])
 					: null;
+	// P4 returns two lists. A sparse raw summary can still have a real clock
+	// in its desktop projection. Join by id, never by array position.
+	const rows = new Map<string, Record<string, unknown>>();
+	if (Array.isArray(body?.summaries) && Array.isArray(body.sessions)) {
+		for (const item of body.sessions) {
+			const row = asRecord(item);
+			const id = cloudUpstreamSessionId(row);
+			if (row && id && isCloudSessionRow(row)) rows.set(id, row);
+		}
+	}
 	const sessions: CloudSessionSummary[] = [];
 	for (const entry of arr ?? []) {
-		const s = normalizeCloudSession(entry);
+		const raw = asRecord(entry);
+		const row = rows.get(cloudUpstreamSessionId(raw) ?? "");
+		const s = normalizeCloudSession(
+			row ? { ...raw, canonical_row: row } : entry,
+		);
 		if (s) sessions.push(s);
 	}
 	const cursor = body?.next_cursor ?? body?.nextCursor;
