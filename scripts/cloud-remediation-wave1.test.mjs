@@ -45,7 +45,7 @@ const bundle = await build({
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
 			'export { useCloudCatalogueSync, cloudKeys, useCloudSessionDetail, useCloudSessionFiles, useCloudSwitchComputeMode, useCloudSessionPatch, useCloudSessionWake, useCloudSessionUpload, useCloudSessionStop } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
 			'export { defaultQueryOptions } from "./src/renderer/src/shared/api/query-client";',
-			'export { commissionAccountRead } from "./src/renderer/src/shared/hooks/use-radient-user-query";',
+			'export { commissionAccountRead, useRadientUserQuery } from "./src/renderer/src/shared/hooks/use-radient-user-query";',
 			'export { radientUserKeys, beginRadientAuthorityTransition, beginRadientAuthoritySignOut, settleRadientAuthority, radientAuthorityEpoch } from "./src/renderer/src/shared/hooks/radient-account-authority";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -1177,6 +1177,53 @@ test("paid receipt: removal during an unconfirmed Send preserves only exact reco
 	assert.equal(calls.length, 4);
 });
 
+// A real account query announces settlement before QueryClient commits its
+// answer. Neither that gap nor the initial disabled catalogue means sign-out.
+async function mountColdProfile(t, id) {
+	const { createElement: h } = await import("react");
+	const { createRoot } = await import("react-dom/client");
+	const { flushSync } = await import("react-dom");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0 } },
+	});
+	const root = createRoot(document.createElement("div"));
+	const profile = Promise.withResolvers();
+	const request = window.api.desktop.request;
+	let reading = false;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "capabilities")
+			return {
+				status: 200,
+				body: { result: { desktop_available: true, features: { radient: 1 } } },
+			};
+		if (req.op !== "radient.request") return request(req);
+		assert.equal(req.control.operation, "account");
+		reading = true;
+		await profile.promise;
+		return {
+			status: 200,
+			body: { data: { result: { account: { id, status: "active" } } } },
+		};
+	};
+	t.after(() => {
+		root.unmount();
+		client.clear();
+		profile.resolve();
+		window.api.desktop.request = request;
+	});
+	function Sync() {
+		m.useRadientUserQuery();
+		m.useCloudCatalogueSync();
+		return null;
+	}
+	flushSync(() => root.render(h(QueryClientProvider, { client }, h(Sync))));
+	await eventually(() => reading);
+	return { client, profile };
+}
+
 for (const owner of ["same", "different", "signed out", "started writing"]) {
 	test(`paid restart: verified ${owner} account`, async (t) => {
 		const { key, store, selection, calls, replies, paid } = paidFixture(t);
@@ -1184,10 +1231,13 @@ for (const owner of ["same", "different", "signed out", "started writing"]) {
 		const inputs = m.useConversationInputStore;
 		const original = inputs.getState();
 		t.after(() => inputs.setState(original));
+		const ordinary = `draft:${crypto.randomUUID()}`;
 		original.setCurrentInput(key, text);
 		await m.reservePreparation(await m.quotePreparation(key));
 		replies["/send"] = { status: 502 };
 		assert.equal(await m.admitChatDraft(key, sendInput(text)), null);
+		seedCloudDraft(ordinary);
+		original.setCurrentInput(ordinary, "private");
 		const { partialize, merge } = store.persist.getOptions();
 		const saved = JSON.parse(JSON.stringify(partialize(store.getState())));
 		const marker = { phase: "lost", accountId: selection.account_id };
@@ -1210,15 +1260,48 @@ for (const owner of ["same", "different", "signed out", "started writing"]) {
 		);
 		if (owner === "started writing")
 			inputs.getState().setCurrentInput(landing, "new writing");
-		if (owner === "signed out") m.resetCloudAccess(null, false);
-		else
-			m.resetCloudAccess(
-				"verified",
-				true,
-				owner === "different" ? "another" : selection.account_id,
-			);
 		const input = () =>
 			inputs.getState().inputByConversation[key]?.currentInput;
+		// No preloaded identity: fence the catalogue, leave the editor unreachable,
+		// and keep the inert marker through further persistence while we wait.
+		const id = owner === "different" ? "another" : selection.account_id;
+		const reads = [];
+		currentHandler = async ({ method, url }) => {
+			reads.push(method);
+			return {
+				body: url.endsWith("capacity")
+					? { enabled: true, offered: true }
+					: { sessions: [] },
+			};
+		};
+		assert.ok(store.getState().drafts[ordinary]);
+		const { client, profile } = await mountColdProfile(t, id);
+		assert.equal(store.getState().cloudCatalogueEnabled, false);
+		assert.equal(store.getState().drafts[ordinary], undefined);
+		assert.equal(inputs.getState().inputByConversation[ordinary], undefined);
+		assert.equal(paid(), undefined);
+		store.getState().openDraft(key);
+		assert.equal(store.getState().activeDraftKey, landing);
+		assert.equal(await m.admitChatDraft(key, sendInput(text)), null);
+		assert.equal(await m.quotePreparation(key), null);
+		assert.deepEqual(
+			partialize(store.getState()).drafts[key]?.cloudPreparation,
+			marker,
+		);
+		assert.equal(input(), text);
+		assert.deepEqual(reads, []);
+		if (owner === "signed out") m.beginRadientAuthoritySignOut(client);
+		profile.resolve();
+		await eventually(
+			() => client.getQueryData(m.radientUserKeys.user())?.account?.id === id,
+		);
+		if (owner !== "signed out") {
+			await eventually(
+				() => store.getState().cloudCatalogueDedicated && !client.isFetching(),
+			);
+			assert.deepEqual(reads, ["GET", "GET"]);
+		} else assert.deepEqual(reads, []);
+		assert.equal(store.getState().cloudDraftRecovery, undefined);
 		if (owner === "same" || owner === "started writing") {
 			assert.equal(
 				store.getState().activeDraftKey,
@@ -1228,7 +1311,24 @@ for (const owner of ["same", "different", "signed out", "started writing"]) {
 			assert.equal(input(), text);
 			assert.equal(await m.admitChatDraft(key, sendInput(text)), null);
 			assert.equal(await m.quotePreparation(key), null);
-			m.resetCloudAccess(null, false);
+			// A → B → A must not replay the cold recovery a second time.
+			for (const account of ["another", id]) {
+				m.beginRadientAuthorityTransition(client);
+				m.settleRadientAuthority(
+					client,
+					m.radientAuthorityEpoch(client),
+					account,
+				);
+				client.setQueryData(m.radientUserKeys.user(), {
+					account: { id: account },
+				});
+				assert.equal(paid(), undefined);
+			}
+			// Drain the final owner's reads before the shared HTTP fixture changes.
+			await eventually(
+				() => store.getState().cloudCatalogueDedicated && !client.isFetching(),
+			);
+			assert.ok(reads.every((method) => method === "GET"));
 		}
 		assert.equal(paid(), undefined);
 		assert.equal(input(), undefined);

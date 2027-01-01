@@ -100,7 +100,12 @@ export function CloudPrepareDialog({
 					}
 				}}
 			>
-				<div className="flex min-h-0 flex-col gap-3 overflow-y-auto [overflow-wrap:anywhere]">
+				<section
+					// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to scroll the billing terms independently of the fixed actions.
+					tabIndex={0}
+					aria-label={t("ui.chat.cloud_prepare.title")}
+					className="flex min-h-0 flex-col gap-3 overflow-y-auto [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+				>
 					<DialogHeader className="pe-0">
 						<DialogTitle>{t("ui.chat.cloud_prepare.title")}</DialogTitle>
 					</DialogHeader>
@@ -137,7 +142,7 @@ export function CloudPrepareDialog({
 									: t("ui.chat.cloud_prepare.unavailable")}
 						</DialogDescription>
 					)}
-				</div>
+				</section>
 				<DialogFooter className="shrink-0 flex-wrap gap-2">
 					<Button type="button" variant="ghost" ref={cancel} onClick={close}>
 						{t("ui.common.actions.cancel")}

@@ -4177,7 +4177,8 @@ export async function admitChatDraft(
 			SESSION_UNVALIDATED_CODE,
 		);
 	const previous = store.drafts[key];
-	if (previous?.pending) return null;
+	// A stale caller must not treat a quarantined key as a blank local draft.
+	if (previous?.pending || store.cloudDraftRecovery?.drafts[key]) return null;
 	const target = sessionId ?? previous?.sessionId;
 	const cloudTargetAtStart =
 		cloudTargetIsCloud(previous) ||
@@ -7816,6 +7817,7 @@ export function resetCloudAccess(
 	owner: string | null,
 	enabled: boolean,
 	accountId: string | null = null,
+	{ profilePending = false } = {},
 ): void {
 	const state = useCanonicalSessionsStore.getState();
 	if (
@@ -7838,9 +7840,12 @@ export function resetCloudAccess(
 		delete drafts[key];
 		lastAdmissionSeam.delete(key);
 	}
+	// The first sync must still clear ordinary private rows and revoke the
+	// catalogue. Only the quarantined writing waits for a settled identity;
+	// the initial profile read is not a sign-out.
 	const recovery = state.cloudDraftRecovery;
 	let recoveredKey: string | null = null;
-	if (recovery) {
+	if (recovery && !profilePending) {
 		for (const [key, draft] of Object.entries(recovery.drafts)) {
 			const marker = draft.cloudPreparation;
 			if (
@@ -7894,7 +7899,7 @@ export function resetCloudAccess(
 	useCanonicalSessionsStore.setState({
 		...mergeCloudCatalogueRows(state.sessions, [], { capacityEnabled: false }),
 		cloudCatalogueOwner: owner,
-		cloudDraftRecovery: undefined,
+		cloudDraftRecovery: profilePending ? recovery : undefined,
 		...(recoveredKey ? { activeDraftKey: recoveredKey } : {}),
 		cloudCreateCapacity: null,
 		// A capacity refusal can fence the same session without changing account.

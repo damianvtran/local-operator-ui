@@ -378,6 +378,7 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";
+			export { CloudPrepareDialog } from "./src/renderer/src/features/remote-compute/cloud-prepare-dialog";
 			export { applyAppearance } from "@shared/themes/appearance";
 			export { applyThemeToDocument, themes } from "@shared/themes";
  export { InlineUiProvider } from "./src/renderer/src/features/chat/canonical/inline-ui-context";
@@ -441,6 +442,7 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	COMPOSER_PLACEHOLDER,
 	MessageInput,
+	CloudPrepareDialog,
 	applyAppearance,
 	applyThemeToDocument,
 	themes,
@@ -3566,6 +3568,34 @@ async function mountCloudDraft(t, key, options) {
 		...options,
 	});
 }
+
+test("Cloud disclosure: Cancel starts focused and the scroll region is the preceding Tab stop", async () => {
+	const root = createRoot(document.createElement("div"));
+	try {
+		await act(async () =>
+			root.render(
+				h(CloudPrepareDialog, { draftKey: "unselected", close() {} }),
+			),
+		);
+		const dialog = document.querySelector("[data-cloud-prepare-dialog]");
+		const cancel = dialog.querySelector("button");
+		assert.equal(document.activeElement, cancel);
+		const terms = dialog.querySelector("section[aria-label]");
+		assert.ok(terms.classList.contains("overflow-y-auto"));
+		assert.equal(terms.tabIndex, 0);
+		assert.ok(
+			terms.compareDocumentPosition(cancel) & Node.DOCUMENT_POSITION_FOLLOWING,
+		);
+		// JSDOM lacks native keyboard scrolling. Exercise focus inside Radix's
+		// actual trap here; the compact Electron check covers Shift+Tab and End.
+		terms.focus();
+		assert.equal(document.activeElement, terms);
+		cancel.focus();
+		assert.equal(document.activeElement, cancel);
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
 
 test("Cloud Cancel: repeated Enter cannot submit an ordinary draft; a new press still sends", async (t) => {
 	useConversationInputStore.setState(RESET);
