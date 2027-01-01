@@ -1,7 +1,9 @@
-import { languageOverrideMap } from "@shared/utils/load-language-extensions";
-import { langs } from "@uiw/codemirror-extensions-langs";
+import {
+	languageNames,
+	languageOverrideMap,
+} from "@shared/utils/language-extension-metadata";
 
 export const canvasSupportedExtensions = new Set([
-	...Object.keys(langs),
+	...languageNames,
 	...Object.keys(languageOverrideMap),
 ]);
