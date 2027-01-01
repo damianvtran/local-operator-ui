@@ -110,7 +110,7 @@ function validInput(card: CloudCard, d: CloudDecision) {
 		Object.keys(answers).length === card.ask.questions.length &&
 		card.ask.questions.every(
 			(q) =>
-				Object.hasOwn(answers, q.id) &&
+				Object.prototype.hasOwnProperty.call(answers, q.id) &&
 				(q.multi || answers[q.id].length <= 1) &&
 				answers[q.id].every((s) => s.trim().length > 0),
 		)

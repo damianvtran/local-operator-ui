@@ -507,9 +507,23 @@ test("current owner replies once, reconciles an uncertain denial by attempt and 
 	);
 	const ask = current().cards[1];
 	assert.equal(ask.id, "r_ask1", "late HTTP did not overwrite newer SSE");
+	// The right key count is not enough: only the caller's own fields travel
+	// over IPC. A valid answer map need not inherit Object.prototype either.
+	const inherited = Object.assign(Object.create({ format: ["Table"] }), {
+		other: ["List"],
+	});
+	await act(async () =>
+		current().send(ask, {
+			action: "ask_respond",
+			input: { answers: inherited },
+		}),
+	);
+	assert.equal(mutations.length, 0, "an inherited answer must not be sent");
 	const answer = {
 		action: "ask_respond",
-		input: { answers: { format: ["Table"] } },
+		input: {
+			answers: Object.assign(Object.create(null), { format: ["Table"] }),
+		},
 	};
 	await act(async () => {
 		await Promise.all([
