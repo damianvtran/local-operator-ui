@@ -305,6 +305,7 @@ const askStatusMark = (
 /** One ask: its status line, its questions, and the controls that settle it. */
 export const AskRow = ({
 	remoteProjection = false,
+	remoteStatus,
 	presentation,
 	nowMs,
 	answering,
@@ -326,6 +327,9 @@ export const AskRow = ({
 }: {
 	/** Cloud withholds answer text and cannot infer activity from an open ask. */
 	remoteProjection?: boolean;
+	/** The Cloud owner separates a recorded decline from delivery. Never
+	 * reconstruct that distinction by slicing a localized local status. */
+	remoteStatus?: string;
 	presentation: AskPresentation;
 	nowMs: number;
 	answering: boolean;
@@ -897,11 +901,12 @@ export const AskRow = ({
 					 * with it - the visible badge is what a reader sees and hears.
 					 */}
 					<span className="min-w-0 flex-1 text-ink-muted text-meta">
-						{statusDismissReason === null
-							? remoteProjection && status === "open"
-								? (askExpiryText(ask, nowMs) ?? askStatusWord(status))
-								: askStatusText(ask, nowMs)
-							: dismissReceipt(statusDismissReason)}
+						{remoteStatus ??
+							(statusDismissReason === null
+								? remoteProjection && status === "open"
+									? (askExpiryText(ask, nowMs) ?? askStatusWord(status))
+									: askStatusText(ask, nowMs)
+								: dismissReceipt(statusDismissReason))}
 					</span>
 					{urgent ? (
 						<Badge variant="warning" shape="pill" className="shrink-0">

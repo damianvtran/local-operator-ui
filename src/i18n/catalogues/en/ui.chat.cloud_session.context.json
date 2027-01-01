@@ -307,9 +307,21 @@
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},
+	"ui.chat.cloud_session.requests.answered": {
+		"role": "Cloud request card: answered",
+		"note": "Compact queue heading. An answer is recorded; delivery is a separate fact.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
 	"ui.chat.cloud_session.requests.billing": {
 		"role": "Cloud request card: billing",
 		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.declined": {
+		"role": "Cloud request card: declined",
+		"note": "Compact queue heading. The user declined to answer a question. This is not a permission denial or delivery claim.",
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},
@@ -319,9 +331,45 @@
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},
+	"ui.chat.cloud_session.requests.denied": {
+		"role": "Cloud request card: denied",
+		"note": "Settled denial receipt for a permission request. No claim that a command ran or that the agent was notified.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.deny_only": {
+		"role": "Cloud request card: deny only",
+		"note": "Only Deny is offered, even if the request details are incomplete. Enrollment may not help.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.empty": {
+		"role": "Cloud request card: empty",
+		"note": "No requests are visible because the read is incomplete. Do not imply the queue is empty.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
 	"ui.chat.cloud_session.requests.legacy": {
 		"role": "Cloud request card: legacy",
-		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"note": "Older runner. Starting a new session cannot transfer or answer an existing request. Do not imply Stop is available.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.location": {
+		"role": "Cloud request card: location",
+		"note": "Read-only request to share a location. Do not suggest this device can reveal or approve it.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.original": {
+		"role": "Cloud request card: original",
+		"note": "Only the original device is eligible; enrolling a different device cannot restore access.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.paired": {
+		"role": "Cloud request card: paired",
+		"note": "A paired device is required for this request. This is not enrollment or approval.",
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},
@@ -348,7 +396,7 @@
 	},
 	"ui.chat.cloud_session.requests.protected": {
 		"role": "Cloud request card: protected",
-		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"note": "Permission request with no supported approval path here. No claim about enrollment.",
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},
@@ -360,25 +408,31 @@
 	},
 	"ui.chat.cloud_session.requests.refresh": {
 		"role": "Cloud request card: refresh",
-		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"note": "Stale list. The Check again action only reads the current status.",
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},
 	"ui.chat.cloud_session.requests.refused": {
 		"role": "Cloud request card: refused",
-		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"note": "Definitive rejection, not a timeout. No automatic resend.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.stop_turn": {
+		"role": "Cloud request card: stop turn",
+		"note": "Button to interrupt the current turn only. Does not deny a request, stop compute or end billing.",
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},
 	"ui.chat.cloud_session.requests.unavailable": {
 		"role": "Cloud request card: unavailable",
-		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"note": "No eligible reply action on this surface. Reason may be unknown.",
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},
 	"ui.chat.cloud_session.requests.unconfirmed": {
 		"role": "Cloud request card: unconfirmed",
-		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"note": "The attempt may have succeeded. Check again looks up the same attempt and does not resend.",
 		"tone": "Concise, factual, sentence case.",
 		"placeholders": {}
 	},

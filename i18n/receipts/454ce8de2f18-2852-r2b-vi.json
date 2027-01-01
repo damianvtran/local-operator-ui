@@ -1,0 +1,73 @@
+{
+  "auditor": "copy-reviewer",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": "none observed",
+  "session": "454ce8de2f18",
+  "instance": "454ce8de2f18-2852-r2b-vi",
+  "date": "2026-12-31",
+  "locale": "vi",
+  "namespace": "ui.chat.cloud_session",
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "independence": "Second independent language review for #2852 round 2. Separate session from translator. Compared the working strings directly with English, context and pinned guides; no other verdict relied upon.",
+  "translator": {
+    "agent": "coder",
+    "instance": "3d8ff7cf7a83",
+    "model": "openai/gpt-6.3-astra",
+    "fallback": "none observed",
+    "date": "2026-12-31"
+  },
+  "ui_base": "22e1a2b51565a0d5a2f5b7771da7b1d71cdb7662",
+  "source": "src/i18n/catalogues/en/ui.chat.cloud_session.json",
+  "source_sha256": "a2f9e27a30058e00e480fc1386bdc63c326eba3bb6b3bb55b7fc205ce1ef2896",
+  "context": "src/i18n/catalogues/en/ui.chat.cloud_session.context.json",
+  "context_sha256": "3e5f803aeab18f68fde54dd495fe4fa7ed2e1d6f70283feec15013def4cfef4c",
+  "target": "src/i18n/catalogues/vi/ui.chat.cloud_session.json",
+  "target_sha256": "a40ec49d020f6782fd75f51f7a303eba3880b333949fb828b51481864f56c07e",
+  "core_guide_revision": "e615bfd9c8fe1e43fd656a11985de5c744b71f24",
+  "glossary": "i18n/glossary.md",
+  "glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+  "style_guide": "i18n/style-guides/vi.md",
+  "style_sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51",
+  "scope": "Frozen ui.chat.cloud_session.requests delta: 9 new and 6 revised messages. The other 99 values are unchanged from the UI base. Language and runtime lookup audit only, not a rendered fit, state machine or release verdict.",
+  "keys": [
+    "ui.chat.cloud_session.requests.answered",
+    "ui.chat.cloud_session.requests.declined",
+    "ui.chat.cloud_session.requests.denied",
+    "ui.chat.cloud_session.requests.deny_only",
+    "ui.chat.cloud_session.requests.empty",
+    "ui.chat.cloud_session.requests.legacy",
+    "ui.chat.cloud_session.requests.location",
+    "ui.chat.cloud_session.requests.original",
+    "ui.chat.cloud_session.requests.paired",
+    "ui.chat.cloud_session.requests.protected",
+    "ui.chat.cloud_session.requests.refresh",
+    "ui.chat.cloud_session.requests.refused",
+    "ui.chat.cloud_session.requests.stop_turn",
+    "ui.chat.cloud_session.requests.unavailable",
+    "ui.chat.cloud_session.requests.unconfirmed"
+  ],
+  "review_notes": [
+    "Natural bạn for capability limits. Đã ghi nhận câu trả lời is not delivery. Đã từ chối trả lời is distinct from Đã từ chối cấp quyền. Có thể từ chối … không thể phê duyệt retains the one-way action.",
+    "Thiết bị đã nhận yêu cầu này names the originating recipient, not just a thiết bị đã ghép nối. A phiên mới with the updated trình chạy addresses yêu cầu mới only. Không được chấp nhận is rejection, Chưa xác nhận được uncertain. The checks distinguish latest request and response status. Dừng lượt matches the chat hint.",
+    "Location is a request, not a disclosure. Temporary unavailability is not an empty queue. Stale requests prompt checking before answering. Stop turn neither grants nor denies permission and makes no promise about ending compute or charges; the adjacent billing notice is conditional on a running workspace."
+  ],
+  "checks": {
+    "catalogue": "Compared all 15 messages with English and per-key context. No missing, extra or duplicate keys. Verified SHA-256 from working files, both prior receipt hashes and pinned core git show blobs. The 99 unchanged messages were compared for equality, not re-audited.",
+    "runtime": "In-memory esbuild of working src/i18n. All 15 literal-only ICU ASTs parsed. t() and translateRaw() each matched local text exactly; unknown key returned itself. No ICU arguments, selectors, plural arms or tags in scope.",
+    "headings": "Exercised cloudRequestHeading in memory: answered and declined with both delivery flags, pending location, no card on partial read, plus negative controls for complete read and permission denial. 8 assertions passed.",
+    "direction": "ltr per manifest and textDirectionFor(); first strong character agrees for all 15. NFC, no manual bidi controls. No maxCells limits supplied in context.",
+    "copy_scan": "design-qa copy_scan.py on all 12 namespace catalogues: 1,348 candidate strings, 0 findings. Inspected all 180 changed English/target values separately, including short labels and long strings the candidate filter may skip."
+  },
+  "batch_id": "2852-r2b",
+  "prior_receipts": {
+    "i18n/receipts/3f67e7369216-requests-vi.json": "7d2bd08d083bec58887effc1d5a1ffbc7c95b723b87e250c373690eb41f592b5",
+    "i18n/receipts/d85ea57547ca-vi.json": "3dd1ec3380f0365d82bf7bb2ba484edb8594cd7ba727d21d2807e332549cdad7"
+  },
+  "handoff_sha256": "7d30611c8c41b5da828b7281e6aeeac60b83b3a70779c43d6e7e8c18b4b8547c",
+  "heading_probe": {
+    "path": "src/renderer/src/features/remote-compute/cloud-requests.ts",
+    "sha256": "8b6fe0a8cc5577a215ffaf2ec915339c1f6d35793deb9a1080a581ea1a6a153d"
+  }
+}

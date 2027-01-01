@@ -51,6 +51,8 @@ export type CloudStreamAction =
 export type CloudTranscriptState = {
 	transcript: TranscriptState;
 	messages: CloudTranscriptMessage[];
+	/** A preflight parked for permission is not evidence that a tool ran. */
+	parked?: ReadonlySet<string>;
 	nextCursor: string | null;
 	hasMore: boolean;
 	epoch: string | null;
@@ -289,19 +291,33 @@ function rebuildTranscript(
 	return { ...transcript, records };
 }
 
-/** Tool-start precedes authorization. A parked turn suppresses the shimmer,
- * but the grouped trace would then say “Ran” even without a result. Older
- * runners do not correlate their gate with a tool ID. Withhold unresolved
- * starts while blocked; retain all results and the full stream for resumption. */
+// Older projections don't correlate a gate with a call. Remember just the
+// outstanding starts at the wait boundary, not the whole turn. An empty
+// pending list, interrupt, or sparse idle delta is NOT a command result.
+const startingTool = (phase: string) =>
+	["running", "composing", "queued"].includes(phase);
+export function parkCloudPreflights(state: CloudTranscriptState) {
+	let parked: Set<string> | undefined;
+	for (const { tool } of state.messages) {
+		if (!tool || !startingTool(tool.state) || state.parked?.has(tool.id))
+			continue;
+		parked ??= new Set(state.parked);
+		parked.add(tool.id);
+	}
+	return parked ? { ...state, parked } : state;
+}
+
 export function cloudVisibleTranscript(
 	state: CloudTranscriptState,
 	blocked: boolean,
 ) {
-	if (!blocked) return state.transcript;
-	const messages = state.messages.filter(
-		({ tool }) =>
-			!tool || !["running", "composing", "queued"].includes(tool.state),
-	);
+	if (!blocked && !state.parked?.size) return state.transcript;
+	const messages = state.messages.filter(({ tool }) => {
+		if (!tool) return true;
+		const parked = state.parked?.has(tool.id);
+		if (startingTool(tool.state)) return !blocked && !parked;
+		return !parked || tool.state !== "interrupted";
+	});
 	return messages.length === state.messages.length
 		? state.transcript
 		: rebuildTranscript(messages, state.hasMore, state.transcript);
@@ -766,7 +782,9 @@ export function applyCloudSseFrameToState(
 				hydrated: true,
 			},
 			action: gate.decision === "gap" ? "gap-resync" : "applied",
-			requests: body.requests_v1 ?? projection.requests_v1,
+			// Only the owner service publishes public offers. A nested runner
+			// payload has no viewer binding, even if it resembles requests_v1.
+			requests: body.requests_v1,
 			cloudSessionId: body.session_id,
 		};
 	}

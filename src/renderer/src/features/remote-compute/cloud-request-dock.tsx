@@ -5,21 +5,38 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type AskDraft, presentAsk } from "../chat/ask-queue";
+import {
+	revealInlineAskLanding,
+	useAskActionsHeight,
+} from "../chat/components/asks/ask-bounds";
 import { AskRow } from "../chat/components/asks/ask-panel";
 import { AskOptions } from "../chat/components/trace/ask-options";
 import { QuestionDock } from "../chat/components/trace/question-dock";
 import type { CloudRequests } from "./cloud-request-channel";
 import { type CloudCard, cloudRequestHeading } from "./cloud-requests";
 
-type CardProps = { card: CloudCard; requests: CloudRequests };
+// Only ordinary editable answers enter this pane-local buffer. Identity is
+// the channel (owner + session), generation, public ID, revision and binding.
+type Draft = { answers?: AskDraft; text?: string };
+const draftKey = (card: CloudCard) =>
+	JSON.stringify([card.id, card.revision, card.binding]);
+const editable = (card: CloudCard) =>
+	card.binding &&
+	(card.actions.includes("ask_respond") || card.actions.includes("ask_answer"));
+type CardProps = {
+	card: CloudCard;
+	requests: CloudRequests;
+	drafts: Map<string, Draft>;
+};
 
-/** Never borrow the composer draft, its Enter handling or its local-session
- * command surface. Changing request, owner or revision drops the draft. */
-function AnswerCard({ card, requests }: CardProps) {
-	const [draft, setDraft] = useState<AskDraft>({});
-	const [value, setValue] = useState("");
+function AnswerCard({ card, requests, drafts }: CardProps) {
+	const key = draftKey(card);
+	const [draft, setDraft] = useState<AskDraft>(
+		() => drafts.get(key)?.answers ?? {},
+	);
+	const [value, setValue] = useState(() => drafts.get(key)?.text ?? "");
 	const [now, setNow] = useState(Date.now);
 	const { ask, gate, actions } = card;
 	const { send, busy } = requests;
@@ -37,6 +54,15 @@ function AnswerCard({ card, requests }: CardProps) {
 			<>
 				<AskRow
 					remoteProjection
+					remoteStatus={
+						ask.status === "answered" || ask.status === "declined"
+							? ask.delivered === true
+								? t("ui.chat.cloud_session.requests.delivered")
+								: ask.delivered === false
+									? t("ui.chat.cloud_session.requests.pending_delivery")
+									: t("ui.chat.cloud_session.requests.recorded")
+							: undefined
+					}
 					presentation={{
 						...visible,
 						canAnswer,
@@ -48,7 +74,10 @@ function AnswerCard({ card, requests }: CardProps) {
 					answering={busy || expired}
 					outcome={undefined}
 					draft={draft}
-					onDraftChange={(_, next) => setDraft(next)}
+					onDraftChange={(_, next) => {
+						if (editable(card)) drafts.set(key, { answers: next });
+						setDraft(next);
+					}}
 					onAnswer={(_, answers) =>
 						void send(card, { action: "ask_respond", input: { answers } })
 					}
@@ -87,7 +116,9 @@ function AnswerCard({ card, requests }: CardProps) {
 	if (!gate)
 		return (
 			<div className="text-body text-ink [overflow-wrap:anywhere]">
-				{card.operation ? <code>{card.operation}</code> : null}
+				{card.operation && card.operation !== "location" ? (
+					<code>{card.operation}</code>
+				) : null}
 				<p>{t("ui.chat.cloud_session.requests.unsupported")}</p>
 			</div>
 		);
@@ -139,7 +170,11 @@ function AnswerCard({ card, requests }: CardProps) {
 									autoComplete="off"
 									disabled={busy}
 									value={value}
-									onChange={(e) => setValue(e.target.value)}
+									onChange={(e) => {
+										if (editable(card))
+											drafts.set(key, { text: e.target.value });
+										setValue(e.target.value);
+									}}
 								/>
 								<Button
 									type="submit"
@@ -159,11 +194,21 @@ function AnswerCard({ card, requests }: CardProps) {
 }
 
 function guidance(requests: CloudRequests, card?: CloudCard) {
+	if (!requests.connected) return null;
 	if (requests.stale && requests.availability !== "legacy")
 		return t("ui.chat.cloud_session.requests.refresh");
 	if (requests.availability === "legacy")
 		return t("ui.chat.cloud_session.requests.legacy");
-	if (!card) return null;
+	if (!card || !["pending", "open", "answered"].includes(card.state))
+		return null;
+	if (card.reason === "requires_original_device")
+		return t("ui.chat.cloud_session.requests.original");
+	if (card.reason === "requires_paired_device")
+		return t("ui.chat.cloud_session.requests.paired");
+	if (card.actions.includes("deny"))
+		return t("ui.chat.cloud_session.requests.deny_only");
+	if (card.incomplete && card.gate)
+		return t("ui.chat.cloud_session.requests.unsupported");
 	if (card.kind === "approval" && card.state === "pending")
 		return t("ui.chat.cloud_session.requests.protected");
 	if (
@@ -175,7 +220,10 @@ function guidance(requests: CloudRequests, card?: CloudCard) {
 		)
 	)
 		return t("ui.chat.cloud_session.requests.unsigned");
-	if (card.state === "pending" || card.state === "open")
+	if (
+		!card.actions.length &&
+		(card.state === "pending" || card.state === "open")
+	)
 		return t("ui.chat.cloud_session.requests.unavailable");
 	return null;
 }
@@ -198,6 +246,21 @@ export function CloudRequestDock({
 	useI18nLocale();
 	const [selected, setSelected] = useState<string | null>(null);
 	const { cards, open, pending, partial, result } = requests;
+	const list = useRef<HTMLDivElement>(null);
+	useAskActionsHeight(list);
+	const drafts = useMemo(
+		() => ({
+			owner: requests.send,
+			generation: requests.generation,
+			byCard: new Map<string, Draft>(),
+		}),
+		[requests.send, requests.generation],
+	);
+	useEffect(() => {
+		const keys = new Set(cards.filter(editable).map(draftKey));
+		for (const key of drafts.byCard.keys())
+			if (!keys.has(key)) drafts.byCard.delete(key);
+	}, [cards, drafts]);
 	const pinned = cards.findIndex((c) => c.id === selected);
 	const index =
 		pinned >= 0
@@ -209,23 +272,44 @@ export function CloudRequestDock({
 	const card = cards[index];
 	const note = guidance(requests, card);
 	const count = open + pending;
+	const recovery = result === "refused" || result === "unconfirmed";
+	const check = recovery || requests.stale || partial;
+	const delivery = result === "delivered" || result === "pending_delivery";
+	const matching = requests.resultId === card?.id;
+	// Never attach a delayed delivery notice to a sibling. On the matching
+	// card its current delivery flag already supplies the complete sentence.
+	const showResult = result && (!delivery || (matching && !card?.ask) || !card);
+	// A disappearing ask proves neither delivery nor a continuing delay.
+	// Preserve the exact receipt's acknowledgement, without implying either.
+	const notice = !card && result === "pending_delivery" ? "recorded" : result;
 	return (
 		<div
 			data-cloud-requests=""
+			data-lo-ask-list=""
+			ref={list}
+			onFocus={(event) =>
+				revealInlineAskLanding(event.currentTarget, event.target)
+			}
 			className={cn(
-				"flex min-h-0 flex-col gap-2 overflow-y-auto pb-2 text-ink-muted text-meta",
+				"flex min-h-0 flex-col gap-2 overflow-y-auto text-ink-muted text-meta",
+				"[scroll-padding-bottom:calc(var(--lo-ask-actions-h,0px)+4px)]",
 				USER_CONTENT_CLASS,
 				className,
 			)}
 		>
-			{result ? (
+			{showResult && notice ? (
 				<div className="flex items-center justify-between gap-2">
-					<output>{t(`ui.chat.cloud_session.requests.${result}`)}</output>
+					<output>
+						{requests.denied
+							? t("ui.chat.cloud_session.requests.denied")
+							: t(`ui.chat.cloud_session.requests.${notice}`)}
+					</output>
 					<Button
 						type="button"
 						variant="ghost"
 						size="sm"
 						aria-label={t("ui.common.actions.close")}
+						disabled={requests.busy}
 						onClick={requests.clearResult}
 					>
 						<X className="size-4" aria-hidden="true" />
@@ -282,45 +366,49 @@ export function CloudRequestDock({
 					{card ? (
 						<div className="shrink-0">
 							<AnswerCard
-								key={JSON.stringify([card.id, card.revision, card.binding])}
+								key={JSON.stringify([requests.generation, draftKey(card)])}
+								drafts={drafts.byCard}
 								card={card}
 								requests={requests}
 							/>
 						</div>
 					) : null}
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-							{partial && card ? (
-								<p>{t("ui.chat.cloud_session.requests.partial")}</p>
-							) : null}
-							{note ? <p>{note}</p> : null}
-							{running ? (
-								<p>{t("ui.chat.cloud_session.requests.billing")}</p>
-							) : null}
-						</div>
-						{requests.stale || partial ? (
-							<Button
-								variant="ghost"
-								size="sm"
-								type="button"
-								onClick={() => requests.refresh()}
-							>
-								{t("ui.chat.cloud_session.row.retry")}
-							</Button>
+				</>
+			) : null}
+			{card || partial || recovery || result ? (
+				<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pb-2">
+					<div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+						{partial && card ? (
+							<p>{t("ui.chat.cloud_session.requests.partial")}</p>
 						) : null}
-						{onStop && running ? (
-							<Button
-								variant="tonal"
-								size="sm"
-								type="button"
-								disabled={stopping}
-								onClick={onStop}
-							>
-								{t("ui.chat.composer.stop")}
-							</Button>
+						{note ? <p>{note}</p> : null}
+						{requests.workspaceRunning ? (
+							<p>{t("ui.chat.cloud_session.requests.billing")}</p>
 						) : null}
 					</div>
-				</>
+					{check && requests.connected ? (
+						<Button
+							variant="ghost"
+							size="sm"
+							type="button"
+							disabled={requests.busy}
+							onClick={() => requests.refresh()}
+						>
+							{t("ui.chat.cloud_session.row.retry")}
+						</Button>
+					) : null}
+					{onStop && running ? (
+						<Button
+							variant="tonal"
+							size="sm"
+							type="button"
+							disabled={stopping}
+							onClick={onStop}
+						>
+							{t("ui.chat.cloud_session.requests.stop_turn")}
+						</Button>
+					) : null}
+				</div>
 			) : null}
 		</div>
 	);

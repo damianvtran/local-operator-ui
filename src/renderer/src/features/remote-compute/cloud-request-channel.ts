@@ -37,29 +37,44 @@ type Result =
 	| "pending_delivery"
 	| "refused"
 	| "unconfirmed";
+// The only write data allowed to survive a broken stream. In particular,
+// never retain the answer, binding, proof, or a digest of the input.
+type Attempt = Pick<CloudAnswer, "action" | "attempt_id"> & {
+	id: string;
+	generation: number;
+};
 type State = CloudCards & {
+	connected: boolean;
+	generation: number;
+	resultId: string | null;
+	denied: boolean;
 	stale: boolean;
 	busy: boolean;
 	result: Result | null;
 };
 const initial: State = {
 	...emptyCards,
+	connected: false,
+	generation: 0,
+	resultId: null,
+	denied: false,
 	stale: false,
 	busy: false,
 	result: null,
 };
 export type CloudRequests = State & {
+	workspaceRunning: boolean;
 	refresh: () => void;
 	send: (card: CloudCard, decision: CloudDecision) => Promise<void>;
 	clearResult: () => void;
 };
 
-function recorded(raw: unknown, id: string, body: CloudAnswer): Result {
+function recorded(raw: unknown, body: Attempt): Result {
 	const parsed = receipt.safeParse(raw);
 	if (!parsed.success) return "unconfirmed";
 	const r = parsed.data;
 	if (
-		r.id !== id ||
+		r.id !== body.id ||
 		r.attempt_id !== body.attempt_id ||
 		r.action !== body.action
 	)
@@ -123,12 +138,25 @@ export function cloudRequestChannel(
 	sessionId: string,
 	owned: () => boolean,
 	logout: () => void,
+	eligible: () => boolean = () => true,
 ) {
 	const store = createStore<State>(() => initial);
 	let ticket = 0;
 	let connection = 0;
 	let live = false;
-	let current: RequestSet | null = null;
+	let generation = 0;
+	let authoritative = false;
+	let legacy = emptyCards;
+	// A Stop invalidates the reviewed turn even when the runner stays up.
+	// Do not revive an old binding from a lagging owner read after the POST.
+	const interrupted = new Set<string>();
+	let attempt: Attempt | null = null;
+	let settledRevision: string | null = null;
+	const clearResult = () => {
+		attempt = null;
+		settledRevision = null;
+		store.setState({ result: null, resultId: null, denied: false });
+	};
 	const invalidate = () => {
 		ticket++;
 		const state = store.getState();
@@ -140,6 +168,7 @@ export function cloudRequestChannel(
 	const publish = (next: RequestSet) => {
 		if (
 			next.session_id !== sessionId ||
+			next.generation < generation ||
 			!next.capabilities.includes("read") ||
 			new Set(next.items.map((row) => row.id)).size !== next.items.length ||
 			(next.complete &&
@@ -147,36 +176,75 @@ export function cloudRequestChannel(
 					(next.total != null && next.items.length !== next.total)))
 		)
 			return false;
-		if (!next.complete) {
-			// Never discard an omitted sibling on a truncated read. No partial card is actionable.
-			const seen = new Set(next.items.map((r) => r.id));
-			const view = projectRequests(next);
-			view.cards.push(
-				...store
-					.getState()
-					.cards.filter((c) => !seen.has(c.id))
-					.map((c) => ({ ...c, actions: [] })),
-			);
-			store.setState({ ...view, stale: true });
-			return false;
+		const previous = store.getState();
+		const sameGeneration = next.generation === generation;
+		if (!sameGeneration) {
+			generation = next.generation;
+			interrupted.clear();
+			legacy = emptyCards;
+			clearResult();
 		}
-		current = next;
-		store.setState({ ...projectRequests(next), stale: false });
+		// A partial read cannot withdraw known siblings, but it can never
+		// carry a sibling, a receipt or authority across a generation boundary.
+		const view = projectRequests(
+			next,
+			sameGeneration && authoritative ? previous : emptyCards,
+		);
+		for (const card of view.cards) {
+			if (card.binding && interrupted.has(card.binding)) card.actions = [];
+		}
+		authoritative = true;
+		if (settledRevision && previous.resultId) {
+			const card = view.cards.find((c) => c.id === previous.resultId);
+			// Changed revision may be a different answer, even on the same ask.
+			// Let the card tell its own delivery story; absence proves nothing.
+			if (
+				card &&
+				(card.revision !== settledRevision ||
+					(previous.result === "pending_delivery" &&
+						card.ask?.delivered === true) ||
+					(previous.result === "delivered" && card.ask?.delivered === false))
+			)
+				clearResult();
+		}
+		store.setState({
+			...view,
+			generation,
+			stale: !next.complete,
+			...(!sameGeneration ? { busy: false } : {}),
+		});
 		return true;
 	};
-	const refresh = async (first?: RequestSet) => {
+	const readSet = async (
+		first?: RequestSet,
+		projection?: Record<string, unknown> | null,
+	) => {
 		if (!live || !owned()) return;
 		invalidate();
 		const read = ticket;
 		const valid = () => read === ticket && owned() && live;
 		const cursors = new Set<string>();
 		let page = first;
+		// Publish the known SSE prefix *before* requesting its continuation.
+		if (page) {
+			// A first incomplete public index can arrive before any successful
+			// list read. Its companion projection can attest to waiting, never
+			// supply a binding or override an explicit owner count (including 0).
+			if (
+				projection &&
+				(!projection.session_id || projection.session_id === sessionId) &&
+				page.pending_count === null &&
+				!page.items.some((row) => row.state === "pending")
+			) {
+				const evidence = legacyRequests(projection);
+				if (evidence.pending > 0 && !page.next_cursor)
+					page = { ...page, pending_count: evidence.pending };
+			}
+			if (!publish(page)) return;
+		}
 		try {
 			while (valid()) {
-				if (page && !page.next_cursor) {
-					publish(page);
-					return;
-				}
+				if (page && !page.next_cursor) return;
 				const cursor = page?.next_cursor;
 				if (cursor) {
 					if (cursors.has(cursor) || !page?.items.length) return;
@@ -190,6 +258,14 @@ export function cloudRequestChannel(
 				if (!valid()) return;
 				if (response.status === 401) {
 					logout();
+					return;
+				}
+				if (response.status === 404 && !cursor) {
+					// The connection can now be on an older BFF. Do not resurrect
+					// the prior connection's controls or throw away fresh legacy data.
+					authoritative = false;
+					if (legacy !== emptyCards)
+						store.setState({ ...legacy, stale: false });
 					return;
 				}
 				if (response.status !== 200) return;
@@ -208,6 +284,8 @@ export function cloudRequestChannel(
 						next.trust_revision !== page.trust_revision ||
 						next.availability !== page.availability ||
 						next.total !== page.total ||
+						next.pending_count !== page.pending_count ||
+						next.asks_open !== page.asks_open ||
 						(next.complete && next.next_cursor)
 					)
 						return;
@@ -217,11 +295,7 @@ export function cloudRequestChannel(
 					);
 				}
 				page = next;
-				if (page.complete) {
-					publish(page);
-					return;
-				}
-				publish(page);
+				if (!publish(page) || page.complete) return;
 			}
 		} catch {
 			/* Keep the previous, now read-only view. Never expose transport prose. */
@@ -233,27 +307,98 @@ export function cloudRequestChannel(
 		gap: boolean,
 	) => {
 		if (!owned() || !live) return;
+		if (
+			projection &&
+			raw === undefined &&
+			(!projection.session_id || projection.session_id === sessionId)
+		) {
+			legacy = legacyRequests(projection, legacy);
+			if (!authoritative) store.setState({ ...legacy, stale: false });
+		}
 		if (gap) {
-			void refresh();
+			void readSet();
 			return;
 		}
 		if (raw !== undefined) {
 			const parsed = requestSet.safeParse(raw);
 			if (!parsed.success || parsed.data.session_id !== sessionId) {
-				void refresh();
+				void readSet();
 				return;
 			}
 			const set = parsed.data;
 			if (!set.complete) {
-				void refresh(set);
+				void readSet(set, projection);
 				return;
 			}
 			ticket++;
 			if (!publish(set)) invalidate();
-		} else if (projection && !current) {
-			const legacy = legacyRequests(projection, store.getState());
-			store.setState({ ...legacy, stale: false });
 		}
+	};
+	// An outcome belongs to a precise gesture, never to whichever card is
+	// now visible. A later authoritative read may have advanced its revision.
+	const report = (a: Attempt, result: Result, raw?: unknown) => {
+		const unsettled = result === "unconfirmed" || result === "accepted";
+		if (!unsettled) attempt = null;
+		settledRevision =
+			!unsettled && result !== "refused"
+				? (receipt.safeParse(raw).data?.revision ?? null)
+				: null;
+		store.setState({
+			result,
+			resultId: a.id,
+			denied: a.action === "deny" && result === "recorded",
+		});
+	};
+	const reconcile = async (a: Attempt) => {
+		const same = connection;
+		const valid = () =>
+			same === connection &&
+			owned() &&
+			live &&
+			attempt === a &&
+			generation === a.generation;
+		if (!valid()) return;
+		store.setState({ busy: true });
+		try {
+			const response = await desktopRequest({
+				op: "cloud_sessions.request_detail",
+				sessionId,
+				id: a.id,
+				attemptId: a.attempt_id,
+			});
+			if (!valid()) return;
+			if (response.status === 401) {
+				logout();
+				return;
+			}
+			const detail = requestDetail.safeParse(response.body).data;
+			if (
+				response.status === 200 &&
+				detail &&
+				detail.session_id === sessionId &&
+				detail.generation === a.generation &&
+				detail.item.id === a.id
+			) {
+				const result = recorded(detail.receipt, a);
+				if (result !== "accepted" && result !== "unconfirmed") {
+					report(a, result, detail.receipt);
+					store.setState({ busy: false });
+					return;
+				}
+			}
+		} catch {
+			// A missing receipt is not proof of failure, or permission to replay.
+		}
+		if (valid()) {
+			report(a, "unconfirmed");
+			store.setState({ busy: false });
+		}
+	};
+	const refresh = async () => {
+		if (!live || !owned() || store.getState().busy) return;
+		invalidate();
+		if (attempt) await reconcile(attempt);
+		await readSet();
 	};
 	const send = async (card: CloudCard, decision: CloudDecision) => {
 		const state = store.getState();
@@ -266,11 +411,12 @@ export function cloudRequestChannel(
 			state.stale ||
 			!state.cards.includes(card) ||
 			!card.binding ||
-			!current ||
+			!authoritative ||
+			!eligible() ||
 			!validInput(card, decision)
 		)
 			return;
-		const scope = current;
+		clearResult();
 		const body: CloudAnswer = {
 			...decision,
 			attempt_id: crypto.randomUUID(),
@@ -278,9 +424,22 @@ export function cloudRequestChannel(
 			binding: card.binding,
 		};
 		const same = connection;
-		const valid = () => same === connection && owned() && live;
-		store.setState({ busy: true, result: null });
+		const a: Attempt = {
+			id: card.id,
+			generation,
+			action: body.action,
+			attempt_id: body.attempt_id,
+		};
+		attempt = a;
+		const valid = () =>
+			same === connection &&
+			owned() &&
+			live &&
+			attempt === a &&
+			generation === a.generation;
+		store.setState({ busy: true });
 		let result: Result = "unconfirmed";
+		let reply: unknown;
 		try {
 			const response = await desktopRequest({
 				op: "cloud_sessions.request_answer",
@@ -294,8 +453,9 @@ export function cloudRequestChannel(
 				return;
 			}
 			if (response.status === 200 || response.status === 202) {
-				result = recorded(response.body, card.id, body);
-				if (response.status === 202 && result !== "accepted")
+				reply = response.body;
+				result = recorded(reply, a);
+				if ((response.status === 202) !== (result === "accepted"))
 					result = "unconfirmed";
 			} else if ([400, 403, 404, 409, 413, 422, 429].includes(response.status))
 				result = "refused";
@@ -304,62 +464,49 @@ export function cloudRequestChannel(
 		}
 		if (!valid()) return;
 		invalidate();
-		store.setState({ result });
-		if (result === "accepted" || result === "unconfirmed") {
-			try {
-				const response = await desktopRequest({
-					op: "cloud_sessions.request_detail",
-					sessionId,
-					id: card.id,
-					attemptId: body.attempt_id,
-				});
-				if (!valid()) return;
-				if (response.status === 401) {
-					logout();
-					return;
-				}
-				const detail = requestDetail.safeParse(response.body);
-				if (
-					response.status === 200 &&
-					detail.success &&
-					detail.data.session_id === sessionId &&
-					detail.data.generation === scope.generation &&
-					detail.data.item.id === card.id
-				)
-					result = recorded(detail.data.receipt, card.id, body);
-			} catch {
-				/* Refresh below is a read, never a replay. */
-			}
-		}
-		if (!valid()) return;
-		store.setState({
-			result: result === "accepted" ? "unconfirmed" : result,
-			busy: false,
-		});
-		await refresh();
+		report(a, result, reply);
+		if (result === "accepted" || result === "unconfirmed") await reconcile(a);
+		else store.setState({ busy: false });
+		if (same === connection && generation === a.generation) await readSet();
 	};
 	const disconnect = () => {
 		live = false;
 		connection++;
 		invalidate();
-		if (store.getState().busy)
-			store.setState({ result: "unconfirmed", busy: false });
+		if (attempt) report(attempt, "unconfirmed");
+		store.setState({ connected: false, busy: false });
 	};
 	return {
 		store,
 		frame,
 		send,
 		refresh,
-		clearResult: () => store.setState({ result: null }),
+		clearResult: () => {
+			if (!store.getState().busy) clearResult();
+		},
 		disconnect,
-		open: () => {
+		interrupt: () => {
+			for (const card of store.getState().cards) {
+				if (card.binding && card.state === "pending")
+					interrupted.add(card.binding);
+			}
+			disconnect();
+		},
+		open: (read = true) => {
 			disconnect();
 			live = true;
-			void refresh();
+			legacy = emptyCards;
+			store.setState({ connected: true });
+			if (read) void refresh();
 		},
 		dispose: () => {
 			disconnect();
-			current = null;
+			attempt = null;
+			settledRevision = null;
+			legacy = emptyCards;
+			generation = 0;
+			interrupted.clear();
+			authoritative = false;
 			store.setState(initial, true);
 		},
 	};

@@ -116,6 +116,7 @@ export type CloudCard = {
 	gate?: z.infer<typeof gate>;
 	ask?: z.infer<typeof ask>;
 	operation?: string;
+	reason?: string;
 	incomplete?: boolean;
 };
 export type CloudCards = {
@@ -143,6 +144,7 @@ function project(row: RequestSet["items"][number], set: RequestSet): CloudCard {
 		state,
 		revision,
 		binding,
+		reason,
 		actions: [],
 		incomplete: !row.detail_complete,
 	};
@@ -249,14 +251,34 @@ function project(row: RequestSet["items"][number], set: RequestSet): CloudCard {
 	return card;
 }
 
-export function projectRequests(set: RequestSet): CloudCards {
+// A partial page is evidence of a wait, never permission to answer. A count
+// of zero retires that family even on a sparse frame; null means unknown.
+export function projectRequests(
+	set: RequestSet,
+	previous = emptyCards,
+): CloudCards {
 	const cards = set.items.map((row) => project(row, set));
+	if (!set.complete) {
+		const seen = new Set(cards.map((card) => card.id));
+		for (const card of previous.cards) {
+			if (
+				seen.has(card.id) ||
+				(set.pending_count === 0 && card.gate) ||
+				(set.asks_open === 0 && card.state === "open")
+			)
+				continue;
+			cards.push({ ...card, actions: [] });
+		}
+	}
 	const gates = cards.filter((card) => card.state === "pending");
+	const known = set.complete ? emptyCards : previous;
 	return {
 		cards,
 		blocking: gates.find((card) => card.gate)?.gate ?? null,
-		pending: set.pending_count ?? gates.length,
-		open: set.asks_open ?? cards.filter((c) => c.state === "open").length,
+		pending: set.pending_count ?? Math.max(known.pending, gates.length),
+		open:
+			set.asks_open ??
+			Math.max(known.open, cards.filter((c) => c.state === "open").length),
 		partial: !set.complete,
 		availability: set.availability,
 	};
@@ -274,9 +296,18 @@ export function legacyRequests(
 		Array.isArray(p.pending_gates) ||
 		"pending" in p ||
 		"pending_gate" in p ||
-		p.pending_count === 0;
+		p.pending_count === 0 ||
+		p.pending_gates_total === 0;
 	for (const card of previous.cards) {
-		if (card.ask ? !publishesAsks : !hasGates) byId.set(card.id, card);
+		if (
+			card.ask
+				? publishesAsks || (p.asks_open === 0 && card.state === "open")
+				: card.operation === "location"
+					? "location_prompt" in p
+					: hasGates
+		)
+			continue;
+		byId.set(card.id, card);
 	}
 	const gates = [
 		p.pending_gate ?? p.pending,
@@ -285,13 +316,6 @@ export function legacyRequests(
 	for (const raw of gates) {
 		const g = gate.safeParse(raw);
 		if (!g.success) continue;
-		if (
-			g.data.kind === "ask" &&
-			(publishesAsks ||
-				(g.data.request_id.startsWith("a-") &&
-					previous.cards.some((c) => c.ask)))
-		)
-			continue;
 		const id = `gate:${g.data.request_id}`; // i18n: ignore internal legacy gate key, never rendered
 		byId.set(id, {
 			id,
@@ -315,7 +339,33 @@ export function legacyRequests(
 			actions: [],
 		});
 	}
-	const cards = [...byId.values()];
+	const prompt = z
+		.object({ request_id: token.optional(), id: token.optional() })
+		.safeParse(p.location_prompt);
+	if (prompt.success) {
+		const id = `location:${prompt.data.request_id ?? prompt.data.id ?? "location"}`; // i18n: ignore opaque internal key
+		byId.set(id, {
+			id,
+			kind: "typed",
+			operation: "location",
+			reason: "requires_paired_device",
+			state: "pending",
+			revision: "legacy",
+			actions: [],
+		});
+	}
+	// Core's mirror_request_id is <ask_id>.<question_index>. An unrelated
+	// queued ask (or even an empty array) says nothing about a live picker.
+	const cards = [...byId.values()].filter(({ gate }) => {
+		if (!gate) return true;
+		if (p.pending_count === 0 || p.pending_gates_total === 0) return false;
+		if (gate.kind !== "ask" || !gate.request_id.startsWith("a-")) return true;
+		const suffix = `.${gate.question_index}`;
+		return (
+			!gate.request_id.endsWith(suffix) ||
+			!byId.has(`ask:${gate.request_id.slice(0, -suffix.length)}`)
+		);
+	});
 	const visibleGates = cards.filter((c) => c.gate);
 	const visibleAsks = cards.filter((c) => c.state === "open").length;
 	const pending =
@@ -347,15 +397,21 @@ export function cloudRequestHeading(
 ): string {
 	if (!card)
 		return partial
-			? t("ui.chat.cloud_session.requests.partial")
+			? t("ui.chat.cloud_session.requests.empty")
 			: t("ui.providers.provider_labels.unavailable");
 	if (
 		card.state === "open" ||
 		(card.state === "pending" && card.kind === "blocking_ask")
 	)
 		return t("ui.chat.ask_answer.eyebrow_waiting");
+	if (card.operation === "location")
+		return t("ui.chat.cloud_session.requests.location");
 	if (card.state === "pending")
 		return t("ui.chat.cloud_session.requests.waiting");
+	if (card.state === "answered")
+		return t("ui.chat.cloud_session.requests.answered");
+	if (card.state === "declined")
+		return t("ui.chat.cloud_session.requests.declined");
 	if (card.ask) {
 		const status = presentAsk(card.ask).status;
 		if (status !== "unknown") return askStatusWord(status);
