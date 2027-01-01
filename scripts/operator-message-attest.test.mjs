@@ -45,7 +45,15 @@ const bundle = await build({
 		contents: `
 			export * from "./src/main/message-attest";
 			export * from "./src/main/app-attest";
-			export { ASK_INPUT_WINDOW_MS, RecentUserInput, askAttestSocketPath } from "./src/main/ask-attest";
+			export {
+				ASK_INPUT_WINDOW_MS,
+				AskListenerWarmer,
+				OPEN_ASK_SNAPSHOT_MAX_AGE_MS,
+				OpenAskTracker,
+				RecentUserInput,
+				askAttestSocketPath,
+			} from "./src/main/ask-attest";
+			export { FAST_SNAPSHOT_PARSE_BYTES } from "./src/main/stream-frame-scan";
 			export { registerDesktopIPC } from "./src/main/desktop-ipc";
 		`,
 		resolveDir: process.cwd(),
@@ -98,8 +106,12 @@ try {
 }
 const {
 	ASK_INPUT_WINDOW_MS,
+	AskListenerWarmer,
+	FAST_SNAPSHOT_PARSE_BYTES,
 	MESSAGE_ATTEST_BOUND_MS,
 	MESSAGE_ATTEST_FRAME_OP,
+	OPEN_ASK_SNAPSHOT_MAX_AGE_MS,
+	OpenAskTracker,
 	RecentUserInput,
 	askAttestSocketPath,
 	dialAttest,
@@ -832,4 +844,488 @@ test("miss logs carry the session id and reason only, never the text or its dige
 	} finally {
 		await live.close();
 	}
+});
+
+/* ------------------------------------------- open-ask attestation gate */
+
+test("proveOperatorMessage skips socket dial and activation read when shouldAttest returns false, still forwarding immediately", async () => {
+	const live = await listener();
+	try {
+		let factsCalls = 0;
+		let activationCalls = 0;
+		const seenSessions = [];
+		const rig = app({
+			facts: () => {
+				factsCalls += 1;
+				return person();
+			},
+			userActivation: async () => {
+				activationCalls += 1;
+				return true;
+			},
+			shouldAttest: (sessionId) => {
+				seenSessions.push(sessionId);
+				return false;
+			},
+		});
+		const response = await promptly(rig.send(chatSend()));
+		assert.equal(response.status, 202);
+		assert.deepEqual(rig.forwarded, [chatSend()], "forwarded once, unchanged");
+		assert.deepEqual(seenSessions, [SID]);
+		await tick(30);
+		assert.equal(live.connections(), 0, "no socket dial when gated off");
+		assert.equal(live.frames.length, 0, "no frame sent");
+		assert.equal(factsCalls, 0, "provenance probe skipped");
+		assert.equal(activationCalls, 0, "isolated-world activation skipped");
+		assert.deepEqual(rig.logs, [], "no miss log emitted");
+	} finally {
+		await live.close();
+	}
+});
+
+test("proveOperatorMessage fails safe and still dials when shouldAttest returns true or throws", async () => {
+	const live = await listener();
+	try {
+		for (const [label, shouldAttest] of [
+			["returns true", () => true],
+			[
+				"throws",
+				() => {
+					throw new Error("tracker exploded");
+				},
+			],
+		]) {
+			const before = live.frames.length;
+			const rig = app({ shouldAttest });
+			const response = await promptly(rig.send(chatSend()), 500, label);
+			assert.equal(response.status, 202, label);
+			assert.deepEqual(rig.forwarded, [chatSend()], label);
+			await waitFor(() => live.frames.length === before + 1, `${label}: frame`);
+			const frame = JSON.parse(live.frames.at(-1));
+			assert.equal(frame.session_id, SID, label);
+			assert.equal(frame.text_sha256, TEXT_SHA256, label);
+			await tick();
+			assert.deepEqual(rig.logs, [], label);
+		}
+	} finally {
+		await live.close();
+	}
+});
+
+test("OpenAskTracker fails safe until live feed + fresh asks.list baseline, then gates non-ask sessions cleanly", async () => {
+	const OTHER = "fedcba987654";
+	let clockMs = 1_000;
+	const warmed = [];
+	const tracker = new OpenAskTracker({
+		now: () => clockMs,
+		onSessionOpenAsk: (sessionId) => warmed.push(sessionId),
+	});
+
+	// 1. Before any asks.list snapshot and while feed is disconnected: fail safe.
+	assert.equal(tracker.shouldAttest(SID), true, "uninitialized fails safe");
+	assert.equal(tracker.shouldAttest(""), true, "empty sessionId fails safe");
+
+	// 2. asks.list arrives while feed is STILL disconnected: still fails safe.
+	tracker.observeAsksListResponse({
+		status: 200,
+		body: { result: { asks: [] } },
+	});
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"disconnected feed fails safe even with asks.list",
+	);
+
+	// 3. Feed connects and `open` confirms waiting_count === 0 -> startup snapshot promoted.
+	tracker.setFeedConnected(true);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"pre-connect snapshot stays fail-safe until open confirms or fresh asks.list lands",
+	);
+	tracker.observeFeedFrame({
+		epoch: "e1",
+		seq: 1,
+		type: "open",
+		payload: {
+			subscription_id: "sub-1",
+			heartbeat_seconds: 15,
+			lease_seconds: 45,
+			watch_ttl_seconds: 45,
+			catalogue_revision: 1,
+			authoring_revision: 1,
+			notifications: {
+				revision: 1,
+				unread_count: 0,
+				waiting_count: 0,
+				waiting_unread_count: 0,
+			},
+		},
+	});
+	assert.equal(
+		tracker.shouldAttest(SID),
+		false,
+		"live feed + fresh empty baseline skips attestation",
+	);
+
+	// 4. Authoritative asks.list with an open ask on SID only: SID attests, OTHER skips.
+	tracker.observeAsksListResponse({
+		status: 200,
+		body: {
+			result: {
+				asks: [
+					{ ask_id: "a-1", session_id: SID, status: "open" },
+					{ ask_id: "a-2", session_id: OTHER, status: "answered" },
+				],
+			},
+		},
+	});
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"open ask in asks.list attests",
+	);
+	assert.equal(
+		tracker.shouldAttest(OTHER),
+		false,
+		"answered ask only skips attestation",
+	);
+
+	// 5. Real AF_UNIX socket integration: SID dials, OTHER skips.
+	const live = await listener();
+	try {
+		const openRig = app({
+			shouldAttest: (sessionId) => tracker.shouldAttest(sessionId),
+		});
+		await promptly(openRig.send(chatSend({ sessionId: SID })));
+		await waitFor(() => live.frames.length === 1, "open ask frame");
+		assert.equal(live.connections(), 1);
+
+		// Once asks.list settles SID -> 0 open asks, SID skips dialing completely.
+		tracker.observeAsksListResponse({
+			status: 200,
+			body: { result: { asks: [] } },
+		});
+		const cleanRig = app({
+			shouldAttest: (sessionId) => tracker.shouldAttest(sessionId),
+		});
+		await promptly(cleanRig.send(chatSend({ sessionId: SID })));
+		await tick(30);
+		assert.equal(live.connections(), 1, "no second dial after ask settled");
+	} finally {
+		await live.close();
+	}
+
+	// 6. Snapshot age expiry degrades cleanly to fail-safe.
+	clockMs += OPEN_ASK_SNAPSHOT_MAX_AGE_MS + 1;
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"stale snapshot past freshness window fails safe",
+	);
+	tracker.observeAsksListResponse({
+		status: 200,
+		body: { result: { asks: [] } },
+	});
+	assert.equal(
+		tracker.shouldAttest(SID),
+		false,
+		"fresh asks.list restores gate",
+	);
+
+	// 7. Feed disconnect immediately fails safe and clears prior snapshot.
+	tracker.setFeedConnected(false);
+	assert.equal(tracker.shouldAttest(SID), true, "disconnect fails safe");
+	tracker.setFeedConnected(true);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"reconnect stays fail-safe until fresh asks.list arrives",
+	);
+	assert.deepEqual(warmed, [], "no SSE ask warm fired yet");
+});
+
+test("OpenAskTracker reacts immediately to live desktop feed and per-session SSE ask events and guards in-flight races", () => {
+	const OTHER = "fedcba987654";
+	const THIRD = "112233445566";
+	let clockMs = 5_000;
+	const warmed = [];
+	const tracker = new OpenAskTracker({
+		now: () => clockMs,
+		onSessionOpenAsk: (sessionId) => warmed.push(sessionId),
+	});
+
+	const establishCleanBaseline = () => {
+		tracker.setFeedConnected(true);
+		tracker.observeAsksListResponse({
+			status: 200,
+			body: { result: { asks: [] } },
+		});
+		assert.equal(tracker.shouldAttest(SID), false);
+		assert.equal(tracker.shouldAttest(OTHER), false);
+	};
+
+	// A. Desktop feed `session_status` with code === "answer" immediately marks + warms.
+	establishCleanBaseline();
+	tracker.observeFeedFrame({
+		epoch: "e1",
+		seq: 2,
+		type: "session_status",
+		session_id: SID,
+		payload: { code: "answer", label: "Needs answer", revision: 1 },
+	});
+	assert.equal(tracker.shouldAttest(SID), true);
+	assert.equal(tracker.shouldAttest(OTHER), false);
+	assert.deepEqual(warmed, [SID]);
+
+	// B. Desktop feed `notification` with kind === "ask" immediately marks + warms.
+	establishCleanBaseline();
+	tracker.observeFeedFrame({
+		epoch: "e1",
+		seq: 3,
+		type: "notification",
+		session_id: OTHER,
+		payload: {
+			contract: 1,
+			kind: "ask",
+			title: "Chat",
+			status: "Needs answer",
+			body: "Confirm?",
+			body_is_snippet: false,
+		},
+	});
+	assert.equal(tracker.shouldAttest(OTHER), true);
+	assert.equal(tracker.shouldAttest(SID), false);
+	assert.equal(warmed.at(-1), OTHER);
+
+	// C. Desktop feed `notifications`: waiting_count === 0 preserves gating; > 0 fails safe until asks.list.
+	establishCleanBaseline();
+	tracker.observeFeedFrame({
+		epoch: "e1",
+		seq: 4,
+		type: "notifications",
+		payload: {
+			revision: 10,
+			unread_count: 3,
+			waiting_count: 0,
+			waiting_unread_count: 0,
+		},
+	});
+	assert.equal(
+		tracker.shouldAttest(SID),
+		false,
+		"non-ask notification (waiting_count === 0) keeps gating active",
+	);
+	tracker.observeFeedFrame({
+		epoch: "e1",
+		seq: 5,
+		type: "notifications",
+		payload: {
+			revision: 11,
+			unread_count: 3,
+			waiting_count: 1,
+			waiting_unread_count: 1,
+		},
+	});
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"waiting_count > 0 fails safe until asks.list resolves",
+	);
+	assert.equal(tracker.shouldAttest(OTHER), true);
+	tracker.observeAsksListResponse({
+		status: 200,
+		body: {
+			result: { asks: [{ ask_id: "a-9", session_id: THIRD, status: "open" }] },
+		},
+	});
+	assert.equal(tracker.shouldAttest(THIRD), true);
+	assert.equal(tracker.shouldAttest(SID), false);
+
+	// D. Desktop feed `gap` invalidates baseline until fresh asks.list.
+	tracker.observeFeedFrame({
+		epoch: "e1",
+		seq: 6,
+		type: "gap",
+		payload: { reason: "overflow", subscription_id: "sub-1" },
+	});
+	assert.equal(tracker.shouldAttest(SID), true, "gap fails safe");
+
+	// E. Failed asks.list (503 or thrown error) invalidates baseline -> fail safe.
+	establishCleanBaseline();
+	tracker.observeAsksListResponse({ status: 503, body: null });
+	assert.equal(tracker.shouldAttest(SID), true, "non-200 asks.list fails safe");
+	establishCleanBaseline();
+	tracker.observeAsksListFailure();
+	assert.equal(tracker.shouldAttest(SID), true, "thrown asks.list fails safe");
+
+	// F. Per-session SSE `frontend.update` (asks_open, asks[], pending_gate) + `notification` + large `snapshot`.
+	establishCleanBaseline();
+	// Irrelevant frames (heartbeat, event, frontend.update without asks) stay gated off.
+	tracker.observeStreamRaw(SID, JSON.stringify({ type: "heartbeat" }));
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: { epoch: "e1", sequence: 2, changes: { streaming: true } },
+		}),
+	);
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 3,
+				changes: { asks_open: 0, pending_gate: null },
+			},
+		}),
+	);
+	assert.equal(tracker.shouldAttest(SID), false);
+
+	// `asks_open: 1` immediately marks + warms SID.
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: { epoch: "e1", sequence: 4, changes: { asks_open: 1 } },
+		}),
+	);
+	assert.equal(tracker.shouldAttest(SID), true);
+	assert.equal(warmed.at(-1), SID);
+
+	// Legacy/mirror `pending_gate.kind === "ask"` marks OTHER, while `kind === "approval"` does not.
+	establishCleanBaseline();
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 5,
+				changes: { pending_gate: { kind: "approval", request_id: "r1" } },
+			},
+		}),
+	);
+	assert.equal(tracker.shouldAttest(SID), false, "approval gate is not an ask");
+	tracker.observeStreamRaw(
+		OTHER,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 6,
+				changes: { pending_gate: { kind: "ask", request_id: "r2" } },
+			},
+		}),
+	);
+	assert.equal(
+		tracker.shouldAttest(OTHER),
+		true,
+		"ask pending_gate marks open",
+	);
+
+	// Large `snapshot` (> 32 KiB with big history) extracts `payload.frontend` fast without full parse.
+	establishCleanBaseline();
+	const hugeHistory = "x".repeat(FAST_SNAPSHOT_PARSE_BYTES + 4_096);
+	const cleanLargeSnapshot = JSON.stringify({
+		type: "snapshot",
+		payload: {
+			frontend: {
+				epoch: "e1",
+				snapshot: { asks_open: 0, pending_gate: null },
+			},
+			history: { entries: [{ text: hugeHistory }] },
+		},
+	});
+	tracker.observeStreamRaw(SID, cleanLargeSnapshot);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		false,
+		"clean large snapshot stays gated off",
+	);
+	const askLargeSnapshot = JSON.stringify({
+		type: "snapshot",
+		payload: {
+			frontend: {
+				epoch: "e1",
+				snapshot: {
+					asks_open: 1,
+					asks: [{ ask_id: "a-big", status: "open" }],
+					pending_gate: null,
+				},
+			},
+			history: { entries: [{ text: hugeHistory }] },
+		},
+	});
+	tracker.observeStreamRaw(SID, askLargeSnapshot);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"large snapshot with open ask marks session immediately",
+	);
+
+	// G. Stale in-flight `asks.list` race: started BEFORE SSE ask-open must NOT erase the ask!
+	establishCleanBaseline();
+	const startedVersion = tracker.snapshotVersion;
+	tracker.observeStreamRaw(
+		SID,
+		JSON.stringify({
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 7,
+				changes: { asks: [{ ask_id: "a-race", status: "open" }] },
+			},
+		}),
+	);
+	// Stale HTTP response from before the SSE frame lands with asks: [].
+	tracker.observeAsksListResponse(
+		{ status: 200, body: { result: { asks: [] } } },
+		startedVersion,
+	);
+	assert.equal(
+		tracker.shouldAttest(SID),
+		true,
+		"stale asks.list started before SSE ask-open never clears the open ask",
+	);
+
+	// H. Fresh `asks.list` started AFTER the ask settles restores clean gating.
+	const freshVersion = tracker.snapshotVersion;
+	tracker.observeAsksListResponse(
+		{ status: 200, body: { result: { asks: [] } } },
+		freshVersion,
+	);
+	assert.equal(tracker.shouldAttest(SID), false);
+
+	// I. `open` frame with `attention_status` "answer" marks session; `notifications: null` fails safe.
+	establishCleanBaseline();
+	tracker.observeFeedFrame({
+		epoch: "e1",
+		seq: 1,
+		type: "open",
+		payload: {
+			subscription_id: "sub-2",
+			heartbeat_seconds: 15,
+			lease_seconds: 45,
+			watch_ttl_seconds: 45,
+			catalogue_revision: 1,
+			authoring_revision: 1,
+			attention_status: { [`session/${SID}`]: { code: "answer", revision: 2 } },
+			notifications: null,
+		},
+	});
+	assert.equal(tracker.shouldAttest(SID), true);
+	assert.equal(
+		tracker.shouldAttest(OTHER),
+		true,
+		"notifications: null (unreadable store) fails safe",
+	);
+
+	// J. Backend restart `reset()` drops baseline -> fail safe.
+	establishCleanBaseline();
+	tracker.reset();
+	assert.equal(tracker.shouldAttest(SID), true);
+	clockMs += 100;
+	assert.equal(tracker.shouldAttest(OTHER), true);
 });

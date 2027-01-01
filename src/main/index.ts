@@ -56,7 +56,10 @@ import {
 	type ReadFileBytesResponse,
 	desktopRequestSchema,
 } from "../shared/desktop-contract";
-import type { DesktopFeedState } from "../shared/desktop-contract";
+import type {
+	DesktopFeedState,
+	DesktopResponse,
+} from "../shared/desktop-contract";
 import type { DesktopFeedFrame } from "../shared/desktop-session-contract";
 import { isHeifPath } from "../shared/heif-preview";
 import {
@@ -91,6 +94,7 @@ import {
 	AskAnswerProver,
 	type AskAttestHost,
 	AskListenerWarmer,
+	OpenAskTracker,
 	RecentUserInput,
 	askAttestSocketPath,
 } from "./ask-attest";
@@ -3810,6 +3814,16 @@ app
 						),
 				)
 			: null;
+		// Fail-safe tracker gating `operator_message_attest` to sessions that may
+		// have an open ask; avoids cold-socket nested codesign contention on plain
+		// chats while keeping attestation live for every open or newly-opened ask.
+		const openAskTracker = new OpenAskTracker({
+			onSessionOpenAsk: askListeners
+				? (sessionId) => {
+						void askListeners.warmSession(sessionId);
+					}
+				: undefined,
+		});
 		const sendDesktop = guardForegroundReceipts(
 			() => mainWindow,
 			async (input, signal) => {
@@ -3820,7 +3834,18 @@ app
 					})
 				)
 					return { status: 204, body: null };
-				const response = await backendService.requestDesktop(input, signal);
+				const isAsksList =
+					(input as { op?: unknown } | null)?.op === "asks.list";
+				const asksListVersion = isAsksList
+					? openAskTracker.snapshotVersion
+					: undefined;
+				let response: DesktopResponse;
+				try {
+					response = await backendService.requestDesktop(input, signal);
+				} catch (error) {
+					if (isAsksList) openAskTracker.observeAsksListFailure();
+					throw error;
+				}
 				/*
 				 * The voice slot's reads and the `/voice/text` answers, seen by MAIN:
 				 * the only way a reply or gate text becomes speakable is that it came
@@ -3828,11 +3853,14 @@ app
 				 */
 				qwenVoice.noteDesktopAnswer(input, response);
 				appAttention.observeResponse(input, response);
-				if (askListeners && (input as { op?: unknown }).op === "asks.list")
-					void askListeners.observe(
-						(response.body as { result?: { asks?: unknown } } | null)?.result
-							?.asks,
-					);
+				if (isAsksList) {
+					openAskTracker.observeAsksListResponse(response, asksListVersion);
+					if (askListeners && response.status === 200)
+						void askListeners.observe(
+							(response.body as { result?: { asks?: unknown } } | null)?.result
+								?.asks,
+						);
+				}
 				return response;
 			},
 		);
@@ -4010,6 +4038,7 @@ app
 		// through the window in between.
 		backendService.onBackendReady(() => {
 			appAttention.reset();
+			openAskTracker.reset();
 			// The reset dropped the window's queued-ask claim; only the window can answer
 			// it again (`shared/app-attention-queued-asks.ts`).
 			requestQueuedAskResync();
@@ -4063,7 +4092,9 @@ app
 			// the renderer's 5 s catalogue poll verbatim. Read from the ready hook
 			// for the same reason the contract read is: the token this relay needs
 			// is minted inside `start()`.
-			void backendService.getDesktopFeedRelay().start();
+			const feedRelay = backendService.getDesktopFeedRelay();
+			openAskTracker.setFeedConnected(feedRelay.isConnected);
+			void feedRelay.start();
 			void publishViewerPresence();
 			computerHost?.onBackendConnected();
 		});
@@ -4073,9 +4104,10 @@ app
 		backendService.onBeforeStop(() => {
 			computerHost?.onBackendStopping();
 		});
-		backendService.observeStream((sessionId, data) =>
-			desktopNotifier.observeRaw(sessionId, data),
-		);
+		backendService.observeStream((sessionId, data) => {
+			openAskTracker.observeStreamRaw(sessionId, data);
+			return desktopNotifier.observeRaw(sessionId, data);
+		});
 		// The ONE trusted renderer URL: the dev server while developing, the packaged
 		// document otherwise. Named rather than inlined because a second consumer
 		// (the browser IPC namespace) checks the same value, and two spellings of
@@ -4137,6 +4169,7 @@ app
 				 */
 				qwenVoice.observeFrame(frame);
 				appAttention.observe(frame);
+				openAskTracker.observeFeedFrame(frame);
 				// An open frame replaces the epoch. Re-ask anyway: the window pushes on a
 				// change only, so a claim that drifted (a reload, a window that was closed
 				// when it changed) would otherwise stand until the next real change.
@@ -4175,6 +4208,7 @@ app
 				window.webContents.send("desktop-feed-frame", frame);
 			},
 			(state: DesktopFeedState) => {
+				openAskTracker.setFeedConnected(state.connected);
 				if (!state.connected) {
 					appAttention.reset();
 					requestQueuedAskResync();
@@ -5094,6 +5128,7 @@ app
 				const host: MessageAttestHost = {
 					...operatorAttestReads(event),
 					configDir: () => quickSendConfigDir(),
+					shouldAttest: (sessionId) => openAskTracker.shouldAttest(sessionId),
 					log: (line) => logger.warn(line, LogFileType.BACKEND),
 				};
 				return proveOperatorMessage(message, host, forward);
