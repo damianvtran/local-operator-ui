@@ -148,6 +148,10 @@ const settingsPayload = () => {
 	return payload;
 };
 
+// Each mount owns its daemon snapshot. Clone at the bridge like IPC so a
+// write cannot mutate the query cache before its response is accepted.
+let registry;
+
 globalThis.window.api = {
 	desktop: {
 		request: async (request) => {
@@ -165,7 +169,16 @@ globalThis.window.api = {
 				};
 			}
 			if (request?.op === "settings.list") {
-				return { status: 200, body: { result: settingsPayload() } };
+				return { status: 200, body: { result: structuredClone(registry) } };
+			}
+			if (request?.op === "settings.reset") {
+				// POST /v1/settings/{key}/reset returns a full SettingView. The
+				// subsequent list must reflect the same normalized value.
+				const row = registry.settings.find((item) => item.key === request.key);
+				if (!row) return { status: 404, body: { detail: "Unknown setting" } };
+				row.value = row.default;
+				row.is_default = true;
+				return { status: 200, body: { result: structuredClone(row) } };
 			}
 			return { status: 200, body: { result: {} } };
 		},
@@ -250,6 +263,15 @@ const HOSTING_ROW = '[data-setting-key="hosting"]';
 
 const rowFor = (selector) => document.querySelector(selector);
 
+// A reset must reach the cache, not just trigger an unrelated refresh.
+const assertReset = (mounted, key) => {
+	const row = mounted.client
+		.getQueryData(backendSettingsKeys.all)
+		.settings.find((setting) => setting.key === key);
+	assert.equal(row.is_default, true);
+	assert.equal(row.value, row.default);
+};
+
 /**
  * The row's own note, by its stable id.
  *
@@ -327,7 +349,11 @@ const mount = async (t) => {
 		features: { settings: 1, i18n: 1 },
 		language: "en",
 	});
-	mounted.client.setQueryData(backendSettingsKeys.all, settingsPayload());
+	registry = settingsPayload();
+	mounted.client.setQueryData(
+		backendSettingsKeys.all,
+		structuredClone(registry),
+	);
 	mounted.container = document.createElement("div");
 	document.body.append(mounted.container);
 	mounted.root = createRoot(mounted.container);
@@ -501,6 +527,7 @@ test(
 				apiCalls.slice(before).findIndex((call) => call.op === "capabilities"),
 			"the renegotiation must follow the write, not precede it",
 		);
+		assertReset(mounted, "language");
 	},
 );
 
@@ -558,7 +585,7 @@ test(
 		);
 		/*
 		 * The save path's last step is the settings-list refetch, and it runs AFTER
-		 * `renegotiateIfLanguage` in `resetRow`. Waiting for that refetch to reach
+		 * `renegotiateIfLanguage` in `writeRows`. Waiting for that refetch to reach
 		 * the wire is therefore the event that says the point where an invalidation
 		 * would have happened has passed - a condition, not a duration.
 		 */
@@ -573,5 +600,6 @@ test(
 			0,
 			"only the language key may renegotiate the capabilities chain",
 		);
+		assertReset(mounted, "hosting");
 	},
 );

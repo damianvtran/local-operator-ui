@@ -747,7 +747,11 @@ test("the CoS designation is saved immediately from the real session list", asyn
 	});
 	const combo = document.querySelector('button[role="combobox"]');
 	assert.ok(combo, "expected the session designation select");
-	combo.focus();
+	assert.ok(
+		combo.textContent.includes("Research"),
+		"the closed trigger resolves its saved title",
+	);
+	await act(async () => combo.focus());
 	await press(combo, "keydown", { key: "ArrowDown" });
 	await flush();
 	const option = [...document.querySelectorAll('[role="option"]')].find(

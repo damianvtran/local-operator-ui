@@ -60,7 +60,7 @@ const bundle = await build({
 			import { createRoot } from "react-dom/client";
 			import { MemoryRouter } from "react-router-dom";
 			import { QueryClientProvider } from "@tanstack/react-query";
-			import { SettingsPage } from "./src/renderer/src/features/settings/components/settings-page";
+			import { SettingsPage, SettingsPageContent } from "./src/renderer/src/features/settings/components/settings-page";
 			import { UserProfileSidebar } from "./src/renderer/src/shared/components/navigation/user-profile-sidebar";
 			import {
 				classifyRadientAccountFailure,
@@ -98,7 +98,7 @@ const bundle = await build({
 				}
 			};
 
-			export const renderSettings = (client) =>
+			const renderPanel = (client, view) =>
 				renderStaticWithoutLayoutWarning(
 					createElement(
 						QueryClientProvider,
@@ -106,10 +106,17 @@ const bundle = await build({
 						createElement(
 							MemoryRouter,
 							{ initialEntries: ["/settings"] },
-							createElement(SettingsPage, {}),
+							view,
 						),
 					),
 				);
+
+			// Static renders do not click the rail. Exercise General and Account
+			// against the same query, so the single-alert and single-retry counts
+			// continue to cover both destinations without eager hidden panels.
+			export const renderSettings = (client) =>
+				renderPanel(client, createElement(SettingsPage, {})) +
+				renderPanel(client, createElement(SettingsPageContent, { panel: "account" }));
 
 			/*
 			 * The FOOT itself, the operator's own surface: the shipped

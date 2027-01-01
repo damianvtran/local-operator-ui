@@ -17,14 +17,9 @@ import { ShortcutText } from "@shared/i18n/shortcut-text";
  *
  * ## Typing must not re-render the settings tree
  *
- * The index is built ONCE by the page (`useSettingsSearchIndex`, memoised on the
- * payload's identity and the locale) and handed in as a prop. Every keystroke
- * changes state in THIS component only, so the eleven sections below never
- * re-render for a query — which is the difference between a search box that
- * feels instant on a 1746-line page and one that does not. The rendered rows
- * are read from the DOM on the first keystroke and cached for the life of the
- * mount: they cannot change while the reader is typing, and re-reading them per
- * keystroke would be work with no possible answer.
+ * The page builds the registry index on demand, memoised by payload and
+ * locale. Opening also requests the page rows. Keystrokes after that change
+ * only this component, not the panel tree.
  *
  * ## The panel is a listbox, even when it holds a sentence
  *
@@ -47,6 +42,7 @@ import {
 	useEffect,
 	useId,
 	useImperativeHandle,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -87,8 +83,14 @@ export function useSettingsSearchIndex(parts: {
 	registry: Pick<BackendSettings, "sections" | "settings"> | undefined;
 	sections: readonly { id: string; label: string }[];
 	build?: typeof buildSettingsIndex;
+	enabled?: boolean;
 }): SettingSearchEntry[] {
-	const { registry, sections, build = buildSettingsIndex } = parts;
+	const {
+		registry,
+		sections,
+		build = buildSettingsIndex,
+		enabled = true,
+	} = parts;
 	// The locale is a dependency even though the payload is the backend's copy:
 	// the sidebar's section labels are TRANSLATED, and a locale switch must not
 	// leave the panel offering last language's section names.
@@ -99,8 +101,8 @@ export function useSettingsSearchIndex(parts: {
 	 */
 	/* biome-ignore lint/correctness/useExhaustiveDependencies: `locale` is a deliberate rebuild trigger — the builder resolves translated section labels through `t()`, and the parameter list cannot name the language, so the dependency list is the only place it can appear. */
 	const built = useMemo(
-		() => build({ registry, sections }),
-		[build, registry, sections, locale],
+		() => (enabled ? build({ registry, sections }) : []),
+		[enabled, build, registry, sections, locale],
 	);
 	return built;
 }
@@ -113,12 +115,11 @@ export type SettingsSearchHandle = {
 type SettingsSearchProps = {
 	/** The page's merged index (registry + sections). */
 	index: readonly SettingSearchEntry[];
-	/**
-	 * The page's rendered rows, read from the DOM. Called ONCE on the first
-	 * keystroke and cached; a page whose rows cannot be read simply indexes what
-	 * the registry serves.
-	 */
+	/** The page renders unopened panels only while the search is open. */
+	onOpenChange?: (open: boolean) => void;
+	/** Read after those panels have committed, not from the focus event. */
 	readRendered?: () => SettingSearchEntry[];
+	renderedRoot?: React.RefObject<HTMLElement>;
 	/**
 	 * Take the reader to an entry. Owned by the page, which knows each path.
 	 *
@@ -153,7 +154,15 @@ export const SettingsSearch = forwardRef<
 	SettingsSearchHandle,
 	SettingsSearchProps
 >(function SettingsSearch(
-	{ index, readRendered, onJump, onDismiss, className },
+	{
+		index,
+		readRendered,
+		renderedRoot,
+		onJump,
+		onDismiss,
+		onOpenChange,
+		className,
+	},
 	ref,
 ) {
 	useI18nLocale();
@@ -205,26 +214,34 @@ export const SettingsSearch = forwardRef<
 		},
 	}));
 
-	/*
-	 * The rendered half is read in the EVENT that needs it — focus, or a
-	 * re-open — never during render. The registry half stays memoised per
-	 * payload identity, which is where the cost lives; the page's own ~15 rows
-	 * are re-read once per OPEN, because a page row can arrive AFTER the field's
-	 * first focus (window glass and the effort select mount when their
-	 * bridge/store answer resolves). A read cached for the mount then misses
-	 * them forever, and the panel searches a page that no longer exists — which
-	 * is how a row whose every single word finds it could be absent from the
-	 * results (QA round 1, Q5).
-	 */
-	const readRows = useCallback(() => readRendered?.() ?? [], [readRendered]);
-
-	const refreshRendered = useCallback(() => {
-		setRenderedRows(readRows());
-	}, [readRows]);
-
-	const primeRendered = useCallback(() => {
-		setRenderedRows((current) => current ?? readRows());
-	}, [readRows]);
+	// The field can open via focus, the shortcut or a new keystroke. Tell the
+	// page once per open/close rather than waking every panel on every input.
+	useLayoutEffect(() => {
+		onOpenChange?.(open);
+	}, [open, onOpenChange]);
+	useLayoutEffect(() => {
+		if (!open || !readRendered) return;
+		const refresh = () => setRenderedRows(readRendered());
+		refresh();
+		// A panel mounted for search can receive its first rows asynchronously
+		// (e.g. plugins). Watch the content, not the results or every keystroke.
+		const root = renderedRoot?.current;
+		if (!root) return;
+		const hasRows = (node: Node) =>
+			node instanceof Element &&
+			(node.matches("[data-search-row]") ||
+				node.querySelector("[data-search-row]"));
+		const observer = new MutationObserver((changes) => {
+			if (
+				changes.some(({ addedNodes, removedNodes }) =>
+					[...addedNodes, ...removedNodes].some(hasRows),
+				)
+			)
+				refresh();
+		});
+		observer.observe(root, { childList: true, subtree: true });
+		return () => observer.disconnect();
+	}, [open, readRendered, renderedRoot]);
 
 	const entries = useCallback((): readonly SettingSearchEntry[] => {
 		const rendered = renderedRows;
@@ -442,7 +459,9 @@ export const SettingsSearch = forwardRef<
 					type="text"
 					className="pl-8"
 					onFocus={() => {
-						refreshRendered();
+						// Blur and refocus can share a tick: the deferred close may
+						// not fire, but a row may have arrived in the meantime.
+						if (open && readRendered) setRenderedRows(readRendered());
 						setOpen(true);
 					}}
 					/*
@@ -452,7 +471,6 @@ export const SettingsSearch = forwardRef<
 					 * `onMouseDown` prevention rather than by keeping the panel open.
 					 */
 					onChange={(event) => {
-						primeRendered();
 						setQuery(event.currentTarget.value);
 						// A new query marks nothing until the arrow chooses: the answer
 						// moved, and a leftover mark would name a different row.
