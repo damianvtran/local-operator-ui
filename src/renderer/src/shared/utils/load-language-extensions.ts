@@ -1,5 +1,6 @@
 import { type LanguageName, langs } from "@uiw/codemirror-extensions-langs";
 import type { Extension } from "@uiw/react-codemirror";
+import { languageOverrideMap } from "./language-extension-metadata";
 
 const languageCache = new Map<string, Extension>();
 
@@ -24,57 +25,3 @@ export function loadLanguageExtensions(fileName: string): Extension | null {
 
 	return loadedLanguage;
 }
-
-/**
- * Override of the * language mapping for specific extensions
- * Link: https://github.com/uiwjs/react-codemirror/blob/master/extensions/langs/src/index.ts
- */
-export const languageOverrideMap: Record<string, LanguageName> = {
-	bash: "shell",
-	c: "cpp",
-	cc: "cpp",
-	cjs: "javascript",
-	clj: "clojure",
-	coffee: "coffeescript",
-	cpp: "cpp",
-	cxx: "cpp",
-	docker: "dockerfile",
-	erl: "erlang",
-	f: "fortran",
-	fish: "shell",
-	go: "go",
-	h: "cpp", // Header files (could be C or C++)
-	hpp: "cpp",
-	htm: "html",
-	hxx: "cpp",
-	js: "javascript",
-	jsonc: "json",
-	jsx: "jsx",
-	kt: "kotlin",
-	kts: "kotlin",
-	less: "css",
-	lua: "lua",
-	md: "markdown",
-	mjs: "javascript",
-	mm: "objectiveCpp",
-	objc: "objectiveC",
-	pas: "pascal",
-	phtml: "php",
-	pl: "perl",
-	py: "python",
-	pyw: "python",
-	rb: "ruby",
-	rs: "rust",
-	sass: "css",
-	scss: "css",
-	sh: "shell",
-	svelte: "svelte",
-	swift: "swift",
-	ts: "typescript",
-	tsx: "tsx",
-	vbs: "vbscript",
-	xhtml: "html",
-	yaml: "yaml",
-	yml: "yaml",
-	zsh: "shell",
-} as const;
