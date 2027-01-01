@@ -7,10 +7,28 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { formatCalendarDateTime } from "@shared/utils/date-utils";
 import { NotebookPen, Save } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+	Suspense,
+	lazy,
+	useCallback,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import type { FC } from "react";
 import { SettingsSection } from "./settings-section";
-import { SystemPromptEditor } from "./system-prompt-editor";
+
+// Editor languages are a large, optional graph. Entering this rail row
+// or keyboard focus can start it before click; direct navigation starts it
+// alongside the prompt read. Neither app nor Settings startup does the work.
+const loadEditor = () => import("./system-prompt-editor");
+export const prepareSystemPromptEditor = () => {
+	// A failed speculative import must not reject outside the render boundary.
+	void loadEditor().catch(() => {});
+};
+const SystemPromptEditor = lazy(() =>
+	loadEditor().then((m) => ({ default: m.SystemPromptEditor })),
+);
 
 /**
  * The prompt prepended to every agent in the environment.
@@ -24,6 +42,7 @@ export const SystemPrompt: FC = () => {
 	useI18nLocale();
 	const { data: systemPromptData, isLoading, error } = useSystemPrompt();
 	const updateSystemPromptMutation = useUpdateSystemPrompt();
+	useLayoutEffect(prepareSystemPromptEditor, []);
 	const [systemPrompt, setSystemPrompt] = useState("");
 	const [isEdited, setIsEdited] = useState(false);
 	const dirtyRef = useRef(false);
@@ -102,6 +121,14 @@ export const SystemPrompt: FC = () => {
 
 	const isSaving = updateSystemPromptMutation.isPending;
 
+	const loading = (
+		<div className="flex min-h-50 items-center justify-center">
+			<Spinner
+				size="lg"
+				label={t("ui.settings.model.system_prompt.loading_system_prompt")}
+			/>
+		</div>
+	);
 	const renderContent = () => (
 		<div className="flex flex-col gap-4">
 			<div className="flex flex-col gap-2">
@@ -162,14 +189,7 @@ export const SystemPrompt: FC = () => {
 			)}
 		>
 			{isLoading ? (
-				// Reserves the editor's height so the section does not jump once
-				// the prompt arrives.
-				<div className="flex min-h-50 items-center justify-center">
-					<Spinner
-						size="lg"
-						label={t("ui.settings.model.system_prompt.loading_system_prompt")}
-					/>
-				</div>
+				loading
 			) : error && !systemPromptData && !isEdited ? (
 				<Alert variant="danger">
 					{t("ui.settings.model.system_prompt.load_failed", {
@@ -180,7 +200,7 @@ export const SystemPrompt: FC = () => {
 					})}
 				</Alert>
 			) : (
-				renderContent()
+				<Suspense fallback={loading}>{renderContent()}</Suspense>
 			)}
 		</SettingsSection>
 	);

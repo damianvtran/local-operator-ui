@@ -64,6 +64,7 @@ const bundle = await build({
 			import { SettingsSearch, useSettingsSearchIndex } from "./src/renderer/src/features/settings/components/settings-search";
 			export { createElement };
 			export { SettingsSearch };
+			export { SettingsPanel, SettingsSearchOpen } from "./src/renderer/src/features/settings/components/settings-panel";
 			export { buildSettingsIndex, buildRenderedEntries } from "./src/renderer/src/features/settings/search/settings-search-index";
 			export function Harness({ buildIndex, registry, sections, onJump, readRendered, onDismiss }) {
 				const index = useSettingsSearchIndex({ registry, sections, build: buildIndex });
@@ -592,4 +593,81 @@ test("a jump that cannot land is a sentence, not a silent close", async (t) => {
 		document.activeElement === field(container),
 		"and the reader stays in the field",
 	);
+});
+
+test("panels mount on demand; search sees unvisited rows and switching keeps drafts", async (t) => {
+	const {
+		SettingsPanel,
+		SettingsSearchOpen,
+		SettingsSearch,
+		buildRenderedEntries,
+	} = await import(bundlePath.href);
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+	});
+	const read = () => buildRenderedEntries(container);
+	const renderedRoot = { current: container };
+	const harness = () => {
+		const [searching, setSearching] = React.useState(false);
+		const [selected, select] = React.useState("general");
+		return createElement(
+			SettingsSearchOpen.Provider,
+			{ value: searching },
+			createElement(SettingsSearch, {
+				index: [],
+				onOpenChange: setSearching,
+				renderedRoot,
+				readRendered: searching ? read : undefined,
+				onJump: (entry) => {
+					select(entry.sectionId);
+					return "landed";
+				},
+			}),
+			...sections.map(({ id, label }) =>
+				createElement(
+					SettingsPanel,
+					{ key: id, id, active: selected === id },
+					createElement(
+						"div",
+						{ "data-search-section": id, "data-search-section-label": label },
+						createElement(
+							"div",
+							{ "data-search-row": id },
+							createElement("h3", null, label),
+							createElement("input", { name: id }),
+						),
+					),
+				),
+			),
+		);
+	};
+	await act(async () => root.render(createElement(harness)));
+	const draft = container.querySelector('[name="general"]');
+	draft.value = "unsaved";
+	assert.equal(container.querySelector('[name="appearance"]'), null);
+	await type(container, "delayed");
+	assert.equal(options(container).length, 0);
+	// A newly mounted, hidden panel receives a late bridge response. The
+	// result must arrive while the reader stays in the same open query.
+	await act(async () => {
+		container
+			.querySelector('[data-search-section="appearance"]')
+			.insertAdjacentHTML(
+				"beforeend",
+				'<div data-search-row="late"><h3>Delayed result</h3></div>',
+			);
+	});
+	assert.equal(options(container).length, 1);
+	await press(container, "Enter");
+	assert.equal(panel(container), null);
+	assert.equal(
+		container.querySelector('[name="appearance"]').closest("[hidden]"),
+		null,
+	);
+	assert.equal(container.querySelector('[name="general"]').value, "unsaved");
+	assert.ok(draft.closest("[hidden]"));
 });

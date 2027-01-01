@@ -607,3 +607,97 @@ test(
 		);
 	},
 );
+
+test("registry saves preserve failed rows and submit each edit only once", async (t) => {
+	const calls = [];
+	const server = structuredClone(payload);
+	const previous = window.api.desktop.request;
+	t.after(() => {
+		window.api.desktop.request = previous;
+	});
+	window.api.desktop.request = async (request) => {
+		calls.push(request.op);
+		if (request.op === "settings.list")
+			return { status: 200, body: { result: structuredClone(server) } };
+		if (request.key === "display.reasoning")
+			return { status: 422, body: { detail: "Refused by daemon" } };
+		const row = server.settings.find((s) => s.key === request.key);
+		row.value = request.value;
+		return { status: 200, body: { result: structuredClone(row) } };
+	};
+	const { container } = await mount(t, { initialFilter: "display" });
+	for (const key of ["display.shimmer", "display.reasoning", "display.rail"]) {
+		await click(
+			container.querySelector(`[data-setting-key="${key}"] [role=switch]`),
+		);
+	}
+	await click(button("Save all"));
+
+	assert.deepEqual(calls, [
+		"settings.edit",
+		"settings.edit",
+		"settings.edit",
+		"settings.list",
+	]);
+	assert.ok(container.textContent.includes("Refused by daemon"));
+	assert.equal(container.querySelectorAll('[role="alert"]').length, 1);
+	assert.ok(
+		container.querySelector(
+			'[data-setting-key="display.reasoning"] [role="alert"]',
+		),
+	);
+	assert.equal(
+		container
+			.querySelector('[data-setting-key="display.shimmer"] [role=switch]')
+			.getAttribute("aria-checked"),
+		"false",
+	);
+});
+
+test("submitting twice cannot double-write or erase a new edit during reconciliation", async (t) => {
+	const server = structuredClone(payload);
+	const previous = window.api.desktop.request;
+	t.after(() => {
+		window.api.desktop.request = previous;
+	});
+	const patch = Promise.withResolvers();
+	const refresh = Promise.withResolvers();
+	const calls = [];
+	window.api.desktop.request = async (request) => {
+		calls.push(request.op);
+		if (request.op === "settings.list") return refresh.promise;
+		return patch.promise;
+	};
+	const { container } = await mount(t, { initialFilter: "display.shimmer" });
+	const toggle = () =>
+		container.querySelector(
+			'[data-setting-key="display.shimmer"] [role=switch]',
+		);
+	await click(toggle());
+	await click(button("Save all"));
+	assert.equal(toggle().disabled, true);
+	const busy = [...container.querySelectorAll("button")].find(
+		(b) => b.disabled && b.textContent.includes("Saving"),
+	);
+	assert.ok(busy);
+	await click(busy);
+	assert.deepEqual(calls, ["settings.edit"]);
+	const row = server.settings.find((s) => s.key === "display.shimmer");
+	row.value = false;
+	row.is_default = false;
+	await act(async () => {
+		patch.resolve({ status: 200, body: { result: structuredClone(row) } });
+		await new Promise((r) => setTimeout(r, 5));
+	});
+	assert.equal(toggle().disabled, false);
+	assert.equal(toggle().getAttribute("aria-checked"), "false");
+	assert.equal(button("Save all"), undefined);
+	await click(toggle());
+	await act(async () => {
+		refresh.resolve({ status: 200, body: { result: server } });
+		await new Promise((r) => setTimeout(r, 5));
+	});
+	assert.deepEqual(calls, ["settings.edit", "settings.list"]);
+	assert.equal(toggle().getAttribute("aria-checked"), "true");
+	assert.ok(button("Save all"));
+});
