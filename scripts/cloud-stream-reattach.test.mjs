@@ -357,6 +357,7 @@ test("desktop answers have closed, owner-only paths and bodies", () => {
 
 test("open cloud pane keeps gates and idle asks across sparse frames, invalidates old owner gestures", async (t) => {
 	installWindow(t);
+	ownerReads();
 	const store = useCanonicalSessionsStore;
 	const saved = store.getState();
 	store.setState({ cloudCatalogueOwner: "a" });
@@ -552,6 +553,12 @@ test("current owner replies once, reconciles an uncertain denial by attempt and 
 
 test("cloud actions close on gaps, secrets, unsupported proofs, missing capabilities and stale sessions", async (t) => {
 	installWindow(t);
+	let first = true;
+	ownerReads(() => {
+		if (!first) return { status: 503 };
+		first = false;
+		return emptyOwnerList();
+	});
 	const saved = useCanonicalSessionsStore.getState();
 	useCanonicalSessionsStore.setState({ cloudCatalogueOwner: "a" });
 	const hook = await mountHook(t);
@@ -685,8 +692,20 @@ test("legacy asks, location and genuine blocking questions coexist and clear ind
 	);
 });
 
-const mountRequests = async (t) => {
+// A forwarded event alone is insufficient: supported fixtures must also
+// serve the local owner list. Individual tests override this read for races.
+const emptyOwnerList = () => ({
+	status: 200,
+	body: { ...liveSet(), pending_count: 0, asks_open: 0, items: [], total: 0 },
+});
+const ownerReads = (read = emptyOwnerList) => {
+	const fallback = window.api.desktop.request;
+	window.api.desktop.request = async (req) =>
+		req.op === "cloud_sessions.requests" ? read(req) : fallback(req);
+};
+const mountRequests = async (t, read = emptyOwnerList) => {
 	installWindow(t);
+	ownerReads(read);
 	const store = useCanonicalSessionsStore;
 	const saved = store.getState();
 	store.setState({ cloudCatalogueOwner: "owner" });
@@ -699,8 +718,133 @@ const mountRequests = async (t) => {
 	};
 };
 
+for (const status of [404, 405, 422, 501])
+	test(`local ${status} vetoes a live relay before and after negotiation`, async (t) => {
+		const pending = Promise.withResolvers();
+		const { current, pushFrame } = await mountRequests(
+			t,
+			() => pending.promise,
+		);
+		await pushFrame(requestFrame(1));
+		const prior = current();
+		assert.equal(prior.localApi, "unknown");
+		assert.ok(prior.cards.every((c) => !c.actions.length));
+		assert.deepEqual([prior.pending, prior.open], [1, 1]);
+		const calls = [];
+		window.api.desktop.request = async (req) => {
+			calls.push(req.op);
+			return req.op === "cloud_sessions.requests"
+				? { status: 200, body: liveSet() }
+				: { status: 409 };
+		};
+		const deny = { action: "deny", input: {} };
+		await act(async () => prior.send(prior.cards[0], deny));
+		await act(async () =>
+			pending.resolve({
+				status,
+				body: { error: { code: "request_unsupported" } },
+			}),
+		);
+		await pushFrame(requestFrame(2));
+		assert.equal(current().localApi, "unsupported");
+		assert.ok(current().cards.every((c) => !c.actions.length));
+		const blocked = current().cards[0];
+		await act(async () => current().send(blocked, deny));
+		assert.deepEqual(calls, []);
+		await act(async () => current().refresh());
+		assert.deepEqual(current().cards[0].actions, ["deny"]);
+		await act(async () => prior.send(prior.cards[0], deny));
+		await act(async () => current().send(blocked, deny));
+		assert.deepEqual(calls, ["cloud_sessions.requests"]);
+		await act(async () => current().send(current().cards[0], deny));
+		assert.deepEqual(calls, [
+			"cloud_sessions.requests",
+			"cloud_sessions.request_answer",
+			"cloud_sessions.requests",
+		]);
+	});
+
+for (const early of [true, false])
+	test(`local capabilities bound a live relay ${early ? "before" : "after"} the owner read`, async (t) => {
+		const read = Promise.withResolvers();
+		const { current, pushFrame } = await mountRequests(t, () => read.promise);
+		const limited = { ...liveSet(), capabilities: ["read", "deny"] };
+		if (early) await pushFrame(requestFrame(1));
+		await act(async () => read.resolve({ status: 200, body: limited }));
+		if (!early) await pushFrame(requestFrame(1));
+		assert.deepEqual(
+			current().cards.map((c) => c.actions),
+			[["deny"], []],
+		);
+		const previous = current();
+		let posts = 0;
+		window.api.desktop.request = async (req) => {
+			if (req.op !== "cloud_sessions.requests") posts++;
+			return {
+				status: 200,
+				body: { ...limited, availability: "legacy", capabilities: ["read"] },
+			};
+		};
+		await act(async () => current().refresh());
+		await pushFrame(requestFrame(2));
+		assert.deepEqual(
+			current().cards.map((c) => c.actions),
+			[[], []],
+		);
+		for (const view of [previous, current()])
+			await act(async () =>
+				view.send(view.cards[0], { action: "deny", input: {} }),
+			);
+		assert.equal(posts, 0);
+	});
+
+test("wrong owner page, malformed list and stale login never unlock a relayed offer", async (t) => {
+	const { current, pushFrame } = await mountRequests(t, () => ({
+		status: 200,
+		body: { ...liveSet(), session_id: "other" },
+	}));
+	await pushFrame(requestFrame(1));
+	assert.ok(current().cards.every((c) => !c.actions.length));
+	ownerReads(() => ({ status: 200, body: { ...liveSet(), total: 50 } }));
+	await act(async () => current().refresh());
+	await pushFrame(requestFrame(2));
+	assert.ok(current().cards.every((c) => !c.actions.length));
+	// Switching logins opens a distinct channel with its own list request.
+	// Resolve the departing account first, never the new account's read.
+	const read = Promise.withResolvers();
+	const replacement = Promise.withResolvers();
+	const owners = [];
+	ownerReads(() => {
+		const owner = useCanonicalSessionsStore.getState().cloudCatalogueOwner;
+		owners.push(owner);
+		return owner === "new-owner" ? replacement.promise : read.promise;
+	});
+	let refresh;
+	await act(async () => {
+		refresh = current().refresh();
+	});
+	await pushFrame(requestFrame(3));
+	await act(async () =>
+		useCanonicalSessionsStore.setState({ cloudCatalogueOwner: "new-owner" }),
+	);
+	assert.equal(owners.length, 2);
+	assert.notEqual(owners[0], owners[1]);
+	await pushFrame(requestFrame(1));
+	await act(async () => {
+		read.resolve({ status: 200, body: liveSet() });
+		await refresh;
+	});
+	assert.equal(current().localApi, "unknown");
+	assert.equal(current().cards.length, 2);
+	assert.ok(current().cards.every((c) => !c.actions.length));
+	await act(async () => replacement.resolve(emptyOwnerList()));
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+});
+
 test("a nested runner offer is not a public grant, even with a complete shape on a 404 BFF", async (t) => {
-	const { current, pushFrame } = await mountRequests(t);
+	const { current, pushFrame } = await mountRequests(t, () => ({
+		status: 404,
+	}));
 	const { requests_v1, ...body } = JSON.parse(requestFrame(1));
 	body.projection.requests_v1 = requests_v1;
 	await pushFrame(body);
@@ -774,6 +918,8 @@ test("SSE prefix survives cursor failure; partial counts keep sidebar attention 
 test("a downgraded reconnect after a full read uses fresh legacy facts, including on a gap", async (t) => {
 	const { current, pushFrame } = await mountRequests(t);
 	await pushFrame(requestFrame(1));
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+	ownerReads(() => ({ status: 404 }));
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	await act(async () => subscribers[0].cb({ kind: "end" }));
 	await act(async () => t.mock.timers.tick(2000));

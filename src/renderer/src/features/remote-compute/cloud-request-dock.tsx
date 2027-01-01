@@ -195,10 +195,19 @@ function AnswerCard({ card, requests, drafts }: CardProps) {
 
 function guidance(requests: CloudRequests, card?: CloudCard) {
 	if (!requests.connected) return null;
-	if (requests.stale && requests.availability !== "legacy")
-		return t("ui.chat.cloud_session.requests.refresh");
-	if (requests.availability === "legacy")
-		return t("ui.chat.cloud_session.requests.legacy");
+	// The stream can still show a wait even when the local API has no
+	// response route. New compute cannot answer this session’s request.
+	if (
+		requests.availability === "legacy" ||
+		requests.localApi === "unsupported"
+	) {
+		if (!card || !["pending", "open", "answered"].includes(card.state))
+			return null;
+		return card.kind === "approval"
+			? t("ui.chat.cloud_session.requests.protected")
+			: t("ui.chat.cloud_session.requests.unavailable");
+	}
+	if (requests.stale) return t("ui.chat.cloud_session.requests.refresh");
 	if (!card || !["pending", "open", "answered"].includes(card.state))
 		return null;
 	if (card.reason === "requires_original_device")
@@ -273,7 +282,10 @@ export function CloudRequestDock({
 	const note = guidance(requests, card);
 	const count = open + pending;
 	const recovery = result === "refused" || result === "unconfirmed";
-	const check = recovery || requests.stale || partial;
+	const check =
+		requests.availability !== "legacy" &&
+		requests.localApi !== "unsupported" &&
+		(recovery || requests.stale || partial);
 	const delivery = result === "delivered" || result === "pending_delivery";
 	const matching = requests.resultId === card?.id;
 	// Never attach a delayed delivery notice to a sibling. On the matching

@@ -46,6 +46,7 @@ type Attempt = Pick<CloudAnswer, "action" | "attempt_id" | "revision"> & {
 	generation: number;
 };
 type State = CloudCards & {
+	localApi: "unknown" | "supported" | "unsupported";
 	connected: boolean;
 	generation: number;
 	resultId: string | null;
@@ -56,6 +57,7 @@ type State = CloudCards & {
 };
 const initial: State = {
 	...emptyCards,
+	localApi: "unknown",
 	connected: false,
 	generation: 0,
 	resultId: null,
@@ -180,6 +182,23 @@ export function cloudRequestChannel(
 	let live = false;
 	let generation = 0;
 	let authoritative = false;
+	// The stream can be relayed verbatim by a desktop daemon with no request
+	// routes. A list read proves the local hop, never the card's authority.
+	// Keep its lifetime separate from the display ticket: an SSE frame can
+	// supersede a GET's rows while the local route is still being negotiated.
+	let probe = 0;
+	let probeOnOffer = false;
+	let localApi: State["localApi"] = "unknown";
+	const offers = new Map<string, CloudCard["actions"]>();
+	// A read-only or older local API can expose a strict subset of the
+	// stream's actions. A live row may narrow this set, never broaden it.
+	let capabilities: readonly string[] = [];
+	const supported = (action: CloudDecision["action"]) =>
+		capabilities.includes(action);
+	const rememberApi = (page?: RequestSet) => {
+		localApi = page ? "supported" : "unsupported";
+		capabilities = page?.availability === "live" ? page.capabilities : [];
+	};
 	let legacy = emptyCards;
 	// A Stop invalidates the reviewed turn even when the runner stays up.
 	// Do not revive an old binding from a lagging owner read after the POST.
@@ -204,13 +223,28 @@ export function cloudRequestChannel(
 	};
 	const invalidate = () => {
 		ticket++;
+		offers.clear();
 		const state = store.getState();
 		store.setState({
 			stale: !!state.cards.length || state.partial || !!state.resultId,
 			cards: state.cards.map((card) => ({ ...card, actions: [] })),
 		});
 	};
-	const publish = (next: RequestSet) => {
+	const settleApi = (page?: RequestSet) => {
+		rememberApi(page);
+		const state = store.getState();
+		store.setState({
+			localApi,
+			cards: state.cards.map((card) => ({
+				...card,
+				actions: state.stale
+					? []
+					: (offers.get(card.id) ?? []).filter(supported),
+			})),
+		});
+		offers.clear();
+	};
+	const publish = (next: RequestSet, fromList = false) => {
 		if (
 			next.session_id !== sessionId ||
 			next.generation < generation ||
@@ -244,8 +278,13 @@ export function cloudRequestChannel(
 			next,
 			sameGeneration && authoritative ? previous : emptyCards,
 		);
+		if (fromList && next.complete) rememberApi(next);
+		offers.clear();
 		for (const card of view.cards) {
 			if (card.binding && interrupted.has(card.binding)) card.actions = [];
+			if (localApi === "unknown" && card.actions.length)
+				offers.set(card.id, card.actions);
+			card.actions = card.actions.filter(supported);
 		}
 		const observed = new Set(next.items.map((row) => row.id));
 		authoritative = true;
@@ -267,6 +306,7 @@ export function cloudRequestChannel(
 		}
 		store.setState({
 			...view,
+			localApi,
 			generation,
 			stale: !next.complete,
 			...(!sameGeneration ? { busy: false } : {}),
@@ -280,6 +320,8 @@ export function cloudRequestChannel(
 		if (!live || !owned()) return;
 		invalidate();
 		const read = ticket;
+		const route = first && !first.next_cursor ? probe : ++probe;
+		if (!first || first.next_cursor) probeOnOffer = false;
 		const valid = () => read === ticket && owned() && live;
 		const cursors = new Set<string>();
 		let page = first;
@@ -317,20 +359,29 @@ export function cloudRequestChannel(
 					sessionId,
 					...(cursor ? { cursor } : {}),
 				});
-				if (!valid()) return;
+				if (!owned() || !live || route !== probe) return;
 				if (response.status === 401) {
 					logout();
 					return;
 				}
-				if (response.status === 404 && !cursor) {
-					// The connection can now be on an older BFF. Do not resurrect
-					// the prior connection's controls or throw away fresh legacy data.
-					authoritative = false;
-					if (legacy !== emptyCards)
-						store.setState({ ...legacy, stale: false });
+				if (
+					[404, 405, 501].includes(response.status) ||
+					(response.status === 422 &&
+						(response.body as { error?: { code?: string } } | null)?.error
+							?.code === "request_unsupported")
+				) {
+					// A missing local route says nothing about whether the displayed
+					// requests are still pending. Keep newer stream rows visible.
+					settleApi();
+					if (valid() && !cursor) {
+						authoritative = false;
+						if (legacy !== emptyCards)
+							store.setState({ ...legacy, stale: false });
+					}
 					return;
 				}
 				if (response.status !== 200) return;
+				// A success status alone is not evidence of a compatible owner API.
 				const parsed = requestSet.safeParse(response.body);
 				if (!parsed.success) return;
 				const next: RequestSet = parsed.data;
@@ -339,6 +390,21 @@ export function cloudRequestChannel(
 					!next.capabilities.includes("read")
 				)
 					return;
+				if (!valid()) {
+					// Late list data must not replace a newer stream projection. The
+					// only actions released are from that current, complete projection.
+					if (
+						!cursor &&
+						localApi === "unknown" &&
+						next.complete &&
+						!next.next_cursor &&
+						next.generation === generation &&
+						(next.total === null || next.total === next.items.length) &&
+						new Set(next.items.map((row) => row.id)).size === next.items.length
+					)
+						settleApi(next);
+					return;
+				}
 				if (page) {
 					if (
 						next.generation !== page.generation ||
@@ -357,7 +423,7 @@ export function cloudRequestChannel(
 					);
 				}
 				page = next;
-				if (!publish(page) || page.complete) return;
+				if (!publish(page, true) || page.complete) return;
 			}
 		} catch {
 			/* Keep the previous, now read-only view. Never expose transport prose. */
@@ -389,11 +455,13 @@ export function cloudRequestChannel(
 			}
 			const set = parsed.data;
 			if (!set.complete) {
+				// A prefix remains visible without assuming this daemon can page it.
 				void readSet(set, projection);
 				return;
 			}
 			ticket++;
 			if (!publish(set)) invalidate();
+			else if (probeOnOffer && offers.size) void readSet();
 		}
 	};
 	// Receipts describe a gesture, not necessarily the latest version of its
@@ -551,6 +619,8 @@ export function cloudRequestChannel(
 			!state.cards.includes(card) ||
 			!card.binding ||
 			!authoritative ||
+			localApi !== "supported" ||
+			!supported(decision.action) ||
 			!eligible() ||
 			!validInput(card, decision)
 		)
@@ -593,6 +663,7 @@ export function cloudRequestChannel(
 				logout();
 				return;
 			}
+			if ([404, 405, 501].includes(response.status)) settleApi();
 			if (response.status === 200 || response.status === 202) {
 				reply = response.body;
 				result = recorded(reply, a);
@@ -613,9 +684,13 @@ export function cloudRequestChannel(
 	const disconnect = () => {
 		live = false;
 		connection++;
+		probe++;
+		probeOnOffer = false;
+		localApi = "unknown";
+		capabilities = [];
 		invalidate();
 		if (attempt) report(attempt, "unconfirmed");
-		store.setState({ connected: false, busy: false });
+		store.setState({ connected: false, busy: false, localApi });
 	};
 	return {
 		store,
@@ -639,6 +714,7 @@ export function cloudRequestChannel(
 			legacy = emptyCards;
 			store.setState({ connected: true });
 			if (read) void refresh();
+			else probeOnOffer = true;
 		},
 		dispose: () => {
 			disconnect();
