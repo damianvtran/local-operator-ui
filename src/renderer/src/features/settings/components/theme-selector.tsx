@@ -69,7 +69,7 @@ import {
 	Wind,
 	Zap,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { FC, KeyboardEvent } from "react";
 import { paletteBlock } from "../../../../../shared/theme-engine/css.mjs";
 import { deriveCustomPalette } from "../../../../../shared/theme-engine/custom.mjs";
@@ -288,7 +288,7 @@ const SELECTED_TILE_GROUND =
  * scoped `[data-theme]` subtree, and it states no state — `accentAlt` is identity
  * and category, never interaction (see `palette-contract.ts`).
  */
-const ThemeSwatch: FC<{ id: string }> = ({ id }) => (
+const ThemeSwatch: FC<{ id: string }> = memo(({ id }) => (
 	<div data-theme={id} aria-hidden="true" className="flex h-full bg-canvas">
 		<div className="flex w-1/4 flex-col gap-1 bg-sunken p-1">
 			<span className="flex h-2.5 items-center rounded-xs bg-accent-wash px-1">
@@ -310,7 +310,7 @@ const ThemeSwatch: FC<{ id: string }> = ({ id }) => (
 			</div>
 		</div>
 	</div>
-);
+));
 
 /**
  * One theme in the gallery.
@@ -667,9 +667,12 @@ const measureTileGrids = (root: Element): TileGridGroup[] =>
 		};
 	});
 
-export const ThemeSelector: FC = () => {
+// Other panels keep their drafts mounted. A rail change or an unrelated
+// preference update must not reconcile every preview and menu in the gallery.
+export const ThemeSelector: FC = memo(function ThemeSelector() {
 	useI18nLocale();
-	const { themeName, setTheme } = useUiPreferencesStore();
+	const themeName = useUiPreferencesStore((state) => state.themeName);
+	const setTheme = useUiPreferencesStore((state) => state.setTheme);
 	const custom = useCustomThemeActions();
 	const selectedId =
 		custom.library.themes.find((theme) => theme.id === custom.active)?.id ??
@@ -839,4 +842,4 @@ export const ThemeSelector: FC = () => {
 			</div>
 		</TooltipProvider>
 	);
-};
+});

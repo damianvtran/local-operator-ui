@@ -14,6 +14,7 @@ type SettingsSidebarProps = {
 	activePanel: SettingsPanelId;
 	/** A row click: switch panels instantly (no scroll, no route change). */
 	onSelectPanel: (id: SettingsPanelId) => void;
+	onPanelIntent?: (id: SettingsPanelId) => void;
 	/** The panels this build shows, in rail order (conditional ones filtered). */
 	panels: readonly SettingsPanelDef[];
 	/** The settings search field, under the "Settings" label (global across panels). */
@@ -73,6 +74,7 @@ type SettingsSidebarProps = {
 export const SettingsSidebar: FC<SettingsSidebarProps> = ({
 	activePanel,
 	onSelectPanel,
+	onPanelIntent,
 	panels,
 	search,
 }) => {
@@ -80,10 +82,14 @@ export const SettingsSidebar: FC<SettingsSidebarProps> = ({
 
 	const renderPanel = (panel: SettingsPanelDef) => {
 		const isActive = activePanel === panel.id;
+		const prepare = () => onPanelIntent?.(panel.id);
 		return (
 			<li key={panel.id}>
 				<button
 					type="button"
+					onPointerEnter={prepare}
+					onPointerDown={prepare}
+					onFocus={prepare}
 					onClick={() => onSelectPanel(panel.id)}
 					aria-current={isActive ? "page" : undefined}
 					data-settings-rail-row={panel.id}

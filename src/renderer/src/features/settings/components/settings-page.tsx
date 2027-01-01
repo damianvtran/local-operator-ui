@@ -66,6 +66,8 @@ import {
 	User,
 } from "lucide-react";
 import {
+	Suspense,
+	lazy,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -73,7 +75,8 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { FC, ReactNode } from "react";
+import type { ComponentProps, FC, ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { WindowGlassSetting } from "./window-glass-setting";
 
@@ -138,7 +141,11 @@ import { NotificationsSection } from "./notifications-section";
 import { RadientAccountSection } from "./radient-account-section";
 import { SearchProviders } from "./search-providers";
 import { SettingsCloseButton } from "./settings-close-surface";
-import { SettingsPanel } from "./settings-panel";
+import {
+	AfterPanelVisit,
+	SettingsPanel,
+	SettingsSearchOpen,
+} from "./settings-panel";
 import {
 	SettingsSearch,
 	type SettingsSearchHandle,
@@ -146,11 +153,17 @@ import {
 } from "./settings-search";
 import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
 import { SettingsSidebar } from "./settings-sidebar";
-import { SettingsUsageChart } from "./settings-usage-chart";
 import { SpeechSection } from "./speech-section";
-import { SystemPrompt } from "./system-prompt";
+import { SystemPrompt, prepareSystemPromptEditor } from "./system-prompt";
 import { ThemeSelector } from "./theme-selector";
 import { TranscriptDisplayModeSetting } from "./transcript-display-mode-setting";
+
+// No charting library or loading boundary outside the account's usage chart.
+const SettingsUsageChart = lazy(() =>
+	import("./settings-usage-chart").then((m) => ({
+		default: m.SettingsUsageChart,
+	})),
+);
 
 const BillingInfo: FC = () => {
 	useI18nLocale();
@@ -336,7 +349,9 @@ const UsageInfo: FC = () => {
 				 * `title=""` because this section already has a heading row, and that row
 				 * carries the metric toggle the frame has no slot for.
 				 */
-				<SettingsUsageChart metric={dataType} data={chartData} />
+				<Suspense fallback={<Skeleton className="h-62 w-full" />}>
+					<SettingsUsageChart metric={dataType} data={chartData} />
+				</Suspense>
 			)}
 			{!isLoading && !error && (!usageData || chartData.length === 0) && (
 				<p className="text-body-sm text-ink-muted">
@@ -387,7 +402,35 @@ const RadientSectionTitle: FC = () => {
 	);
 };
 
+// The chief-of-staff picker is the only panel that needs every chat. Keep
+// its catalogue subscription (and filtering) off unrelated panel updates.
+function AgentMessagesWithSessions(
+	props: Omit<ComponentProps<typeof AgentMessagesSettings>, "sessions">,
+) {
+	// The CoS designation's options are the REAL canonical store, never a
+	// synthetic list; the section renders this same array.
+	const canonicalRows = useCanonicalSessionsStore((state) => state.sessions);
+	const temporaryChats = useCanonicalSessionsStore(
+		(state) => state.temporaryChats,
+	);
+	// A temporary chat is never a chief-of-staff candidate: it is deleted once it
+	// goes quiet, and the core refuses to attach one until it is kept (R1-1).
+	const canonicalSessions = useMemo(
+		() => attachableSessions(canonicalRows, temporaryChats),
+		[canonicalRows, temporaryChats],
+	);
+	return <AgentMessagesSettings {...props} sessions={canonicalSessions} />;
+}
+
 export const SettingsPage: FC = () => {
+	const panel = useSettingsDialogStore((state) => state.panel);
+	return <SettingsPageContent panel={panel} />;
+};
+
+/** The panel is the store's resolved destination, including gated fallbacks. */
+export const SettingsPageContent: FC<{ panel: SettingsPanelId }> = ({
+	panel,
+}) => {
 	/*
 	 * SUBSCRIBE to the i18n locale, or a language switch would not repaint this
 	 * page. `t()` is a plain function read at call time - it does not subscribe -
@@ -491,18 +534,6 @@ export const SettingsPage: FC = () => {
 	const activeSessionId = useCanonicalSessionsStore(
 		(state) => state.activeSessionId,
 	);
-	// The CoS designation's options are the REAL canonical store, never a
-	// synthetic list; the section renders this same array.
-	const canonicalRows = useCanonicalSessionsStore((state) => state.sessions);
-	const temporaryChats = useCanonicalSessionsStore(
-		(state) => state.temporaryChats,
-	);
-	// A temporary chat is never a chief-of-staff candidate: it is deleted once it
-	// goes quiet, and the core refuses to attach one until it is kept (R1-1).
-	const canonicalSessions = useMemo(
-		() => attachableSessions(canonicalRows, temporaryChats),
-		[canonicalRows, temporaryChats],
-	);
 	/*
 	 * Agent messages is the one settings section whose existence is a server
 	 * decision (RFC §5.6). The hook subscribes to the shared status model and
@@ -581,12 +612,6 @@ export const SettingsPage: FC = () => {
 		() => agentMessagesModel.check("surface_open", true),
 		[agentMessagesModel],
 	);
-	/*
-	 * The panel on show and the pending focus intent both live in the dialog
-	 * store: entry points write them (`openSettings`), the rail switches the
-	 * panel (`showPanel`), and this body only reads.
-	 */
-	const panel = useSettingsDialogStore((state) => state.panel);
 	const request = useSettingsDialogStore((state) => state.request);
 	const dialogOpen = useSettingsDialogStore((state) => state.open);
 	const providerLoginIntent = useProviderLoginIntentStore(
@@ -610,7 +635,7 @@ export const SettingsPage: FC = () => {
 
 	const { data: credentialsData, refetch: refetchCredentials } =
 		useCredentials();
-	const { refreshModels } = useModels();
+	const { refreshModels } = useModels({ autoFetch: panel === "models" });
 
 	// Memoize the credential keys to avoid unnecessary effect triggers
 	const credentialKeys = useMemo(
@@ -618,28 +643,18 @@ export const SettingsPage: FC = () => {
 		[credentialsData?.keys],
 	);
 
-	// Only refresh models if credential keys or hosting have actually changed
-	const lastRefreshRef = useRef<{ keys: string; hosting: string | undefined }>({
-		keys: "",
-		hosting: undefined,
-	});
+	// The models hook already checks freshness on mount. Force a reload only
+	// for a change while this dialog is open, not each time the gear is hit.
+	// HostingSelect itself refreshes the catalogue after an accepted change.
+	const credentialSignature = credentialKeys.join(",");
+	const previousCredentials = useRef(credentialSignature);
 	useEffect(() => {
-		const keysString = credentialKeys.join(",");
-		const hosting = config?.values?.hosting;
-		if (
-			lastRefreshRef.current.keys !== keysString ||
-			lastRefreshRef.current.hosting !== hosting
-		) {
-			lastRefreshRef.current = { keys: keysString, hosting };
-			refreshModels().catch((err) => {
-				console.error(
-					"Failed to refresh models after credentials or hosting change:",
-					err,
-				);
-			});
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [credentialKeys, config?.values?.hosting, refreshModels]);
+		if (previousCredentials.current === credentialSignature) return;
+		previousCredentials.current = credentialSignature;
+		refreshModels().catch((err) => {
+			console.error("Failed to refresh models after credentials change:", err);
+		});
+	}, [credentialSignature, refreshModels]);
 
 	// The two Models-panel blocks the callout and "change model" jump between.
 	const modelSettingsRef = useRef<HTMLDivElement>(null);
@@ -714,7 +729,9 @@ export const SettingsPage: FC = () => {
 		...backendSettingsQueryOptions(),
 		enabled: settingsFeatureEnabled,
 	});
+	const [searchOpen, setSearchOpen] = useState(false);
 	const searchIndex = useSettingsSearchIndex({
+		enabled: searchOpen,
 		registry: settingsRegistryQuery.data,
 		sections: searchDestinations,
 	});
@@ -747,14 +764,11 @@ export const SettingsPage: FC = () => {
 			// A jump moves the reader on purpose; nothing is restored afterwards.
 			savedSearchScrollRef.current = null;
 			const root = contentContainerRef.current ?? document;
-			/*
-			 * Show the panel that holds the result FIRST. Inactive panels stay
-			 * mounted under `hidden` (so search can index them), and the jump
-			 * skips hidden rows and polls a few frames, so the row becomes
-			 * reachable on the frame after this state change lands.
-			 */
+			// Section and registry destinations need not exist just for indexing.
+			// Commit the destination before inspecting its DOM or focusing it.
 			const target = panelForSection(entry.sectionId);
-			if (target) showPanel(target);
+			if (target && entry.source !== "registry")
+				flushSync(() => showPanel(target));
 			if (entry.source === "page") {
 				// `page:<row id>` -> the DOM contract's own id.
 				return jumpToSearchRow(root, entry.id.slice(5));
@@ -775,8 +789,10 @@ export const SettingsPage: FC = () => {
 			) {
 				return "missing";
 			}
-			showPanel(panelForSection(section) ?? "advanced");
-			setSearchJump({ key, nonce: Date.now() });
+			flushSync(() => {
+				showPanel(panelForSection(section) ?? "advanced");
+				setSearchJump({ key, nonce: Date.now() });
+			});
 			return root.querySelector(`[data-search-section="${section}"]`)
 				? "landed"
 				: "missing";
@@ -846,13 +862,10 @@ export const SettingsPage: FC = () => {
 	) => {
 		setSavingField(field);
 		try {
+			// useUpdateConfig already writes the response through and revalidates.
 			await updateConfigMutation.mutateAsync({ [field]: value });
-			await refetch(); // Refetch config after successful update
-		} catch (error) {
-			console.error(`Error updating ${field}:`, error);
-			// Consider adding user feedback here (e.g., toast notification)
 		} finally {
-			setSavingField(null);
+			setSavingField((current) => (current === field ? null : current));
 		}
 	};
 
@@ -916,6 +929,9 @@ export const SettingsPage: FC = () => {
 				<SettingsSidebar
 					activePanel={panel}
 					onSelectPanel={selectPanel}
+					onPanelIntent={(id) => {
+						if (id === "instructions") prepareSystemPromptEditor();
+					}}
 					panels={visiblePanels}
 					search={
 						<SettingsSearch
@@ -927,7 +943,11 @@ export const SettingsPage: FC = () => {
 							}}
 							ref={searchRef}
 							index={searchIndex}
-							readRendered={readRenderedSearchRows}
+							onOpenChange={setSearchOpen}
+							readRendered={
+								searchOpen && config ? readRenderedSearchRows : undefined
+							}
+							renderedRoot={contentContainerRef}
 							onJump={jumpToSearchEntry}
 						/>
 					}
@@ -935,7 +955,9 @@ export const SettingsPage: FC = () => {
 			</div>
 			<div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
 				<SettingsCloseButton onClose={closeSettings} />
-				{content}
+				<SettingsSearchOpen.Provider value={searchOpen}>
+					{content}
+				</SettingsSearchOpen.Provider>
 			</div>
 		</div>
 	);
@@ -1395,7 +1417,11 @@ export const SettingsPage: FC = () => {
 							{/* The gallery remains the Theme layer; preview, contrast and
 									    accent controls share the same composed appearance. */}
 							<AppearanceLayers
-								gallery={<ThemeSelector />}
+								gallery={
+									<AfterPanelVisit>
+										<ThemeSelector />
+									</AfterPanelVisit>
+								}
 								glass={glass.state}
 							/>
 							<BackdropSetting />
@@ -1721,7 +1747,11 @@ export const SettingsPage: FC = () => {
 					</SettingsSection>
 				</SettingsPanel>
 
-				<SettingsPanel id="instructions" active={panel === "instructions"}>
+				<SettingsPanel
+					id="instructions"
+					active={panel === "instructions"}
+					indexRows={false}
+				>
 					<div
 						data-search-section="system-prompt"
 						data-search-section-label={settingsPanel("instructions").label}
@@ -1766,13 +1796,12 @@ export const SettingsPage: FC = () => {
 							searchIgnore="agent messages is a consent state machine; its registry rows are searchable"
 						>
 							{agentMessagesStatus ? (
-								<AgentMessagesSettings
+								<AgentMessagesWithSessions
 									availability={agentMessagesAvailability}
 									status={agentMessagesStatus}
 									accountId={agentMessagesAccountId}
 									refusal={agentMessagesSnapshot.refusal}
 									onRefreshStatus={refreshAgentMessages}
-									sessions={canonicalSessions}
 									typingAvailable={desktopFeatureEnabled(
 										capabilities.data,
 										"team_bridge_typing",
@@ -1875,6 +1904,7 @@ export const SettingsPage: FC = () => {
 				<SettingsPanel
 					id="advanced"
 					active={panel === "advanced"}
+					indexRows={false}
 					title={settingsPanel("advanced").label}
 					description={t(
 						"ui.settings.navigation.settings_page.every_setting_the_backend_registry_owns_searchable_with_typed_edi",
@@ -1922,7 +1952,11 @@ export const SettingsPage: FC = () => {
 					</div>
 				</SettingsPanel>
 
-				<SettingsPanel id="imports" active={panel === "imports"}>
+				<SettingsPanel
+					id="imports"
+					active={panel === "imports"}
+					indexRows={false}
+				>
 					<div
 						/* A DESTINATION, even though its controls are ignored: the
 							   sidebar indexes this section, and a section result that
@@ -1952,6 +1986,7 @@ export const SettingsPage: FC = () => {
 				<SettingsPanel
 					id="about"
 					active={panel === "about"}
+					indexRows={false}
 					title={settingsPanel("about").label}
 					description={t(
 						"ui.settings.navigation.settings_dialog.panel.about.description",
