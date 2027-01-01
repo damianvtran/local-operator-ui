@@ -24,9 +24,11 @@ import {
 	BACKDROP_MIME,
 	type BackdropDestination,
 	MAX_BACKDROP_BYTES,
+	type VisibilityProposal,
 	saveBackdrop,
 	useBackdrops,
 	validateBackdropFile,
+	visibilityChanges,
 } from "@shared/store/backdrops";
 import { themes } from "@shared/themes";
 import { useSavedAppearance } from "@shared/themes/use-resolved-appearance";
@@ -58,17 +60,20 @@ const backgrounds = {
 type Media = Extract<BackdropSource, { kind: "media" }>;
 type Draft = {
 	choice: keyof typeof backgrounds;
+	themeOpacity?: number;
 	opacity: number;
 	json: string;
 	media?: Media;
 	file?: Blob;
 	tile: boolean;
 };
-export type BackdropProposal = {
-	file: Blob;
-	target: BackdropDestination;
-	opacity: number;
-};
+export type BackdropProposal =
+	| VisibilityProposal
+	| {
+			file: Blob;
+			target: BackdropDestination;
+			opacity: number;
+	  };
 
 function draftOf(current?: Backdrop): Draft {
 	const source = current?.source;
@@ -86,7 +91,11 @@ function draftOf(current?: Backdrop): Draft {
 				: source?.kind === "none"
 					? "off"
 					: "theme",
-		opacity: current?.opacity ?? 20,
+		opacity:
+			source && source.kind !== "theme" && source.kind !== "none"
+				? (current?.opacity ?? 20)
+				: 20,
+		themeOpacity: source?.kind === "theme" ? current?.opacity : undefined,
 		json: JSON.stringify(
 			custom
 				? effect
@@ -296,10 +305,12 @@ function Sample({
 /** Settings and a conversational proposal share the same explicit commit
  * boundary. Opening, inspecting and cancelling never persist a draft. */
 export function BackdropDialog({
-	initial,
+	initial: request,
+	initialTarget = "newChat",
 	onClose,
 }: {
 	initial?: BackdropProposal;
+	initialTarget?: BackdropTarget;
 	onClose: (applied: boolean) => void;
 }) {
 	const locale = useI18nLocale();
@@ -307,16 +318,16 @@ export function BackdropDialog({
 	// the lightbox. Radix has no DialogTrigger in this conditional mount.
 	const [opener] = useState(() => document.activeElement);
 	const saved = useBackdrops();
+	const { appearance, savedBase, resolved } = useSavedAppearance();
+	const theme = savedBase ?? appearance.themeName;
+	const visibility = request && "mode" in request ? request : undefined;
+	const initial = request && "file" in request ? request : undefined;
+	const changes = visibility && visibilityChanges(saved, theme, visibility);
 	const [target, setTarget] = useState<BackdropTarget>(
-		initial?.target === "both" ? "newChat" : (initial?.target ?? "newChat"),
+		initial?.target === "both" ? "newChat" : (initial?.target ?? initialTarget),
 	);
-	const [both, setBoth] = useState(
-		// Persisted settings are normalized by parseBackdrops. Keep shared
-		// assignments linked on a later edit, unless the user splits them.
-		initial
-			? initial.target === "both"
-			: JSON.stringify(saved.newChat) === JSON.stringify(saved.chat),
-	);
+	// Unassigned screens inherit different calibrated levels, never an implicit link.
+	const [both, setBoth] = useState(initial?.target === "both");
 	const [draft, setDraft] = useState<Draft>(() =>
 		initial
 			? {
@@ -327,7 +338,7 @@ export function BackdropDialog({
 				}
 			: draftOf(saved[target]),
 	);
-	const [edited, setEdited] = useState(Boolean(initial));
+
 	const [saving, setSaving] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const upload = useUpload(draft.file);
@@ -338,10 +349,12 @@ export function BackdropDialog({
 	const tileId = useId();
 	const patch = (changes: Partial<Draft>) => {
 		setDraft((old) => ({ ...old, ...changes }));
-		setEdited(true);
 		setFailed(false);
 	};
-	const { choice, opacity } = draft;
+	const { choice } = draft;
+	const preset = resolveBackdrop({}, target, theme);
+	const opacity =
+		choice === "theme" ? (draft.themeOpacity ?? preset.opacity) : draft.opacity;
 	const selected = upload && "blob" in upload ? upload : undefined;
 	const media: Media | undefined = draft.file
 		? selected && { kind: "media", id: "draft", type: selected.type }
@@ -349,7 +362,9 @@ export function BackdropDialog({
 	const effect = choice === "custom" ? parseRecipe(draft.json) : null;
 	const source: BackdropSource | null =
 		choice === "theme"
-			? null
+			? draft.themeOpacity === undefined
+				? null
+				: { kind: "theme" }
 			: choice === "media"
 				? media
 					? {
@@ -364,18 +379,21 @@ export function BackdropDialog({
 						: { kind: "effect", effect: { type: choice } };
 	const backdrop = source && { source, opacity };
 	const valid = choice === "theme" || Boolean(backdrop);
-	const percent = new Intl.NumberFormat(locale, { style: "percent" }).format(
-		opacity / 100,
-	);
+	const formatter = new Intl.NumberFormat(locale, { style: "percent" });
+	const format = (level: number) => formatter.format(level / 100);
+	const percent = format(opacity);
 	const apply = async () => {
 		if (saving || !valid) return;
 		setSaving(true);
 		try {
-			await saveBackdrop(
-				target !== "sidebar" && both ? "both" : target,
-				backdrop,
-				choice === "media" ? selected?.blob : undefined,
-			);
+			if (visibility && changes)
+				await saveBackdrop(visibility.target, { changes });
+			else
+				await saveBackdrop(
+					target !== "sidebar" && both ? "both" : target,
+					backdrop,
+					choice === "media" ? selected?.blob : undefined,
+				);
 			onClose(true);
 		} catch {
 			setFailed(true);
@@ -415,179 +433,247 @@ export function BackdropDialog({
 						disabled={saving}
 						className={cn("flex min-w-0 flex-col gap-3")}
 					>
-						<div className={cn("grid grid-cols-2 gap-3")}>
-							<Choice
-								label={t("ui.backdrops.target")}
-								value={target}
-								options={Object.fromEntries(
-									Object.entries(targets).map(([key, label]) => [
-										key,
-										t(label),
-									]),
-								)}
-								onChange={(value) => {
-									const next = value as BackdropTarget;
-									setTarget(next);
-									if (!edited) setDraft(draftOf(saved[next]));
-									setFailed(false);
-								}}
-							/>
-							<Choice
-								label={t("ui.backdrops.source")}
-								value={choice}
-								options={Object.fromEntries(
-									Object.entries(backgrounds).map(([key, label]) => [
-										key,
-										t(label),
-									]),
-								)}
-								onChange={(value) =>
-									patch({ choice: value as Draft["choice"] })
-								}
-							/>
-						</div>
-						{target !== "sidebar" && (
-							<div className={cn("flex items-center gap-2")}>
-								<Checkbox
-									id={bothId}
-									hitArea="comfortable"
-									className={cn("-my-1.5 pointer-coarse:-my-3")}
-									checked={both}
-									onCheckedChange={(value) => setBoth(value === true)}
-								/>
-								<Label htmlFor={bothId}>{t("ui.backdrops.both")}</Label>
+						{changes ? (
+							<div className={cn("flex flex-col gap-3")}>
+								{changes.map(({ target: key, from, to, value }) => {
+									return (
+										<div key={key} className={cn("flex flex-col gap-2")}>
+											<div
+												className={cn(
+													"flex items-center justify-between gap-2 text-body-sm",
+												)}
+											>
+												<span>
+													{t(targets[key])} ·{" "}
+													{value
+														? t("ui.backdrops.visibility")
+														: t("ui.backdrops.theme")}
+												</span>
+												<span className={cn("tabular-nums")} dir="ltr">
+													{format(
+														from.source.kind === "none" ? 0 : from.opacity,
+													)}{" "}
+													→ {format(to.source.kind === "none" ? 0 : to.opacity)}
+												</span>
+											</div>
+											<Sample
+												mode={resolved.palette.mode}
+												target={key}
+												backdrop={value}
+											/>
+										</div>
+									);
+								})}
 							</div>
-						)}
-						{choice === "media" && (
+						) : (
 							<>
-								<div className={cn("flex flex-wrap items-center gap-2")}>
-									<input
-										type="file"
-										hidden
-										ref={file}
-										accept={BACKDROP_MIME.join(",")}
-										onChange={(event) => {
-											const input = event.currentTarget;
-											if (input.files?.[0]) patch({ file: input.files[0] });
-											input.value = "";
+								<div className={cn("grid grid-cols-2 gap-3")}>
+									<Choice
+										label={t("ui.backdrops.target")}
+										value={target}
+										options={Object.fromEntries(
+											Object.entries(targets).map(([key, label]) => [
+												key,
+												t(label),
+											]),
+										)}
+										onChange={(value) => {
+											const next = value as BackdropTarget;
+											setTarget(next);
+											if (!initial) {
+												setDraft(draftOf(saved[next]));
+												setBoth(false);
+											}
+											setFailed(false);
 										}}
 									/>
-									<Button
-										type="button"
-										variant="secondary"
-										onClick={() => file.current?.click()}
-									>
-										<FileImage aria-hidden="true" />
-										{t("ui.backdrops.choose")}
-									</Button>
-									<span
-										className={cn("min-w-48 flex-1 text-meta text-ink-muted")}
-									>
-										{t("ui.backdrops.formats")}
-									</span>
+									<Choice
+										label={t("ui.backdrops.source")}
+										value={choice}
+										options={Object.fromEntries(
+											Object.entries(backgrounds).map(([key, label]) => [
+												key,
+												t(label),
+											]),
+										)}
+										onChange={(value) =>
+											patch({ choice: value as Draft["choice"] })
+										}
+									/>
 								</div>
-								{upload && "failed" in upload && (
-									<p role="alert" className={cn("text-meta text-danger")}>
-										{t("ui.backdrops.invalid_file")}
-									</p>
-								)}
-								{media?.type === "image" && (
+								{target !== "sidebar" && (
 									<div className={cn("flex items-center gap-2")}>
 										<Checkbox
-											id={tileId}
+											id={bothId}
 											hitArea="comfortable"
 											className={cn("-my-1.5 pointer-coarse:-my-3")}
-											checked={draft.tile}
-											onCheckedChange={(value) =>
-												patch({ tile: value === true })
-											}
+											checked={both}
+											onCheckedChange={(value) => setBoth(value === true)}
 										/>
-										<Label htmlFor={tileId}>{t("ui.backdrops.tile")}</Label>
+										<Label htmlFor={bothId}>{t("ui.backdrops.both")}</Label>
 									</div>
 								)}
+								{choice === "media" && (
+									<>
+										<div className={cn("flex flex-wrap items-center gap-2")}>
+											<input
+												type="file"
+												hidden
+												ref={file}
+												accept={BACKDROP_MIME.join(",")}
+												onChange={(event) => {
+													const input = event.currentTarget;
+													if (input.files?.[0]) patch({ file: input.files[0] });
+													input.value = "";
+												}}
+											/>
+											<Button
+												type="button"
+												variant="secondary"
+												onClick={() => file.current?.click()}
+											>
+												<FileImage aria-hidden="true" />
+												{t("ui.backdrops.choose")}
+											</Button>
+											<span
+												className={cn(
+													"min-w-48 flex-1 text-meta text-ink-muted",
+												)}
+											>
+												{t("ui.backdrops.formats")}
+											</span>
+										</div>
+										{upload && "failed" in upload && (
+											<p role="alert" className={cn("text-meta text-danger")}>
+												{t("ui.backdrops.invalid_file")}
+											</p>
+										)}
+										{media?.type === "image" && (
+											<div className={cn("flex items-center gap-2")}>
+												<Checkbox
+													id={tileId}
+													hitArea="comfortable"
+													className={cn("-my-1.5 pointer-coarse:-my-3")}
+													checked={draft.tile}
+													onCheckedChange={(value) =>
+														patch({ tile: value === true })
+													}
+												/>
+												<Label htmlFor={tileId}>{t("ui.backdrops.tile")}</Label>
+											</div>
+										)}
+									</>
+								)}
+								{choice === "custom" && (
+									<div className={cn("flex flex-col gap-1")}>
+										<Label htmlFor={recipeId}>{t("ui.backdrops.schema")}</Label>
+										<Textarea
+											id={recipeId}
+											dir="ltr"
+											spellCheck={false}
+											maxLength={2048}
+											rows={5}
+											value={draft.json}
+											className={cn(
+												"font-mono text-mono-sm",
+												USER_CONTENT_CLASS,
+											)}
+											onChange={(event) => patch({ json: event.target.value })}
+											aria-invalid={!effect}
+											aria-describedby={`${recipeId}-hint`}
+										/>
+										<p
+											id={`${recipeId}-hint`}
+											className={cn("text-meta text-ink-muted")}
+										>
+											{t("ui.backdrops.schema_hint")}
+										</p>
+										{!effect && (
+											<p role="alert" className={cn("text-meta text-danger")}>
+												{t("ui.backdrops.invalid_schema")}
+											</p>
+										)}
+									</div>
+								)}
+								{choice !== "off" &&
+									(choice !== "theme" ||
+										preset.source.kind !== "none" ||
+										draft.themeOpacity !== undefined) && (
+										<div className={cn("flex flex-col gap-1")}>
+											<div className={cn("flex items-center gap-3")}>
+												<Label htmlFor={sliderId}>
+													{t("ui.backdrops.visibility")}
+												</Label>
+												<input
+													type="range"
+													id={sliderId}
+													min={0}
+													max={100}
+													value={opacity}
+													className={cn(
+														"h-6 min-w-0 flex-1 cursor-pointer accent-accent",
+													)}
+													aria-valuetext={percent}
+													onChange={(event) =>
+														patch(
+															choice === "theme"
+																? {
+																		themeOpacity:
+																			event.currentTarget.valueAsNumber,
+																	}
+																: {
+																		opacity: event.currentTarget.valueAsNumber,
+																	},
+														)
+													}
+												/>
+												<span
+													className={cn(
+														"w-14 text-end text-ink-muted text-meta tabular-nums",
+													)}
+												>
+													{percent}
+												</span>
+												<Button
+													type="button"
+													variant="ghost"
+													size="sm"
+													onClick={() =>
+														patch({ choice: "theme", themeOpacity: undefined })
+													}
+												>
+													{t("ui.settings.appearance.contrast.reset")}
+												</Button>
+											</div>
+											<p className={cn("text-meta text-ink-muted")}>
+												{t("ui.backdrops.readability")}
+											</p>
+										</div>
+									)}
+								<fieldset className={cn("min-w-0")}>
+									<legend
+										className={cn("mb-1 font-medium text-body-sm text-ink")}
+									>
+										{t("ui.backdrops.preview")}
+									</legend>
+									<div className={cn("grid grid-cols-2 gap-3")}>
+										{(["light", "dark"] as const).map((mode) => (
+											<Sample
+												key={mode}
+												mode={mode}
+												target={target}
+												backdrop={
+													valid
+														? backdrop
+														: { source: { kind: "none" }, opacity: 0 }
+												}
+												url={choice === "media" ? selected?.url : undefined}
+											/>
+										))}
+									</div>
+								</fieldset>
 							</>
 						)}
-						{choice === "custom" && (
-							<div className={cn("flex flex-col gap-1")}>
-								<Label htmlFor={recipeId}>{t("ui.backdrops.schema")}</Label>
-								<Textarea
-									id={recipeId}
-									dir="ltr"
-									spellCheck={false}
-									maxLength={2048}
-									rows={5}
-									value={draft.json}
-									className={cn("font-mono text-mono-sm", USER_CONTENT_CLASS)}
-									onChange={(event) => patch({ json: event.target.value })}
-									aria-invalid={!effect}
-									aria-describedby={`${recipeId}-hint`}
-								/>
-								<p
-									id={`${recipeId}-hint`}
-									className={cn("text-meta text-ink-muted")}
-								>
-									{t("ui.backdrops.schema_hint")}
-								</p>
-								{!effect && (
-									<p role="alert" className={cn("text-meta text-danger")}>
-										{t("ui.backdrops.invalid_schema")}
-									</p>
-								)}
-							</div>
-						)}
-						{choice !== "off" && choice !== "theme" && (
-							<div className={cn("flex flex-col gap-1")}>
-								<div className={cn("flex items-center gap-3")}>
-									<Label htmlFor={sliderId}>
-										{t("ui.backdrops.visibility")}
-									</Label>
-									<input
-										type="range"
-										id={sliderId}
-										min={0}
-										max={100}
-										value={opacity}
-										className={cn(
-											"h-6 min-w-0 flex-1 cursor-pointer accent-accent",
-										)}
-										aria-valuetext={percent}
-										onChange={(event) =>
-											patch({ opacity: event.currentTarget.valueAsNumber })
-										}
-									/>
-									<span
-										className={cn(
-											"w-14 text-end text-ink-muted text-meta tabular-nums",
-										)}
-									>
-										{percent}
-									</span>
-								</div>
-								<p className={cn("text-meta text-ink-muted")}>
-									{t("ui.backdrops.readability")}
-								</p>
-							</div>
-						)}
-						<fieldset className={cn("min-w-0")}>
-							<legend className={cn("mb-1 font-medium text-body-sm text-ink")}>
-								{t("ui.backdrops.preview")}
-							</legend>
-							<div className={cn("grid grid-cols-2 gap-3")}>
-								{(["light", "dark"] as const).map((mode) => (
-									<Sample
-										key={mode}
-										mode={mode}
-										target={target}
-										backdrop={
-											valid
-												? backdrop
-												: { source: { kind: "none" }, opacity: 0 }
-										}
-										url={choice === "media" ? selected?.url : undefined}
-									/>
-								))}
-							</div>
-						</fieldset>
 					</fieldset>
 				</div>
 				{failed && (

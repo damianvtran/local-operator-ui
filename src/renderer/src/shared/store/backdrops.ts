@@ -4,6 +4,7 @@ import {
 	type BackdropTarget,
 	type Backdrops,
 	parseBackdrops,
+	resolveBackdrop,
 } from "../../../../shared/backdrops";
 
 /**
@@ -153,6 +154,44 @@ export const useBackdrops = () =>
 	useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
 export type BackdropDestination = BackdropTarget | "both";
+export type VisibilityProposal = {
+	mode: "visibility";
+	target: BackdropDestination;
+} & ({ opacity: number } | { delta: number } | { reset: true });
+
+// A relative change is per surface. A theme assignment must remain a theme
+// reference, not the internal scene that happens to be visible right now.
+export function visibilityChanges(
+	current: Backdrops,
+	theme: string,
+	proposal: VisibilityProposal,
+) {
+	const targets: BackdropTarget[] =
+		proposal.target === "both" ? ["newChat", "chat"] : [proposal.target];
+	return targets.map((target) => {
+		const previous = current[target];
+		const from = resolveBackdrop(current, target, theme);
+		const value: Backdrop | null =
+			"reset" in proposal
+				? null
+				: {
+						source: previous?.source ?? { kind: "theme" },
+						opacity:
+							"opacity" in proposal
+								? proposal.opacity
+								: Math.min(100, Math.max(0, from.opacity + proposal.delta)),
+					};
+		return {
+			target,
+			previous,
+			from,
+			value,
+			to: resolveBackdrop(value ? { [target]: value } : {}, target, theme),
+		};
+	});
+}
+
+type ReviewedVisibility = { changes: ReturnType<typeof visibilityChanges> };
 const mediaIds = (settings: Backdrops) =>
 	new Set(
 		Object.values(settings).flatMap(({ source }) =>
@@ -164,13 +203,24 @@ const mediaIds = (settings: Backdrops) =>
 export function updateBackdrops(
 	current: Backdrops,
 	target: BackdropDestination,
-	value: Backdrop | null,
+	value: Backdrop | ReviewedVisibility | null,
 ) {
 	const next = { ...current };
 	const targets: BackdropTarget[] =
 		target === "both" ? ["newChat", "chat"] : [target];
 	for (const key of targets) {
-		if (value) next[key] = value;
+		let entry: Backdrop | null;
+		if (value && "changes" in value) {
+			const change = value.changes.find((item) => item.target === key);
+			// Never apply a reviewed delta to a replacement made by another window.
+			if (
+				!change ||
+				JSON.stringify(change.previous) !== JSON.stringify(current[key])
+			)
+				throw new Error("background changed");
+			entry = change.value;
+		} else entry = value;
+		if (entry) next[key] = entry;
 		else delete next[key];
 	}
 	const checked = parseBackdrops(next);
@@ -186,13 +236,18 @@ export function updateBackdrops(
  * opaque id when editing visibility or tiling, even if the original moved. */
 export async function saveBackdrop(
 	target: BackdropDestination,
-	backdrop: Backdrop | null,
+	backdrop: Backdrop | ReviewedVisibility | null,
 	file?: Blob,
 ): Promise<void> {
 	let value = backdrop;
 	let media: Blob | undefined;
 	if (file) {
-		if (backdrop?.source.kind !== "media" || file.size > MAX_BACKDROP_BYTES)
+		if (
+			!backdrop ||
+			!("source" in backdrop) ||
+			backdrop.source.kind !== "media" ||
+			file.size > MAX_BACKDROP_BYTES
+		)
 			throw new Error("invalid upload");
 		// Detach native File references before storage. Keep neither a path nor a filename.
 		media = new Blob([await file.arrayBuffer()], { type: file.type });
@@ -216,7 +271,7 @@ export async function saveBackdrop(
 				try {
 					const current = parseBackdrops(request.result) ?? {};
 					const { settings, removed } = updateBackdrops(current, target, value);
-					if (value?.source.kind === "media") {
+					if (value && "source" in value && value.source.kind === "media") {
 						if (media) store.put(media, assetKey(value.source.id));
 						else if (!mediaIds(current).has(value.source.id))
 							throw new Error("missing media");

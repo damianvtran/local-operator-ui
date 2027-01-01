@@ -4,6 +4,7 @@ import { build } from "esbuild";
 
 const INVALID_HEADER = /signature/;
 const UNSUPPORTED = /unsupported/;
+const CHANGED = /background changed/;
 const bundle = await build({
 	entryPoints: ["./src/renderer/src/shared/store/backdrops.ts"],
 	bundle: true,
@@ -13,6 +14,7 @@ const bundle = await build({
 });
 const {
 	updateBackdrops,
+	visibilityChanges,
 	checkBackdropHeader,
 	validateBackdropFile,
 	MAX_BACKDROP_BYTES,
@@ -58,6 +60,52 @@ test("Both changes only the two chat screens; changing visibility or splitting k
 		settings: {},
 		removed: ["pattern"],
 	});
+});
+
+test("reviewed visibility preserves each source, calibrates per target, and rejects stale edits", () => {
+	const preview = (settings, change) =>
+		visibilityChanges(settings, "tron", {
+			mode: "visibility",
+			target: "both",
+			...change,
+		});
+	const current = { sidebar: scene, newChat: texture };
+	const changes = preview(current, { delta: -20 });
+	assert.deepEqual(
+		changes.map((item) => item.to.opacity),
+		[10, 0],
+	);
+	const updated = updateBackdrops(current, "both", { changes });
+	assert.deepEqual(updated.settings.newChat, { ...texture, opacity: 10 });
+	assert.deepEqual(updated.settings.chat, {
+		source: { kind: "theme" },
+		opacity: 0,
+	});
+	assert.deepEqual(updated.removed, []);
+	assert.throws(
+		() => updateBackdrops({ ...current, newChat: scene }, "both", { changes }),
+		CHANGED,
+	);
+	assert.deepEqual(
+		preview({}, { delta: 40 }).map((item) => item.to.opacity),
+		[100, 57],
+	);
+	const custom = {
+		source: { kind: "effect", effect: { type: "stars", speed: 0.3 } },
+		opacity: 25,
+	};
+	const off = preview({ chat: custom }, { opacity: 0 });
+	assert.equal(off[1].value.source, custom.source);
+	assert.equal(off[1].to.opacity, 0);
+	const reset = preview(updated.settings, { reset: true });
+	assert.deepEqual(
+		reset.map((item) => item.to.opacity),
+		[76, 17],
+	);
+	assert.deepEqual(
+		updateBackdrops(updated.settings, "both", { changes: reset }),
+		{ settings: { sidebar: scene }, removed: ["pattern"] },
+	);
 });
 
 test("Saved settings cannot carry URLs or out-of-range media intensity", () => {

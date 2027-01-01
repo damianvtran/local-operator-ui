@@ -3,7 +3,7 @@ import { cn } from "@shared/lib/utils";
 import { windowAttention } from "@shared/lib/window-attention";
 import { useBackdropURL, useBackdrops } from "@shared/store/backdrops";
 import { useSavedAppearance } from "@shared/themes/use-resolved-appearance";
-import { type ReactNode, memo, useEffect, useRef } from "react";
+import { type ReactNode, memo, useEffect, useRef, useState } from "react";
 import {
 	type BackdropTarget,
 	type ResolvedBackdrop,
@@ -139,13 +139,22 @@ export function BackdropLayer({
 	backdrop,
 	mediaUrl,
 	transition = false,
-}: { backdrop: ResolvedBackdrop; mediaUrl?: string; transition?: boolean }) {
+	fadingOut = false,
+}: {
+	backdrop: ResolvedBackdrop;
+	mediaUrl?: string;
+	transition?: boolean;
+	fadingOut?: boolean;
+}) {
 	const { source, opacity } = backdrop;
-	const saved = useBackdropURL(
-		!mediaUrl && source.kind === "media" ? source.id : undefined,
-	);
 	const still = useMediaQuery("(prefers-reduced-motion: reduce)");
 	const forced = useMediaQuery("(forced-colors: active)");
+	// A hidden background must not read a local video or allocate a blob URL.
+	const saved = useBackdropURL(
+		!forced && opacity > 0 && !mediaUrl && source.kind === "media"
+			? source.id
+			: undefined,
+	);
 	const url = mediaUrl ?? saved;
 	if (
 		forced ||
@@ -192,7 +201,7 @@ export function BackdropLayer({
 				transition &&
 					"motion-safe:transition-opacity motion-safe:duration-1000 motion-safe:ease-in-out",
 			)}
-			style={{ opacity: opacity / 100 }}
+			style={{ opacity: fadingOut ? 0 : opacity / 100 }}
 		>
 			{content}
 		</div>
@@ -209,6 +218,53 @@ export const WorkspaceBackdrop = memo(function WorkspaceBackdrop({
 		target,
 		savedBase ?? appearance.themeName,
 	);
-	if (backdrop.source.kind === "none") return null;
-	return <BackdropLayer backdrop={backdrop} transition />;
+	// On first send keep the outgoing layer through its opacity transition,
+	// including when active chats are solid. Settings edits (Off in particular)
+	// are immediate. Equal sources retain one canvas and its running clock.
+	const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+	const [last, setLast] = useState({ target, backdrop });
+	const [outgoing, setOutgoing] = useState<ResolvedBackdrop>();
+	if (
+		last.target !== target ||
+		last.backdrop.source !== backdrop.source ||
+		last.backdrop.opacity !== backdrop.opacity
+	) {
+		const fade =
+			!reduced &&
+			last.target === "newChat" &&
+			target === "chat" &&
+			last.backdrop.opacity > 0 &&
+			last.backdrop.source.kind !== "none" &&
+			(!backdrop.opacity ||
+				JSON.stringify(last.backdrop.source) !==
+					JSON.stringify(backdrop.source));
+		setLast({ target, backdrop });
+		setOutgoing(fade ? last.backdrop : undefined);
+	}
+	useEffect(() => {
+		if (!outgoing) return;
+		const timeout = setTimeout(() => setOutgoing(undefined), 1000);
+		return () => clearTimeout(timeout);
+	}, [outgoing]);
+	if (!outgoing && (backdrop.source.kind === "none" || !backdrop.opacity))
+		return null;
+	return (
+		<>
+			{outgoing && !reduced && (
+				<BackdropLayer
+					key={JSON.stringify(outgoing.source)}
+					backdrop={outgoing}
+					transition
+					fadingOut
+				/>
+			)}
+			{backdrop.opacity > 0 && backdrop.source.kind !== "none" && (
+				<BackdropLayer
+					key={JSON.stringify(backdrop.source)}
+					backdrop={backdrop}
+					transition
+				/>
+			)}
+		</>
+	);
 });
