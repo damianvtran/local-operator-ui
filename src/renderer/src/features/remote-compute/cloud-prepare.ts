@@ -9,7 +9,7 @@ import {
 	cloudPrepareTarget,
 	cloudPrepareText,
 } from "../../../../shared/desktop-contract";
-import { desktopRequest } from "../../shared/api/local-operator/desktop-api";
+import { desktopResult } from "../../shared/api/local-operator/desktop-api";
 import {
 	hasPreStoreSendClaim,
 	useCanonicalSessionsStore,
@@ -29,7 +29,7 @@ export type Offer = {
 // A dispatched purchase outlives the dialog. Never persist either proof, or
 // turn a lost receipt back into an ordinary first Send after a reload.
 export type CloudPreparation =
-	| { phase: "lost" }
+	| { phase: "lost"; accountId: string }
 	| (Offer &
 			(
 				| { phase: "reserving" | "reserve_unknown" | "stale" }
@@ -86,10 +86,12 @@ export function prepareTarget(key: string) {
 	);
 }
 
+function prepareRequest(request: Parameters<typeof desktopResult>[0]) {
+	return desktopResult(request, { rawResponse: true }).catch(() => null);
+}
+
 export async function supportsPreparation() {
-	const res = await desktopRequest({ op: "cloud_prepare.version" }).catch(
-		() => null,
-	);
+	const res = await prepareRequest({ op: "cloud_prepare.version" });
 	return (
 		res?.status === 200 &&
 		z
@@ -109,10 +111,10 @@ export async function quotePreparation(key: string): Promise<Offer | null> {
 		state.activeDraftKey !== key
 	)
 		return null;
-	const res = await desktopRequest({
+	const res = await prepareRequest({
 		op: "cloud_prepare.quote",
 		...target,
-	}).catch(() => null);
+	});
 	const quote =
 		res?.status === 200 && cloudPrepareQuote.safeParse(res.body).data;
 	if (!quote || !sameTarget(quote, target)) return null;
@@ -175,11 +177,11 @@ export async function reservePreparation(offer: Offer) {
 	const attempt: CloudPreparation = { ...offer, phase: "reserving" };
 	st.updateDraft(key, { cloudPreparation: attempt });
 	if (!ownsAttempt(attempt)) return;
-	const res = await desktopRequest({
+	const res = await prepareRequest({
 		op: "cloud_prepare.reserve",
 		quote,
 		confirmed: true,
-	}).catch(() => null);
+	});
 	if (!ownsAttempt(attempt)) return;
 	const draft =
 		res?.status === 202 && cloudPrepareDraft.safeParse(res.body).data;
@@ -214,6 +216,16 @@ const accepted = z
 	})
 	.strict();
 
+// A possibly accepted prompt is not a new Send. Even after the machine
+// stopped we can reconcile *only* the identical operation, never wake it.
+export function canSendPreparedText(paid: CloudPreparation, text: string) {
+	return (
+		(paid.phase === "prepared" ||
+			(paid.phase === "send_unknown" && paid.text === text)) &&
+		cloudPrepareText.safeParse(text).success
+	);
+}
+
 // Don't wait for running: the server queues the first prompt during startup.
 // Lock its bytes before crossing IPC, including when an ACK never arrives.
 export async function sendPreparedPrompt(paid: CloudPreparation, text: string) {
@@ -225,18 +237,17 @@ export async function sendPreparedPrompt(paid: CloudPreparation, text: string) {
 		!ownsAttempt(paid) ||
 		!target ||
 		!sameTarget(target, draft) ||
-		!cloudPrepareText.safeParse(text).success ||
-		(paid.phase === "send_unknown" && paid.text !== text)
+		!canSendPreparedText(paid, text)
 	)
 		return null;
 	const attempt: CloudPreparation = { ...paid, phase: "sending", text };
 	st.updateDraft(key, { cloudPreparation: attempt });
 	if (!ownsAttempt(attempt)) return null;
-	const res = await desktopRequest({
+	const res = await prepareRequest({
 		op: "cloud_prepare.send",
 		draft,
 		text,
-	}).catch(() => null);
+	});
 	if (!ownsAttempt(attempt)) return null;
 	const ack = res?.status === 200 && accepted.safeParse(res.body).data;
 	if (ack && ack.session_id === draft.session_id) return ack;

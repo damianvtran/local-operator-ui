@@ -6263,6 +6263,7 @@ function SessionPanel({
 						<>
 							<ChatDeviceNotice sessionId={sessionId ?? undefined} />
 							<CloudSessionShelf
+								onComposerFocus={focusAfterPick}
 								sessionId={sessionId ?? undefined}
 								draftKey={draftKey ?? undefined}
 								onRetryDraft={(retryText, retryAttachments) => {

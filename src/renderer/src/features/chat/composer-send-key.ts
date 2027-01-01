@@ -131,6 +131,21 @@ export type ComposerKeyEvent = {
 	keyCode?: number;
 };
 
+// Focus can move from a dialog button (including Cancel) into an ordinary
+// editor while Enter is held. Consume that repeat, not the next deliberate
+// press. Leave IME commits and Shift+Enter newlines to the text field.
+export function isRepeatedSendPress(
+	event: ComposerKeyEvent & { repeat: boolean },
+) {
+	return (
+		event.repeat &&
+		event.key === "Enter" &&
+		!event.shiftKey &&
+		!event.isComposing &&
+		event.keyCode !== 229
+	);
+}
+
 /**
  * A send key press, as the composer acts on it: the press sends, and
  * `delivery` is the mode the press selects — `null` when the press is plain

@@ -91,7 +91,11 @@ import {
 	registerComposerQuoteInserter,
 } from "@features/chat/composer-field";
 import type { DeliveryMode as ComposerDeliveryMode } from "@features/chat/composer-send-key";
-import { sendChordBindings, sendKeyOf } from "@features/chat/composer-send-key";
+import {
+	isRepeatedSendPress,
+	sendChordBindings,
+	sendKeyOf,
+} from "@features/chat/composer-send-key";
 import {
 	type SendRecordingPhase,
 	dictatedSendCheck,
@@ -141,6 +145,7 @@ import {
 } from "@features/chat/utils/attachment-encode";
 import { CONFIG_QUERY_KEY } from "@features/providers/use-provider-status";
 import { cloudImagesDisabledReason } from "@features/remote-compute/cloud-compute-model";
+import { canSendPreparedText } from "@features/remote-compute/cloud-prepare";
 import { CloudWorkspaceMenu } from "@features/remote-compute/cloud-workspace-menu";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import {
@@ -277,7 +282,6 @@ import type {
 	ReactNode,
 } from "react";
 import { v4 as uuidv4 } from "uuid";
-import { cloudPrepareText } from "../../../../../shared/desktop-contract";
 import type {
 	CanonicalFrontendState,
 	CanonicalModel,
@@ -2804,7 +2808,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const { canUseRadientSpeech, speechBlock } = recordingProbe;
 		const canEnableRecordingFeature =
-			chatDictation?.available ?? canUseRadientSpeech;
+			!paidDraft && (chatDictation?.available ?? canUseRadientSpeech);
 
 		/*
 		 * ONE MICROPHONE, TWO INPUT MODES (design spec `voice-composer/SPEC.md` §3).
@@ -3736,7 +3740,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							replies.length ||
 							attachments.length ||
 							unbackedMarkers(message, []).length ||
-							!cloudPrepareText.safeParse(message).success)
+							!canSendPreparedText(paidDraft, message))
 					) {
 						onSlashNote?.(t("ui.chat.cloud_prepare.text"));
 						return false;
@@ -7067,9 +7071,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		// biome-ignore lint/correctness/useExhaustiveDependencies: `textareaRef.current` is read at event time, not at render time - the caret position only has meaning for the keypress being handled, so listing the ref's current value as a dependency would rebuild this handler on every caret move while still reading the same live node.
 		const handleComposerKeyDown = useCallback(
 			(event: KeyboardEvent<HTMLTextAreaElement>) => {
-				// Confirming a paid draft returns focus here. A held confirmation
-				// key is not another user gesture to send the unfinished prompt.
-				if (paidDraft && event.repeat && event.key === "Enter") {
+				if (isRepeatedSendPress(event.nativeEvent)) {
 					event.preventDefault();
 					return;
 				}
@@ -7475,6 +7477,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					},
 					sendChordBindings(useUiPreferencesStore.getState().shortcutBindings),
 				);
+				if (
+					sendKey &&
+					paidDraft &&
+					!canSendPreparedText(paidDraft, newMessage)
+				) {
+					event.preventDefault();
+					return;
+				}
 				if (sendRefused && sendKey) {
 					/*
 					 * NOTHING CAN ANSWER, so Enter does not send. The button was already
@@ -11458,7 +11468,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const micControlShown =
 			isPreparing ||
-			(!inlineSpeechBlocked &&
+			(!paidDraft &&
+				!inlineSpeechBlocked &&
 				!isRecording &&
 				!isTranscribing &&
 				!(isLoading && currentJobId));
@@ -11501,9 +11512,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			imagesCount: cloudImageCount,
 		});
 		const paidSendBlocked =
-			paidDraft &&
-			paidDraft.phase !== "prepared" &&
-			(paidDraft.phase !== "send_unknown" || paidDraft.text !== newMessage);
+			paidDraft && !canSendPreparedText(paidDraft, newMessage);
 		const slotBBase = slotBRole({
 			dictation: dictationPhase,
 			alive: Boolean(canonicalStop?.active),

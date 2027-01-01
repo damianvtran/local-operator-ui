@@ -68,7 +68,8 @@ export const CloudSessionShelf: FC<{
 	draftKey?: string;
 	/** Re-runs a failed unborn draft's retained payload from the still-editable composer. */
 	onRetryDraft?: (text: string, attachments: string[]) => void;
-}> = ({ sessionId, draftKey, onRetryDraft }) => {
+	onComposerFocus?: () => void;
+}> = ({ sessionId, draftKey, onRetryDraft, onComposerFocus }) => {
 	const navigate = useNavigate();
 	const locale = useI18nLocale();
 
@@ -358,7 +359,10 @@ export const CloudSessionShelf: FC<{
 	return (
 		<div data-cloud-session-shelf="" className="flex flex-col gap-2 px-3 pb-2">
 			{draftMode && draft?.cloudPreparation ? (
-				<CloudPrepareStatus paid={draft.cloudPreparation} />
+				<CloudPrepareStatus
+					paid={draft.cloudPreparation}
+					returnFocus={onComposerFocus}
+				/>
 			) : draftMode ? (
 				<output
 					data-cloud-draft-rate=""

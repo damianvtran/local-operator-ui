@@ -65,6 +65,7 @@ const bundle = await build({
 				busyDefaultFromSettings,
 				mustRefuseBusyDelivery,
 				resolveBusyDelivery,
+				isRepeatedSendPress,
 				sendKeyOf,
 				sendChordBindings,
 				NO_SEND_CHORDS,
@@ -174,6 +175,7 @@ const {
 	busyDefaultFromSettings,
 	mustRefuseBusyDelivery,
 	resolveBusyDelivery,
+	isRepeatedSendPress,
 	sendKeyOf,
 	sendChordBindings,
 	NO_SEND_CHORDS,
@@ -199,6 +201,26 @@ const KEY = (partial) => ({
 /* ------------------------------------------------------------------ *
  * T5 — the predicate with chord bindings (D10, D8)
  * ------------------------------------------------------------------ */
+
+test("a held dialog key returning to an ordinary draft is not a new Send", () => {
+	for (const mods of [
+		{},
+		{ ctrlKey: true },
+		{ metaKey: true },
+		{ altKey: true },
+	]) {
+		assert.equal(isRepeatedSendPress(KEY({ ...mods, repeat: true })), true);
+		assert.equal(isRepeatedSendPress(KEY({ ...mods, repeat: false })), false);
+		assert.ok(sendKeyOf(KEY(mods), NO_SEND_CHORDS));
+	}
+	for (const text of [
+		{ key: "a" },
+		{ shiftKey: true },
+		{ isComposing: true },
+		{ keyCode: 229 },
+	])
+		assert.equal(isRepeatedSendPress(KEY({ ...text, repeat: true })), false);
+});
 
 test("sendChordBindings: an unbound row answers nothing", () => {
 	assert.equal(sendChordBindings({}).size, 0);

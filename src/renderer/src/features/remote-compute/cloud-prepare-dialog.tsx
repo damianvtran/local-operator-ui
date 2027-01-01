@@ -80,7 +80,7 @@ export function CloudPrepareDialog({
 			<DialogContent
 				data-cloud-prepare-dialog=""
 				showClose={false}
-				className="max-h-[calc(100dvh-2rem)] gap-3 overflow-y-auto p-5"
+				className="max-h-[calc(100dvh-2rem)] max-w-[min(32rem,calc(100dvw-2rem))] gap-3 p-5"
 				// Holding Enter on the menu must not cancel the dialog and then
 				// fall through to an ordinary (billable) Send in the composer.
 				onKeyDownCapture={(event) => {
@@ -100,43 +100,45 @@ export function CloudPrepareDialog({
 					}
 				}}
 			>
-				<DialogHeader className="pe-0">
-					<DialogTitle>{t("ui.chat.cloud_prepare.title")}</DialogTitle>
-				</DialogHeader>
-				{offer && current ? (
-					<DialogDescription asChild>
-						<div className="flex flex-col gap-2 text-body-sm text-ink-muted [overflow-wrap:anywhere]">
-							<div className="flex flex-col gap-0.5 rounded-md bg-sunken px-3 py-2">
-								<strong className="font-medium text-body text-ink tabular-nums">
-									{rate(offer)}
-								</strong>
-								<bdi className="text-ink">{offer.quote.model}</bdi>
-								<span className="text-meta">
-									{t("ui.chat.cloud_prepare.account", {
-										account: offer.quote.account_id,
+				<div className="flex min-h-0 flex-col gap-3 overflow-y-auto [overflow-wrap:anywhere]">
+					<DialogHeader className="pe-0">
+						<DialogTitle>{t("ui.chat.cloud_prepare.title")}</DialogTitle>
+					</DialogHeader>
+					{offer && current ? (
+						<DialogDescription asChild>
+							<div className="flex flex-col gap-2 text-body-sm text-ink-muted [overflow-wrap:anywhere]">
+								<div className="flex flex-col gap-0.5 rounded-md bg-sunken px-3 py-2">
+									<strong className="font-medium text-body text-ink tabular-nums">
+										{rate(offer)}
+									</strong>
+									<bdi className="text-ink">{offer.quote.model}</bdi>
+									<span className="text-meta">
+										{t("ui.chat.cloud_prepare.account", {
+											account: offer.quote.account_id,
+										})}
+									</span>
+								</div>
+								<p className="text-ink">{t("ui.chat.cloud_prepare.terms")}</p>
+								<p>{t("ui.chat.cloud_prepare.settlement")}</p>
+								<p>{t("ui.chat.cloud_prepare.hold")}</p>
+								<p>
+									{t("ui.chat.cloud_prepare.idle", {
+										minutes: String(offer.quote.idle_timeout_seconds / 60),
 									})}
-								</span>
+								</p>
 							</div>
-							<p className="text-ink">{t("ui.chat.cloud_prepare.terms")}</p>
-							<p>{t("ui.chat.cloud_prepare.settlement")}</p>
-							<p>{t("ui.chat.cloud_prepare.hold")}</p>
-							<p>
-								{t("ui.chat.cloud_prepare.idle", {
-									minutes: String(offer.quote.idle_timeout_seconds / 60),
-								})}
-							</p>
-						</div>
-					</DialogDescription>
-				) : (
-					<DialogDescription aria-live="polite">
-						{!eligible
-							? t("ui.chat.cloud_prepare.requirements")
-							: offer === undefined
-								? t("ui.chat.cloud_session.row.checking")
-								: t("ui.chat.cloud_prepare.unavailable")}
-					</DialogDescription>
-				)}
-				<DialogFooter className="flex-wrap gap-2">
+						</DialogDescription>
+					) : (
+						<DialogDescription aria-live="polite">
+							{!eligible
+								? t("ui.chat.cloud_prepare.requirements")
+								: offer === undefined
+									? t("ui.chat.cloud_session.row.checking")
+									: t("ui.chat.cloud_prepare.unavailable")}
+						</DialogDescription>
+					)}
+				</div>
+				<DialogFooter className="shrink-0 flex-wrap gap-2">
 					<Button type="button" variant="ghost" ref={cancel} onClick={close}>
 						{t("ui.common.actions.cancel")}
 					</Button>
@@ -145,7 +147,7 @@ export function CloudPrepareDialog({
 							type="button"
 							variant="primary"
 							data-confirm-prepare=""
-							className="h-auto min-h-9 whitespace-normal py-1.5"
+							className="h-auto min-h-9 max-w-full whitespace-normal py-1.5 [overflow-wrap:anywhere]"
 							onClick={() => {
 								void reservePreparation(offer);
 								close();
@@ -160,7 +162,10 @@ export function CloudPrepareDialog({
 	);
 }
 
-export function CloudPrepareStatus({ paid }: { paid: CloudPreparation }) {
+export function CloudPrepareStatus({
+	paid,
+	returnFocus,
+}: { paid: CloudPreparation; returnFocus?: () => void }) {
 	const draft = "draft" in paid ? paid.draft : null;
 	const status = useCanonicalSessionsStore((s) =>
 		draft
@@ -172,13 +177,15 @@ export function CloudPrepareStatus({ paid }: { paid: CloudPreparation }) {
 		() => paid.phase === "reserve_unknown" && offerCurrent(paid),
 	);
 	const message =
-		paid.phase === "prepared"
-			? status === "running"
-				? t("ui.chat.cloud_prepare.ready")
-				: status === "provisioning"
-					? t("ui.chat.cloud_prepare.preparing")
-					: t("ui.chat.cloud_prepare.stale")
-			: t(`ui.chat.cloud_prepare.${paid.phase}`);
+		paid.phase === "reserve_unknown" && !retryEnabled
+			? t("ui.chat.cloud_prepare.lost")
+			: paid.phase === "prepared"
+				? status === "running"
+					? t("ui.chat.cloud_prepare.ready")
+					: status === "provisioning"
+						? t("ui.chat.cloud_prepare.preparing")
+						: t("ui.chat.cloud_prepare.stale")
+				: t(`ui.chat.cloud_prepare.${paid.phase}`);
 	return (
 		<output
 			data-cloud-prepare-status={paid.phase}
@@ -188,12 +195,15 @@ export function CloudPrepareStatus({ paid }: { paid: CloudPreparation }) {
 			{paid.phase !== "lost" ? (
 				<span className="text-ink-muted tabular-nums">{rate(paid)}</span>
 			) : null}
-			{paid.phase === "reserve_unknown" ? (
+			{paid.phase === "reserve_unknown" && retryEnabled ? (
 				<Button
 					size="sm"
 					variant="ghost"
-					disabled={!retryEnabled}
-					onClick={() => void reservePreparation(paid)}
+					type="button"
+					onClick={() => {
+						void reservePreparation(paid);
+						returnFocus?.();
+					}}
 				>
 					{t("ui.common.actions.retry")}
 				</Button>
