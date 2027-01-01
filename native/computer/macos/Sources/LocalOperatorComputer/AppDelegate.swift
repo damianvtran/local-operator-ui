@@ -3230,6 +3230,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let applied = voiceManager.applyVerifiedSpeech(bindingId: params.bindingId, speaking: true)
             return VoiceCueResult(applied: applied)
 
+        case .listening where params.code == "voice_lock_bystander":
+            // This is a presentation-only hint for an ambiguous follow-up, not an
+            // end-of-speech event. Never clear a newer check or a barge-in hold.
+            guard voiceManager.isStreamMode, voiceManager.inputReady,
+                  voiceManager.isCurrentCapture(params.voiceCapture),
+                  stateLock.withLock({
+                      directTaskState == .idle && currentMicState == .listening
+                          && effectiveLiveCueLocked() == nil && !bargeInPending
+                  }), let pill = pillController else { return VoiceCueResult(applied: false) }
+            pill.showFollowUpRetry()
+            return VoiceCueResult(applied: true)
+
         case .listening:
             let applied = voiceManager.applyVerifiedSpeech(bindingId: params.bindingId, speaking: false)
             // Always clear stale Stage B verifying/reconnecting cues and barge-in holds even when

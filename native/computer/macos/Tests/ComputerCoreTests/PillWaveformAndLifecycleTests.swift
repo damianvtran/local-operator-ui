@@ -138,6 +138,137 @@ struct PillWaveformAndLifecycleTests {
         return dir
     }
 
+    /// Optional captures of the actual offscreen row, not synthetic preview levels or desktop pixels.
+    @MainActor
+    private static func saveVoiceFrame(_ row: PillRowView, config: URL, name: String) throws {
+        guard ProcessInfo.processInfo.environment["COMPUTER_VOICE_TEST_FRAMES"] == "1" else { return }
+        row.layoutSubtreeIfNeeded()
+        let bitmap = try #require(row.bitmapImageRepForCachingDisplay(in: row.bounds))
+        row.cacheDisplay(in: row.bounds, to: bitmap)
+        let png = try #require(bitmap.representation(using: .png, properties: [:]))
+        let destination = config.deletingLastPathComponent()
+            .appendingPathComponent("\(config.lastPathComponent)-\(name).png")
+        try png.write(to: destination, options: .withoutOverwriting)
+        print("Offscreen voice frame \(destination.path)")
+    }
+
+    @Test("Filtered follow-up: a brief Pill hint, no speech or interruption, same stream through recovery")
+    @MainActor
+    func voiceFollowUpRetry() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let config = try Self.voiceTestConfig()
+        defer { try? FileManager.default.removeItem(at: config) }
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(configDirOverride: config.path, disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        defer { pill.onEscape?() }
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        #expect(row.micButton.sendAction(row.micButton.action, to: row.micButton.target))
+        await app.waitForVoiceStartup()
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        _ = try await app.handleDirectAck(context: context, params: DirectAckParams(
+            requestId: try #require(id.requestId), accepted: true, voiceCapture: id))
+        let stream = try await app.handleVoiceStream(context: context,
+            params: VoiceStreamParams(bindingId: id.bindingId, streamMode: true, voiceCapture: id))
+        let request = UUID().uuidString
+        func send(_ cue: VoiceLiveCue, code: String? = nil) async throws -> Bool {
+            let result = try await app.handleVoiceCue(context: context, params: VoiceCueParams(
+                bindingId: id.bindingId, cue: cue, code: code,
+                requestId: cue == .working || cue == .settled ? request : nil, voiceCapture: id))
+            await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+            return result.applied
+        }
+        let retry = "voice_lock_bystander"
+        let first = (0..<6_400).map { Int16(6500 * sin(Double($0) * 0.137)) }
+        let followUp = (0..<9_600).map { Int16(2200 * sin(Double($0) * 0.058)) }
+        backend.pushPCM(first)
+        #expect(try await send(.speechDetected))
+        #expect(try await send(.working))
+        // The second utterance straddles the working -> listening transition, and
+        // never gets a verified onset. Local sound is not authority to interrupt.
+        backend.pushPCM(Array(followUp.prefix(3_777)))
+        #expect(try await !send(.listening, code: retry))
+        #expect(try await send(.settled))
+        backend.pushPCM(Array(followUp.dropFirst(3_777)))
+        #expect(try await send(.listening, code: retry))
+        try Self.saveVoiceFrame(row, config: config, name: "filtered")
+        #expect(row.currentLiveCueForTesting == .retry && !row.showsWaveform)
+        #expect(row.inputField.placeholderAttributedString?.string == L10n.t("pill.placeholder.retry"))
+        #expect(!row.waveformView.isVerifiedSpeech && !pill.isVisible)
+        let after = try await app.handleDirectEvents(context: context, params: poll)
+        #expect(!after.events.contains { $0.kind == .directCancel || $0.kind == .voiceUtterance })
+
+        backend.pushPCM(first)
+        #expect(try await send(.speechDetected))
+        #expect(try await !send(.listening, code: retry))
+        #expect(row.currentLiveCueForTesting == nil && row.showsWaveform && row.waveformView.isVerifiedSpeech)
+        try Self.saveVoiceFrame(row, config: config, name: "recovered")
+        #expect(try await send(.listening))
+        let expiry = pill.showFollowUpRetry(for: .milliseconds(1))
+        await expiry.value
+        #expect(row.currentLiveCueForTesting == nil && row.showsWaveform)
+        coordinator.disable(discardStream: true)
+        #expect(try await !send(.listening, code: retry))
+        var bytes = Data()
+        for await batch in stream {
+            for frame in try VoiceStreamWireCodec.decodeFrames(from: batch).frames where frame.type == .pcm16 {
+                bytes.append(frame.payload.dropFirst(8))
+            }
+        }
+        #expect(bytes == (first + followUp + first).withUnsafeBytes { Data($0) })
+    }
+
+    @Test("Stream resumes keep onset audio and send only unsent silence between commands")
+    func voiceFollowUpGapWire() async throws {
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let stream = try coordinator.openVoiceStream(bindingId: "synthetic")
+        let speech = (0..<6_400).map { Int16(2200 * sin(Double($0) * 0.058)) }
+        backend.pushPCM(speech)
+        for pauseMs in [1_000, 2_000, 1_900, 7_000] {
+            coordinator.setAgentBusy(true)
+            backend.pushPCM([Int16](repeating: 0, count: pauseMs * 16))
+            coordinator.setAgentBusy(false)
+            backend.pushPCM(speech)
+        }
+        coordinator.disable()
+        var gaps: [Int] = []
+        var pcm = Data()
+        var previousShortGap = false
+        for await batch in stream {
+            for frame in try VoiceStreamWireCodec.decodeFrames(from: batch).frames {
+                if frame.type == .pcm16 {
+                    previousShortGap = false
+                    pcm.append(frame.payload.dropFirst(8))
+                } else if frame.type == .silenceGap {
+                    let gap = try #require(JSONSerialization.jsonObject(with: frame.payload) as? [String: Any])
+                    let duration = try #require(gap["duration_ms"] as? Int)
+                    #expect(!previousShortGap)
+                    previousShortGap = duration < 500
+                    gaps.append(duration)
+                }
+            }
+        }
+        // 1.5 s of silence is real PCM and 250 ms returns as pre-roll. A short
+        // resume gap is followed by PCM; only the 5 s keepalive can precede a gap.
+        #expect(gaps == [250, 150, 5_000, 250])
+        var expected = speech
+        for retainedMs in [1_000, 1_750, 1_750, 1_750] {
+            expected += [Int16](repeating: 0, count: retainedMs * 16) + speech
+        }
+        #expect(pcm == expected.withUnsafeBytes { Data($0) })
+    }
+
     @Test("The Pill waits for input, independently of host adoption, and streams the very first syllable",
           arguments: ["before", "after", "fallback", "stageA", "speechSwap", "muteSwap"])
     @MainActor
@@ -161,19 +292,9 @@ struct PillWaveformAndLifecycleTests {
         defer { pill.onEscape?() }
         pill.prewarmOffscreen()
         let row = try #require(pill.inputField?.superview as? PillRowView)
-        // Optional evidence from this actual offscreen row. No synthetic
-        // preview levels, desktop screenshots, mic input or focus changes.
         func saveFrame(_ name: String) throws {
-            guard order == "after" || order == "speechSwap",
-                  ProcessInfo.processInfo.environment["COMPUTER_VOICE_TEST_FRAMES"] == "1" else { return }
-            row.layoutSubtreeIfNeeded()
-            let bitmap = try #require(row.bitmapImageRepForCachingDisplay(in: row.bounds))
-            row.cacheDisplay(in: row.bounds, to: bitmap)
-            let png = try #require(bitmap.representation(using: .png, properties: [:]))
-            let destination = config.deletingLastPathComponent()
-                .appendingPathComponent("\(config.lastPathComponent)-\(name).png")
-            try png.write(to: destination, options: .withoutOverwriting)
-            print("Offscreen voice frame \(destination.path)")
+            guard order == "after" || order == "speechSwap" else { return }
+            try Self.saveVoiceFrame(row, config: config, name: name)
         }
         func checkReady(_ ready: Bool, line: UInt = #line) {
             let value = row.micButton.accessibilityValue() as? String

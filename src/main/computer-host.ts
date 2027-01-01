@@ -312,6 +312,8 @@ const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
 export const VOICE_VERIFYING_WATCHDOG_MS = 35_000;
 /** Minimum spacing between self-dismissing live outcome notes (bystander verdict / turn timeout). */
 const VOICE_OUTCOME_NOTE_MIN_INTERVAL_MS = 8_000;
+/** The normal answer-card lifetime (ResponseCardWindowController.autoDismissDelaySeconds). */
+const VOICE_FOLLOW_UP_WINDOW_MS = 8_000;
 const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
 const DESKTOP_COMPUTER_PREWARM_DEBOUNCE_MS = 1_500;
 /** Companion capability covering host-routed mic presses, `POST /voice/cue` and `stream.discard`. */
@@ -2520,6 +2522,14 @@ function liveTrace(
 		record,
 		status: (stage: "speech" | "verifying", episode?: number | null) =>
 			record(stage, utterance(episode)),
+		// Don't attribute a separate pre-gate verdict to the numbered check
+		// still in flight or split that check across two attempt IDs.
+		passiveFilter: (episode?: number | null) =>
+			record(
+				"filtered",
+				{ attempt: ++seq, since: performance.now(), episode: counter(episode) },
+				"filtered_bystander",
+			),
 		finish: (
 			stage: "filtered" | "refused" | "admitted",
 			episode?: number | null,
@@ -6620,7 +6630,7 @@ export class ComputerHostManager {
 	private relayLiveCue(
 		bindingId: string,
 		cue: "listening" | "speech_detected" | "verifying" | "reconnecting",
-		options: { allowDuringTurn?: boolean } = {},
+		options: { allowDuringTurn?: boolean; retryHint?: boolean } = {},
 	): void {
 		if (
 			cue === "listening" &&
@@ -6636,10 +6646,11 @@ export class ComputerHostManager {
 			if (this.lastRelayedLiveCue === cue) return;
 		} else {
 			this.clearVoiceVerifyingWatchdog();
-			if (this.lastRelayedLiveCue === cue) return;
+			if (this.lastRelayedLiveCue === cue && !options.retryHint) return;
 		}
 		this.lastRelayedLiveCue = cue;
-		void this.postVoiceCue(bindingId, cue).then((result) => {
+		const extra = options.retryHint ? { code: "voice_lock_bystander" } : {};
+		void this.postVoiceCue(bindingId, cue, extra).then((result) => {
 			if (result !== "applied" && this.lastRelayedLiveCue === cue) {
 				this.lastRelayedLiveCue = null;
 			}
@@ -7056,6 +7067,11 @@ export class ComputerHostManager {
 			null;
 		let startupActive = true;
 		const finishedEpisodes = new Set<number>();
+		let checkingEpisode: number | null = null;
+		// A pre-gate rejection may have no onset or episode. Only the first check
+		// after an answered voice turn can get a quiet inline hint. Detaching this
+		// token on a new check/reconnect also fences late completions.
+		let followUp: { answeredAt?: number } | undefined;
 		const trace = liveTrace(
 			sessionId,
 			++this.liveTraceSequence,
@@ -7083,6 +7099,7 @@ export class ComputerHostManager {
 				trace.record("ready");
 				// Upstream episode numbering can restart after reconnect.
 				finishedEpisodes.clear();
+				followUp = undefined;
 				this.voiceLockLiveCue = "listening";
 				this.relayLiveCue(bindingId, "listening");
 			},
@@ -7093,7 +7110,18 @@ export class ComputerHostManager {
 				// replace listening or a working cue with another spinner.
 				if (ev.episode_id != null && finishedEpisodes.has(ev.episode_id))
 					return;
+				const checking =
+					this.voiceLockLiveCue === "verifying" ||
+					this.voiceLockLiveCue === "speech_detected";
+				const answeredAt = followUp?.answeredAt;
+				if (
+					answeredAt !== undefined &&
+					(ev.state !== "listening" || ev.reason === "turn_timeout")
+				)
+					followUp = undefined;
 				if (ev.state === "speech_detected") {
+					checkingEpisode =
+						ev.episode_id ?? (checking ? checkingEpisode : null);
 					trace.status("speech", ev.episode_id);
 					this.voiceLockLiveCue = ev.state;
 					this.cutPlaybackForSpeechOnset(bindingId, "speech_detected");
@@ -7106,6 +7134,8 @@ export class ComputerHostManager {
 					if (!this.turnDispatcher.activeDirectTasks.has(bindingId)) {
 						this.turnDispatcher.markBargeInPending(bindingId);
 					} else if (this.voiceLockLiveCue !== "speech_detected") return;
+					checkingEpisode =
+						ev.episode_id ?? (checking ? checkingEpisode : null);
 					trace.status("verifying", ev.episode_id);
 					this.voiceLockLiveCue = ev.state;
 					this.relayLiveCue(bindingId, ev.state);
@@ -7129,30 +7159,40 @@ export class ComputerHostManager {
 					if (filterReason === "filtered_bystander")
 						this.voiceLockStats.filteredCount += 1;
 					else this.voiceLockStats.insufficientAudioCount += 1;
-					trace.finish("filtered", ev.episode_id, undefined, filterReason);
-					// The verdict ends whatever the press was showing. Only a check the
-					// operator could see (the Pill was verifying / speech was detected)
-					// that ended in `filtered_bystander` is a visible outcome: without a
-					// note the utterance just vanished (voiceprint said bystander 42 ms
-					// after verifying, 2026-12-25 live run). Ambient bystander checks and
-					// `insufficient_audio` stay silent, and a running turn keeps the Pill.
-					const visibilityEnded =
-						this.voiceLockLiveCue === "verifying" ||
-						this.voiceLockLiveCue === "speech_detected";
+					// A pre-gate or older bystander verdict still scrubs retained PCM
+					// in the bridge. It cannot settle a different numbered check or
+					// release that check's hold on a running turn.
 					if (
 						filterReason === "filtered_bystander" &&
-						visibilityEnded &&
+						checking &&
+						checkingEpisode !== null &&
+						ev.episode_id !== checkingEpisode
+					) {
+						trace.passiveFilter(ev.episode_id);
+						return;
+					}
+					trace.finish("filtered", ev.episode_id, undefined, filterReason);
+					// Visible checks retain their retry note. A possible follow-up isn't
+					// proof of intent: never replace the answer, interrupt or replay it.
+					let retryHint = false;
+					if (
+						filterReason === "filtered_bystander" &&
 						!this.turnDispatcher.activeDirectTasks.has(bindingId)
 					) {
-						this.postVoiceOutcomeNote(bindingId, "voice_lock_bystander");
+						if (checking) {
+							this.postVoiceOutcomeNote(bindingId, "voice_lock_bystander");
+						} else if (
+							this.voiceLockLiveCue === "listening" &&
+							answeredAt !== undefined
+						) {
+							const age = this.now() - answeredAt;
+							retryHint = age >= 0 && age < VOICE_FOLLOW_UP_WINDOW_MS;
+						}
 					}
-					// A passive check is not a request to repeat. Only unwind an actual
-					// in-progress cue; an idle or working HUD needs no update. The cue is
-					// relayed BEFORE `releaseBargeInPending` so `relayLiveCue` still sees
-					// the pending hold (and the visible check) and lets this D7 release
-					// through even though a turn is still running.
+					// Relay before releasing the hold so a running turn can still
+					// unwind a visible check (D7). Ordinary ambient checks stay silent.
 					this.voiceLockLiveCue = "listening";
-					this.relayLiveCue(bindingId, "listening");
+					this.relayLiveCue(bindingId, "listening", { retryHint });
 					this.turnDispatcher.releaseBargeInPending(bindingId);
 				}
 			},
@@ -7160,17 +7200,25 @@ export class ComputerHostManager {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
 				if (ev.episode_id != null) finishedEpisodes.add(ev.episode_id);
+				const turn: { answeredAt?: number } = {};
+				const record = trace.finish("admitted", ev.episode_id, ev.segment_seq);
 				this.turnDispatcher.dispatchLiveTranscriptAdmitted(
 					bindingId,
 					bound,
 					ev,
-					trace.finish("admitted", ev.episode_id, ev.segment_seq),
+					(stage) => {
+						// Continuations that join an existing turn don't dispatch a new one.
+						if (stage === "dispatch") followUp = turn;
+						if (stage === "terminal") turn.answeredAt = this.now();
+						record(stage);
+					},
 				);
 			},
 			onTranscriptRefused: (ev) => {
 				if (this.voiceLockLiveBridge !== bridge || this.voiceOwner !== owner)
 					return;
 				if (ev.episode_id != null) finishedEpisodes.add(ev.episode_id);
+				followUp = undefined;
 				this.voiceLockLiveCue = "listening";
 				trace.finish("refused", ev.episode_id, ev.segment_seq);
 				this.handleLiveTranscriptRefused(bindingId, ev);

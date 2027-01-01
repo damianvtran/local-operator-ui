@@ -123,7 +123,13 @@ public final class PillWindowController {
     private var micState: MicCaptureState = .off
     private var taskState: PillTaskState = .idle
     private var partialSpeech: String?
-    private var liveCue: PillLiveCue?
+    private var retryDismissal: Task<Void, Never>?
+    private var liveCue: PillLiveCue? {
+        didSet {
+            retryDismissal?.cancel()
+            retryDismissal = nil
+        }
+    }
 
     public var isVisible: Bool {
         presentationMode != .hidden && (panel?.isVisible ?? false)
@@ -309,6 +315,20 @@ public final class PillWindowController {
             rowView?.resignEmptyInputFocusForVoice()
         }
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
+    }
+
+    /// A possible follow-up must not replace the answer card, focus the field,
+    /// or leave the listening waveform hidden. A new cue or mic-off cancels expiry.
+    @discardableResult
+    func showFollowUpRetry(for duration: Duration = .seconds(3)) -> Task<Void, Never> {
+        setLiveCue(source: .directUI, .retry)
+        let dismissal = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: duration) } catch { return }
+            guard !Task.isCancelled, self?.liveCue == .retry else { return }
+            self?.setLiveCue(source: .directUI, nil)
+        }
+        retryDismissal = dismissal
+        return dismissal
     }
 
     /// Sets or clears the Voice Lock live cue without touching mic or task state.

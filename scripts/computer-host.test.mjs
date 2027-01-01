@@ -21574,6 +21574,122 @@ test("Live voice: filtered_bystander after a visible verifying cue posts the ref
 	});
 });
 
+test("Live voice: an unowned bystander verdict cannot end a numbered check or release its hold", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-numbered-check";
+		const conn = await h.startLive(binding);
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 7 });
+		conn.sendJson({ type: "status", state: "filtered_bystander" });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 7 });
+		conn.sendJson({
+			type: "status",
+			state: "filtered_bystander",
+			episode_id: 6,
+		});
+		await waitUntil(() => h.manager.getVoiceLockStats().filteredCount === 2);
+		await h.manager.liveCueChain;
+		assert.equal(h.manager.getVoiceLockLiveState().cue, "verifying");
+		assert.equal(h.manager.turnDispatcher.isBargeInPending(binding), true);
+		assert.deepEqual(h.cues(), ["speech_detected", "verifying"]);
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 7,
+			segment_seq: 1,
+			text: "Synthetic prompt",
+			admission: { assistant_reply: "Synthetic reply" },
+		});
+		await waitUntil(
+			() => h.hudDisplayCalls.length === 1 && !h.manager.activeDirectTasks.size,
+		);
+		assert.deepEqual(h.cues(), ["speech_detected", "verifying", "working"]);
+		assert.equal(h.manager.turnDispatcher.isBargeInPending(binding), false);
+		const prefix = "[computer] voice_flow ";
+		const rows = h.info
+			.filter((line) => line.startsWith(prefix))
+			.map((line) => JSON.parse(line.slice(prefix.length)));
+		assert.deepEqual(
+			rows
+				.filter((row) => row.stage === "filtered")
+				.map((row) => row.episode_id),
+			[undefined, 6],
+		);
+		const numbered = rows.filter((row) => row.episode_id === 7);
+		assert.deepEqual(numbered.map((row) => row.stage).slice(0, 3), [
+			"speech",
+			"verifying",
+			"admitted",
+		]);
+		assert.ok(numbered.every((row) => row.attempt === 1));
+	});
+});
+
+test("Live voice: a filtered follow-up without an onset gets one inline retry, not a card or a turn", async () => {
+	let now = Date.now();
+	await withRoutedMic(
+		async (h) => {
+			const binding = "synthetic-follow-up";
+			const conn = await h.startLive(binding);
+			const admit = async (episode, segment) => {
+				conn.sendJson({
+					type: "status",
+					state: "speech_detected",
+					episode_id: episode,
+				});
+				conn.sendJson({
+					type: "status",
+					state: "verifying",
+					episode_id: episode,
+				});
+				conn.sendJson({
+					type: "transcript.admitted",
+					episode_id: episode,
+					segment_seq: segment,
+					text: `Synthetic prompt ${episode}`,
+					admission: { assistant_reply: `Synthetic answer ${episode}` },
+				});
+				await waitUntil(
+					() =>
+						h.hudDisplayCalls.length === episode &&
+						!h.manager.activeDirectTasks.size,
+				);
+			};
+			const filter = () =>
+				conn.sendJson({ type: "status", state: "filtered_bystander" });
+			await admit(1, 1_000_001);
+			now += 1_670;
+			filter();
+			filter();
+			await waitUntil(() => h.manager.getVoiceLockStats().filteredCount === 2);
+			// The next verified onset is also a barrier for the ordered cue queue.
+			await admit(2, 1);
+			now += 30_000;
+			filter();
+			await waitUntil(() => h.manager.getVoiceLockStats().filteredCount === 3);
+			await h.manager.liveCueChain;
+			const hints = h.cueCalls.filter((c) => c.code === "voice_lock_bystander");
+			assert.equal(hints.length, 1);
+			assert.equal(hints[0].cue, "listening");
+			assert.deepEqual(hints[0].voice_capture, h.capture);
+			assert.equal(hints[0].text, undefined);
+			assert.equal(hints[0].user_text, undefined);
+			assert.deepEqual(h.cues(), [
+				"speech_detected",
+				"verifying",
+				"working",
+				"listening",
+				"speech_detected",
+				"verifying",
+				"working",
+			]);
+			assert.equal(h.hudDisplayCalls.length, 2);
+			assert.equal(h.interrupts, 0);
+			assert.equal(h.streamRequests.length, 1);
+		},
+		true,
+		{ now: () => now },
+	);
+});
+
 test("Live voice: ambient filtered_bystander / insufficient_audio stay silent, and the daemon turn_timeout shows the retry note", async () => {
 	await withRoutedMic(async (h) => {
 		const binding = "synthetic-turn-timeout";
@@ -21706,6 +21822,14 @@ test("Live voice: filtered_bystander during a running turn still relays listenin
 			false,
 			"held while interrupting speech is evaluated",
 		);
+
+		// An anonymous pre-gate filter is not the verdict for the numbered
+		// interruption. It cannot release the held output or end verification.
+		conn.sendJson({ type: "status", state: "filtered_bystander" });
+		await waitUntil(() => h.manager.getVoiceLockStats().filteredCount === 1);
+		await h.manager.liveCueChain;
+		assert.equal(h.manager.turnDispatcher.isBargeInPending(binding), true);
+		assert.deepEqual(h.cues(), ["working", "speech_detected", "verifying"]);
 
 		// The interrupting speech was a bystander: no turn for it, but the running turn
 		// must get its hold released — `listening` is the cue that does it in Swift.
@@ -23072,6 +23196,11 @@ test("Live voice bridge window: the utterance is taken exactly once — a second
 test("Live voice bridge window: every verdict scrubs the utterance, so a later 4503 replays nothing", async () => {
 	const mod = await loadVoiceBridgeModule();
 	const verdicts = [
+		[
+			"anonymous bystander during numbered speech",
+			(live) =>
+				live.daemonSend({ type: "status", state: "filtered_bystander" }),
+		],
 		[
 			"status listening",
 			(live) => live.daemonSend({ type: "status", state: "listening" }),
