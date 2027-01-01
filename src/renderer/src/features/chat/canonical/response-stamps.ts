@@ -21,6 +21,29 @@ export function responseStampTime(ts: number): number | undefined {
 	return ts > 0 && !Number.isNaN(new Date(ts).getTime()) ? ts : undefined;
 }
 
+export type ResponseStamp = "visible" | "reveal";
+
+// The two captions display minutes. Keep both for a different minute (even
+// across a one-second boundary), clock skew, or a larger exchange. Bound the
+// text check before scanning for line breaks; never measure layout on scroll.
+function repeatsUserTime(
+	previous: TranscriptRecord | undefined,
+	reply: Extract<TranscriptRecord, { kind: "assistant" }>,
+): boolean {
+	return (
+		previous?.kind === "user" &&
+		!previous.local &&
+		previous.ts > 0 &&
+		previous.ts <= reply.ts &&
+		Math.floor(previous.ts / 60_000) === Math.floor(reply.ts / 60_000) &&
+		previous.images.length === 0 &&
+		!previous.documents?.length &&
+		previous.text.length + reply.text.length < SUMMARY_CHARACTERS &&
+		!previous.text.includes("\n") &&
+		!reply.text.includes("\n")
+	);
+}
+
 function changesDay(a: number, b: number): boolean {
 	const from = new Date(a);
 	const to = new Date(b);
@@ -195,11 +218,12 @@ function selectHandoverIds(
 function selectResponseStamps(
 	records: readonly TranscriptRecord[],
 	provenance: readonly TranscriptRecord[],
-): ReadonlySet<string> {
+): ReadonlyMap<string, ResponseStamp> {
 	const handovers = selectHandoverIds(records, provenance);
-	const stamps = new Set<string>();
+	const stamps = new Map<string, ResponseStamp>();
 	let anchor: number | undefined;
-	for (const record of records) {
+	for (let index = 0; index < records.length; index++) {
+		const record = records[index];
 		if (record.kind === "user") {
 			const ts = responseStampTime(record.ts);
 			if (ts !== undefined) anchor = Math.max(anchor ?? ts, ts);
@@ -215,7 +239,10 @@ function selectResponseStamps(
 					ts - anchor >= STAMP_GAP_MS ||
 					(ts > anchor && changesDay(anchor, ts)))
 			) {
-				stamps.add(record.id);
+				stamps.set(
+					record.id,
+					repeatsUserTime(records[index - 1], record) ? "reveal" : "visible",
+				);
 				anchor = Math.max(anchor ?? ts, ts);
 			}
 		}
@@ -256,7 +283,7 @@ export function createResponseStampSelector() {
 		| {
 				records: readonly TranscriptRecord[];
 				provenance: readonly TranscriptRecord[];
-				stamps: ReadonlySet<string>;
+				stamps: ReadonlyMap<string, ResponseStamp>;
 		  }
 		| undefined;
 	return (

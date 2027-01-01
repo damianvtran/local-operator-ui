@@ -204,9 +204,15 @@ test("a staged tree is one attempt's, under the app's own staging root", () => {
 	});
 	assert.notEqual(first, second);
 	assert.equal(first, join(userData, "update-staging", "0.28.5-aaaaaa"));
-	// The state plist lives under the tree it describes, which is what lets the
-	// liveness check recognise this install's installer by its own argv.
-	assert.equal(stagingStatePath(first), join(first, "state.plist"));
+	// The state plist sits BESIDE the staging directory under updateStagingRoot
+	// so ShipIt's post-swap rmdir sees an empty staging directory (no ENOTEMPTY)
+	// while the liveness check still matches the argv under updateStagingRoot.
+	assert.equal(stagingStatePath(first), `${first}.shipit-state.plist`);
+	assert.equal(
+		stagingStatePath(first).startsWith(updateStagingRoot(userData)),
+		true,
+	);
+	assert.equal(stagingStatePath(first).startsWith(`${first}/`), false);
 });
 
 /**
@@ -1969,12 +1975,26 @@ test(
 			assert.deepEqual(globalThis.__loQuits, ["quit"]);
 
 			// The app staged the bundle itself, under its own root, on the target's
-			// volume.
+			// volume, with the state plist stored as a sibling beside stagingDir so
+			// ShipIt's post-swap cleanup removes stagingDir cleanly without ENOTEMPTY.
 			const stagingRoot = updateStagingRoot(userData);
-			const trees = readdirSync(stagingRoot);
-			assert.equal(trees.length, 1, JSON.stringify(trees));
-			const stagingDir = join(stagingRoot, trees[0]);
-			assert.match(trees[0], /^0\.0\.2-[0-9a-f]+$/);
+			const entries = readdirSync(stagingRoot).sort();
+			assert.equal(entries.length, 2, JSON.stringify(entries));
+			const stagingDirName = entries.find(
+				(entry) => !entry.endsWith(".shipit-state.plist"),
+			);
+			const stateFileName = entries.find((entry) =>
+				entry.endsWith(".shipit-state.plist"),
+			);
+			assert.ok(stagingDirName, JSON.stringify(entries));
+			assert.equal(stateFileName, `${stagingDirName}.shipit-state.plist`);
+			const stagingDir = join(stagingRoot, stagingDirName);
+			assert.match(stagingDirName, /^0\.0\.2-[0-9a-f]+$/);
+			assert.deepEqual(
+				readdirSync(stagingDir),
+				[`${FIXTURE_APP_NAME}.app`],
+				"stagingDir must hold ONLY the .app bundle so ShipIt rmdir succeeds on the first try",
+			);
 			const stagedApp = join(stagingDir, `${FIXTURE_APP_NAME}.app`);
 			assert.equal(existsSync(join(stagedApp, "Contents", "Info.plist")), true);
 			// The zip's own signature survived the extraction, which is the claim the

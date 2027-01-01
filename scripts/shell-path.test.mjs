@@ -744,7 +744,7 @@ test("the backend folds the resolver's PATH before it builds a spawn environment
 	// on exactly the machines whose rc is slowest.
 	const start = bodyOf(source, "private async startOwned(", "startOwned()");
 	const folded = start.indexOf("await this.settleUserShellPath()");
-	const built = start.indexOf("const env = this.backendSpawnEnv();");
+	const built = start.indexOf("const env = this.backendSpawnEnv(");
 	assert.notEqual(
 		folded,
 		-1,

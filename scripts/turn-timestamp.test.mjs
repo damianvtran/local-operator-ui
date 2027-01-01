@@ -971,6 +971,41 @@ test("an owner-accepted short answer earns its stamp on settle, before history p
 	}
 });
 
+test("only a short adjacent reply sharing the user's minute borrows the action reveal", () => {
+	const minute = TS - (TS % 60_000);
+	const user = userRecord("user", { ts: minute + 10_000 });
+	const reply = answerRecord("reply", { ts: minute + 59_999 });
+	const rig = mount([user, reply]);
+	try {
+		const [sent] = stamps(rig.container, "turn");
+		const [answered] = stamps(rig.container, "answer");
+		assert.equal(sent.textContent, answered.textContent);
+		assert.ok(!sent.classList.contains("opacity-0"));
+		assert.ok(answered.getAttribute("aria-label"));
+		for (const token of [
+			"opacity-0",
+			"group-hover:opacity-100",
+			"group-focus-within:opacity-100",
+			"[@media(hover:none)]:opacity-100",
+		]) {
+			assert.ok(answered.classList.contains(token), token);
+		}
+		for (const rows of [
+			[user, { ...reply, ts: minute + 60_000 }],
+			[user, { ...reply, ts: minute + 9_000 }],
+			[user, { ...reply, text: "paragraph ".repeat(40) }],
+			[{ ...user, text: "paragraph ".repeat(40) }, reply],
+			[user, toolRecord("work", { ts: minute + 20_000 }), reply],
+		]) {
+			rig.rerender(rows);
+			const [clock] = stamps(rig.container, "answer");
+			assert.ok(!clock.classList.contains("opacity-0"));
+		}
+	} finally {
+		rig.unmount();
+	}
+});
+
 test("the last settled close before an ambient trigger owns the short handover, not its plan", () => {
 	const plan = answerRecord("plan", {
 		ts: TS + 1_000,
@@ -1046,7 +1081,7 @@ test("hidden and condensed triggers bound handovers without spending a clock", (
 	const send = toolRecord("send", { ts: TS + 2_000, toolName: "send" });
 	const quiet = toolRecord("quiet", { ts: TS + 2_000, toolName: "no_reply" });
 	const select = createResponseStampSelector();
-	const clocks = (rows) => [...select(visibleRecords(rows, true), rows)];
+	const clocks = (rows) => [...select(visibleRecords(rows, true), rows).keys()];
 	for (const boundary of [peer, compactPeer, terminal]) {
 		assert.deepEqual(
 			clocks([user, answer, boundary, update]),

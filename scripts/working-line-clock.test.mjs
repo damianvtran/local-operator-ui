@@ -1325,6 +1325,49 @@ test("a reconnect only resumes on visible growth; the observation is per row and
 	});
 });
 
+test("a plain message_end retires fallback Thinking before agent_end, but not a continuation", async () => {
+	const finish = (extra = {}) =>
+		live(acknowledgement, 3, {
+			type: "message_end",
+			message: {
+				...message,
+				content: [{ text: "All done." }],
+				stop_reason: "stop",
+				...extra,
+			},
+		});
+	const fold = {
+		activity_phase: "thinking",
+		activity_phase_started_at: PHASE_STARTED_EPOCH - 1,
+	};
+	await paneFixture(PHASE_STARTED_MS, async (api) => {
+		const transcript = finish();
+		await api.render(fold, { transcript: acknowledgement });
+		assert.match(api.line().textContent, respondingHeading);
+		await api.render(fold, { transcript });
+		assert.equal(api.line()?.textContent ?? null, null);
+		assert.equal(api.clockIds().length, 0);
+		await api.render(fold, { transcript, stopping: true });
+		assert.match(api.line().textContent, /^stopping/i);
+		await api.render(
+			{ ...fold, activity_phase_started_at: PHASE_STARTED_EPOCH + 1 },
+			{ transcript },
+		);
+		assert.match(api.line().textContent, thinkingHeading);
+		await api.render(fold, {
+			transcript: finish({ tool_calls: [{ id: "next" }] }),
+		});
+		assert.match(api.line().textContent, thinkingHeading);
+		await api.render(fold, {
+			transcript: live(transcript, 4, {
+				type: "message_start",
+				message: { ...message, id: "next" },
+			}),
+		});
+		assert.match(api.line().textContent, thinkingHeading);
+	});
+});
+
 test("withheld clocks still observe progress, release their timer, and leave overrides alone", async () => {
 	await paneFixture(PHASE_STARTED_MS, async (api) => {
 		const props = { transcript: acknowledgement, idleDisputed: true };

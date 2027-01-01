@@ -61,7 +61,11 @@ import type { ChatDraft } from "../../../shared/store/canonical-sessions-store";
 import { displayName } from "../components/trace/tool-row-model";
 import type { TranscriptRecord } from "./transcript-reducer";
 import { paintsSomething } from "./transcript-rows";
-import { isCompletionMarker } from "./turn-segments";
+import {
+	isCompletionMarker,
+	isFinalResponse,
+	reportsCompletedThought,
+} from "./turn-segments";
 
 /**
  * WHAT THE WORKING LINE SAYS, AS DATA RATHER THAN ENGLISH.
@@ -578,6 +582,8 @@ export type WorkingLineInput = {
 	 * derives exactly what it derived before.
 	 */
 	clockWithheld?: boolean;
+	/** The filtered tail cannot vouch for the latest work. */
+	hiddenTail?: boolean;
 	/** A question is pending; it outranks every working state (branding § 7). */
 	gate: boolean;
 	/**
@@ -677,6 +683,10 @@ export function deriveWorkingLine(
 
 function deriveLiveWorkingLine({
 	waiting,
+	hiddenTail,
+	stopping,
+	idleDisputed,
+	clockWithheld,
 	compacting,
 	compactingSince,
 	starting,
@@ -894,6 +904,24 @@ function deriveLiveWorkingLine({
 		// without this a viewer joining mid-model-call watched the label it just
 		// resumed start counting from its own arrival.
 		const since = foldedSeed("thinking");
+		// message_end can leave the producer streaming through bookkeeping.
+		// Retire only the fallback phase that the completed answer overtook.
+		// A newer model call (even with no visible text yet), a tool above,
+		// or a disputed/cached wait still has work of its own to report.
+		if (
+			!starting &&
+			!stopping &&
+			!idleDisputed &&
+			!clockWithheld &&
+			!hiddenTail &&
+			since !== null &&
+			tail?.kind === "assistant" &&
+			!tail.error &&
+			reportsCompletedThought(tail) &&
+			isFinalResponse(tail) &&
+			since <= (tail.settledAt ?? tail.ts)
+		)
+			return null;
 		return {
 			activity: { kind: "thinking" },
 			phase: "thinking",
@@ -986,6 +1014,8 @@ export function workingLineInputFor(pane: {
 	idleDisputed?: boolean;
 	/** See `WorkingLineInput.clockWithheld`: the cached paint's clock-withhold. */
 	clockWithheld?: boolean;
+	/** The filtered tail cannot vouch for the latest work. */
+	hiddenTail?: boolean;
 	gate?: unknown;
 	unavailable: boolean;
 	records: TranscriptRecord[];
@@ -1035,6 +1065,7 @@ export function workingLineInputFor(pane: {
 		...(pane.idleDisputed === true ? { idleDisputed: true } : {}),
 		// Spread, for the same shape reason as `folded` above.
 		...(pane.clockWithheld === true ? { clockWithheld: true } : {}),
+		...(pane.hiddenTail ? { hiddenTail: true } : {}),
 		gate: Boolean(pane.gate),
 		unavailable: pane.unavailable,
 		...folded,
