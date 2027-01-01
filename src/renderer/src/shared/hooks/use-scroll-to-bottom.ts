@@ -10,6 +10,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useReducer,
 	useRef,
 	useSyncExternalStore,
 } from "react";
@@ -89,6 +90,53 @@ export const useScrollToBottomController = (
 	const { contentKey, activity } = options;
 	const internalContainerRef = useRef<HTMLDivElement | null>(null);
 	const containerRef = externalContainerRef || internalContainerRef;
+	/*
+	 * THE SCROLL BOX ELEMENT IS PART OF THE BINDING (review round 1, M1).
+	 *
+	 * The scroll listener and the content ResizeObserver below capture
+	 * `containerRef.current` once and then live for the conversation
+	 * (`contentKey`). The deferred transcript mount (perf/deferred-pane-mount)
+	 * replaces the scroll box: the click commit paints a lightweight placeholder
+	 * scroller, and the commit that opens the gate (a snapshot fold or the ~80 ms
+	 * deadline) swaps in the real pane's scroller. That swap does not necessarily
+	 * render this hook's owner - the deadline opens the gate from the transcript's
+	 * own state - so a binding that only reacted to `contentKey` stayed attached
+	 * to the detached placeholder node: scroll events went unheard and the
+	 * observer never fired on the new content, leaving `isFarFromBottom` stuck
+	 * false on a cold switch.
+	 *
+	 * `containerRef.current` is therefore given an accessor that bumps
+	 * `containerEpoch` whenever the attached element changes, and the two
+	 * bindings list it among their deps: they re-read the current element, tear
+	 * the old binding down and attach to the new one. The FIRST attach is armed
+	 * away: React attaches the element in the mount commit before any layout
+	 * effect runs, and the bindings' own first run already reads it, so mounting
+	 * costs no extra render.
+	 */
+	const [containerEpoch, bumpContainerEpoch] = useReducer(
+		(n: number) => n + 1,
+		0,
+	);
+	const containerArmed = useRef(false);
+	useLayoutEffect(() => {
+		containerArmed.current = true;
+	}, []);
+	const instrumentedContainerRef =
+		useRef<React.RefObject<HTMLDivElement> | null>(null);
+	if (instrumentedContainerRef.current !== containerRef) {
+		instrumentedContainerRef.current = containerRef;
+		let value = containerRef.current;
+		Object.defineProperty(containerRef, "current", {
+			configurable: true,
+			enumerable: true,
+			get: () => value,
+			set: (next: HTMLDivElement | null) => {
+				if (next === value) return;
+				value = next;
+				if (containerArmed.current) bumpContainerEpoch();
+			},
+		});
+	}
 
 	const snapshotRef = useRef<ScrollToBottomSnapshot>(
 		EMPTY_SCROLL_TO_BOTTOM_SNAPSHOT,
@@ -327,6 +375,8 @@ export const useScrollToBottomController = (
 	 * changed.
 	 */
 	useEffect(() => {
+		// Re-run when the scroll box element is replaced (see containerEpoch).
+		void containerEpoch;
 		const container = containerRef.current;
 		if (!container) return;
 
@@ -365,6 +415,7 @@ export const useScrollToBottomController = (
 		};
 	}, [
 		clearPendingEcho,
+		containerEpoch,
 		containerRef,
 		contentKey,
 		handleScroll,
@@ -400,8 +451,9 @@ export const useScrollToBottomController = (
 	// changing the activity fingerprint. The wrapper can first appear when an
 	// empty conversation fills; never reinstall the observer for every token.
 	const hasRows = Boolean(activity?.count);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: retry attachment on empty/filled and conversation changes
+	// biome-ignore lint/correctness/useExhaustiveDependencies: retry attachment on empty/filled, conversation changes and a replaced scroll box
 	useEffect(() => {
+		void containerEpoch;
 		const container = containerRef.current;
 		if (!container) return;
 		// Share the scroll read, after the pager's resize pass has carried a
@@ -432,7 +484,7 @@ export const useScrollToBottomController = (
 			pending?.disconnect();
 			observer.disconnect();
 		};
-	}, [containerRef, contentKey, hasRows, handleScroll]);
+	}, [containerEpoch, containerRef, contentKey, hasRows, handleScroll]);
 
 	return {
 		containerRef,

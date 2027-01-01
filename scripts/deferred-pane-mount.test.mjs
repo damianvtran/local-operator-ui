@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { build } from "esbuild";
+import { build, stop } from "esbuild";
 import { JSDOM } from "jsdom";
 import { act, createElement as h } from "react";
 
@@ -124,12 +124,37 @@ const queryClient = new QueryClient({
 	defaultOptions: { queries: { retry: false, gcTime: 0 } },
 });
 
+/*
+ * The 28 MB of translated catalogues under `src/i18n/catalogues/` are not what
+ * this suite exercises (no assertion reads rendered copy); bundling them made
+ * the in-memory bundle ~40 MB and its import alone cost more than the test.
+ * Stub the catalogue JSON so `t()` falls back to its key, as it does for a
+ * missing message - the same boundary stub `scripts/open-trace.test.mjs` uses
+ * for `intl-messageformat`.
+ */
+const CATALOGUE_JSON_RE = /catalogues\/.*\.json$/;
+const ANY_RE = /.*/;
+const catalogueStub = {
+	name: "catalogue-stub",
+	setup(builder) {
+		builder.onResolve({ filter: CATALOGUE_JSON_RE }, () => ({
+			path: "catalogue",
+			namespace: "catalogue-stub",
+		}));
+		builder.onLoad({ filter: ANY_RE, namespace: "catalogue-stub" }, () => ({
+			contents: "export default {};",
+			loader: "js",
+		}));
+	},
+};
+
 const bundle = await build({
 	stdin: {
 		contents:
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\n' +
 			'export { openTrace } from "./src/renderer/src/features/chat/open-trace";\n' +
-			'export { TRANSCRIPT_DEFER_DEADLINE_MS } from "./src/renderer/src/features/chat/canonical/deferred-transcript-mount";',
+			'export { TRANSCRIPT_DEFER_DEADLINE_MS } from "./src/renderer/src/features/chat/canonical/deferred-transcript-mount";\n' +
+			'export { useScrollToBottomController } from "./src/renderer/src/shared/hooks/use-scroll-to-bottom";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -159,14 +184,21 @@ const bundle = await build({
 		"react/jsx-runtime",
 		"@tanstack/react-query",
 	],
+	plugins: [catalogueStub],
 });
 const bundlePath = new URL(
 	`./_deferred-pane-mount-${process.pid}.mjs`,
 	import.meta.url,
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { CanonicalTranscript, openTrace, TRANSCRIPT_DEFER_DEADLINE_MS } =
-	await import(bundlePath.href);
+// Free the esbuild service's memory before jsdom + React mount in this process.
+await stop();
+const {
+	CanonicalTranscript,
+	openTrace,
+	TRANSCRIPT_DEFER_DEADLINE_MS,
+	useScrollToBottomController,
+} = await import(bundlePath.href);
 await unlink(bundlePath);
 
 const SID = "deferred0137";
@@ -280,6 +312,7 @@ function mount(t, over = {}) {
 			),
 		);
 	t.after(() => {
+		rafQueue.length = 0;
 		act(() => root.unmount());
 		container.remove();
 		openTrace.fail(SID, "left");
@@ -350,7 +383,9 @@ test("(a)(b) a traced switch paints the placeholder first, then the transcript o
 		"no transcript content in the click commit",
 	);
 	assert.equal(pane.rows(), 0, "no transcript rows in the click commit");
-	await sleep(0);
+	await act(async () => {
+		await sleep(0);
+	});
 	assert.equal(placeholderAdds.count, 1);
 	assert.equal(contentAdds.count, 0);
 
@@ -360,7 +395,9 @@ test("(a)(b) a traced switch paints the placeholder first, then the transcript o
 	const content = pane.content();
 	assert.ok(content, "the transcript mounts in the snapshot's own commit");
 	assert.ok(pane.rows() > 0, "with its rows");
-	await sleep(0);
+	await act(async () => {
+		await sleep(0);
+	});
 	assert.equal(
 		contentAdds.count,
 		1,
@@ -384,7 +421,9 @@ test("(a)(b) a traced switch paints the placeholder first, then the transcript o
 		]),
 	});
 	assert.equal(pane.content(), content, "a later commit updates in place");
-	await sleep(TRANSCRIPT_DEFER_DEADLINE_MS + 60);
+	await act(async () => {
+		await sleep(TRANSCRIPT_DEFER_DEADLINE_MS + 60);
+	});
 	assert.equal(
 		pane.content(),
 		content,
@@ -420,7 +459,9 @@ test("(b) a snapshot already in hand at mount mounts the transcript immediately,
 	pane.render({ frontend: snapshotFrontend });
 	assert.ok(pane.content(), "the transcript is in the first commit");
 	assert.equal(pane.placeholder(), null, "no placeholder frame");
-	await sleep(0);
+	await act(async () => {
+		await sleep(0);
+	});
 	assert.equal(placeholderAdds.count, 0);
 });
 
@@ -444,7 +485,9 @@ test("(c) a cold switch falls back to the real transcript at the deadline", asyn
 	pane.render();
 	assert.ok(pane.placeholder(), "the placeholder paints in the click commit");
 	assert.equal(pane.content(), null);
-	await sleep(30);
+	await act(async () => {
+		await sleep(30);
+	});
 	assert.equal(
 		pane.content(),
 		null,
@@ -452,7 +495,10 @@ test("(c) a cold switch falls back to the real transcript at the deadline", asyn
 	);
 	let content = null;
 	while (content === null && performance.now() - started < 600) {
-		await sleep(5);
+		// Inside act(): the deadline timer's state update lands while we poll.
+		await act(async () => {
+			await sleep(5);
+		});
 		content = pane.content();
 	}
 	const elapsed = performance.now() - started;
@@ -469,7 +515,9 @@ test("(c) a cold switch falls back to the real transcript at the deadline", asyn
 		`promptly at the deadline (mounted at ${elapsed.toFixed(1)} ms)`,
 	);
 	assert.equal(pane.placeholder(), null, "the placeholder is replaced");
-	await sleep(TRANSCRIPT_DEFER_DEADLINE_MS + 40);
+	await act(async () => {
+		await sleep(TRANSCRIPT_DEFER_DEADLINE_MS + 40);
+	});
 	assert.equal(pane.content(), content, "the deadline mounts the pane once");
 });
 
@@ -505,4 +553,100 @@ test("(d) the click-time reading place is restored across the deferral even when
 
 test("the deadline constant is the bounded ~80 ms the trace header promises", () => {
 	assert.equal(TRANSCRIPT_DEFER_DEADLINE_MS, 80);
+});
+
+test("(M1) the scroll-to-bottom controller re-arms on the scroller the gate mounts", (t) => {
+	openTrace.begin(SID, "sidebar");
+	const containerRef = { current: null };
+	let controller = null;
+	function Harness({ frontend }) {
+		controller = useScrollToBottomController(containerRef, {
+			contentKey: SID,
+		});
+		return h(
+			QueryClientProvider,
+			{ client: queryClient },
+			h(CanonicalTranscript, {
+				frontend,
+				transcript: SEEDED,
+				conversationId: SID,
+				pagingSessionId: SID,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => false,
+				containerRef,
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				hydrationProven: true,
+				onReconnect: () => {},
+				restoredScroll: null,
+			}),
+		);
+	}
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(() => {
+		rafQueue.length = 0;
+		act(() => root.unmount());
+		container.remove();
+		openTrace.fail(SID, "left");
+	});
+	const flushFrames = () => {
+		for (let round = 0; round < 4 && rafQueue.length > 0; round += 1) {
+			const batch = rafQueue.splice(0);
+			act(() => {
+				for (const entry of batch) entry.callback(0);
+			});
+		}
+	};
+	act(() => root.render(h(Harness, { frontend: null })));
+	const placeholderScroller = container.querySelector(
+		"[data-lo-transcript-placeholder-scroller]",
+	);
+	assert.ok(placeholderScroller, "the placeholder scroller is mounted");
+	assert.equal(containerRef.current, placeholderScroller);
+	// The snapshot folds: the gate opens and the real pane's scroller replaces
+	// the placeholder's in that commit (the hook's owner need not re-render).
+	act(() => root.render(h(Harness, { frontend: snapshotFrontend })));
+	const scroller = container
+		.querySelector("[data-lo-transcript-content]")
+		.closest("[data-lo-canonical-transcript]");
+	assert.ok(scroller, "the real pane scroller is mounted");
+	assert.notEqual(
+		scroller,
+		placeholderScroller,
+		"the scroller element was replaced, which is what re-arms the controller",
+	);
+	assert.equal(containerRef.current, scroller);
+	Object.defineProperties(scroller, {
+		clientHeight: { configurable: true, value: 500 },
+		scrollHeight: { configurable: true, value: 2000 },
+	});
+	// At the tail: not far from bottom.
+	act(() => {
+		scroller.scrollTop = 1500;
+		scroller.dispatchEvent(new window.Event("scroll"));
+	});
+	flushFrames();
+	assert.equal(controller.store.getSnapshot().isFarFromBottom, false);
+	// Scrolled to the top: the scroll listener must be bound to THIS element.
+	act(() => {
+		scroller.scrollTop = 0;
+		scroller.dispatchEvent(new window.Event("scroll"));
+	});
+	flushFrames();
+	assert.equal(
+		controller.store.getSnapshot().isFarFromBottom,
+		true,
+		"scroll-to-top on the mounted scroller flips isFarFromBottom",
+	);
+	// And the content ResizeObserver follows the new scroll box.
+	assert.ok(
+		[...resizeObservers].some((observer) => observer.targets.has(scroller)),
+		"the ResizeObserver is bound to the scroller the gate mounted",
+	);
 });
