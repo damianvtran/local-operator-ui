@@ -640,7 +640,7 @@ export function useCloudCapacity(
 	{ pollMs = CLOUD_CAPACITY_POLL_MS }: { pollMs?: number } = {},
 ) {
 	const { accountId, token } = useObservedRadientAuthority();
-	return useQuery({
+	const query = useQuery({
 		queryKey: [...cloudKeys.capacity, token],
 		enabled: enabled && !!accountId,
 		queryFn: async () =>
@@ -658,6 +658,12 @@ export function useCloudCapacity(
 		},
 		refetchIntervalInBackground: false,
 	});
+	// Cached data may survive an in-flight refresh or a 503. It can still drive
+	// catalogue visibility, but must not advertise or authorize an hourly rate.
+	return {
+		...query,
+		quote: query.isSuccess && query.fetchStatus === "idle" ? query.data : null,
+	};
 }
 
 // The API orders by creation, not activity. Always refresh the head; spend at
@@ -817,16 +823,15 @@ export function useCloudCatalogueSync(): void {
 	// Fence the independent Zustand cache synchronously, including A -> B -> A.
 	useLayoutEffect(() => {
 		const sync = () => {
-			const owner = observedRadientAuthority(client).accountId
-				? radientAuthoritySnapshot(client)
-				: null;
+			const { accountId } = observedRadientAuthority(client);
+			const owner = accountId ? radientAuthoritySnapshot(client) : null;
 			const st = useCanonicalSessionsStore.getState();
 			if (
 				st.cloudCatalogueOwner === owner &&
 				(owner || !st.cloudCatalogueEnabled)
 			)
 				return;
-			resetCloudAccess(owner, !!owner);
+			resetCloudAccess(owner, !!owner, accountId);
 			if (st.cloudCatalogueOwner) {
 				client.removeQueries({
 					queryKey: ["desktop", "sessions", "search"],
@@ -845,15 +850,46 @@ export function useCloudCatalogueSync(): void {
 		};
 		sync();
 		const unsubscribe = subscribeRadientAuthority(client, sync);
+		// A refetch keeps the previous data until the next React commit. Revoke
+		// admission synchronously so a same-tick Send cannot use a stale price.
+		const releaseQuote = client.getQueryCache().subscribe(({ type, query }) => {
+			if (type !== "updated" && type !== "removed") return;
+			const st = useCanonicalSessionsStore.getState();
+			if (
+				st.cloudCreateCapacity &&
+				query.queryKey[1] === cloudKeys.capacity[1] &&
+				query.queryKey.at(-1) === st.cloudCatalogueOwner &&
+				(type === "removed" ||
+					query.state.status !== "success" ||
+					query.state.fetchStatus !== "idle" ||
+					query.state.data !== st.cloudCreateCapacity)
+			)
+				useCanonicalSessionsStore.setState({ cloudCreateCapacity: null });
+		});
 		return () => {
 			unsubscribe();
-			useCanonicalSessionsStore.setState({ cloudCatalogueDedicated: false });
+			releaseQuote();
+			useCanonicalSessionsStore.setState({
+				cloudCatalogueDedicated: false,
+				cloudCreateCapacity: null,
+			});
 		};
 	}, [client]);
 
 	useLayoutEffect(() => {
 		const st = useCanonicalSessionsStore.getState();
 		if (!accountId || st.cloudCatalogueOwner !== token) return;
+		// Even when a refetch returns structurally identical rates, its new
+		// dataUpdatedAt needs to restore admission after synchronous revocation.
+		const quote =
+			capacityAllows &&
+			capacity.dataUpdatedAt > 0 &&
+			capacity.quote?.eligible &&
+			!cloudAccessDenied(list.error)
+				? capacity.quote
+				: null;
+		if (st.cloudCreateCapacity !== quote)
+			useCanonicalSessionsStore.setState({ cloudCreateCapacity: quote });
 		if (!capacityAllows || cloudAccessDenied(list.error)) {
 			resetCloudAccess(token, false);
 			// Do not revive a cached page when capacity is restored.
@@ -877,7 +913,16 @@ export function useCloudCatalogueSync(): void {
 					dedicated: false,
 				});
 		}
-	}, [client, accountId, token, capacityAllows, list.error, list.isSuccess]);
+	}, [
+		client,
+		accountId,
+		token,
+		capacityAllows,
+		capacity.quote,
+		capacity.dataUpdatedAt,
+		list.error,
+		list.isSuccess,
+	]);
 }
 
 // A Query keeps its last good value on a refetch error. A denial revokes that

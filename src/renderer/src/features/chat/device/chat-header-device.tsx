@@ -435,7 +435,7 @@ const DevicePicker = ({
 					/* Finish only: let the shared menu keep its existing Window glass. */
 					data-lo-floating-finish=""
 					data-device-picker-busy={busy ? "" : undefined}
-					className="flex max-h-[26rem] w-80 flex-col overflow-hidden"
+					className="flex max-h-[min(26rem,var(--radix-dropdown-menu-content-available-height))] w-80 flex-col gap-1 overflow-hidden"
 					/*
 					 * THE MENU DOES NOT TAKE THE FOCUS BACK WHEN IT HANDS OFF (UX round 3, U6).
 					 * Radix restores focus to the trigger here, and that restore ran AFTER the
@@ -455,7 +455,7 @@ const DevicePicker = ({
 				>
 					<div
 						data-device-picker-list=""
-						className="min-h-0 flex-1 overflow-y-auto"
+						className="min-h-0 flex-1 scroll-py-1 overflow-y-auto"
 					>
 						<DropdownMenuLabel className="text-meta text-ink-dim">
 							{model.heading}

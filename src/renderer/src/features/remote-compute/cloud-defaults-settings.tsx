@@ -1,7 +1,7 @@
 /**
  * Radient Cloud defaults block inside `RadientAccountSection`.
  *
- * - Compute speed radio (`Cheaper` default on desktop / `Faster`), prices read from
+ * - Compute speed radio (`Cheaper` / `Faster` default on desktop), prices read from
  *   server `/cloud/capacity` via `cloudModeDisplayRate` (never hardcoded floats).
  * - Free compute line renders ONLY when server `capacity.free_hours.enabled === true`.
  * - Open Radient billing link opens the console billing page in a user click only.
@@ -9,12 +9,7 @@
 
 import type { CloudComputeMode } from "@shared/cloud-types";
 import { cloudModeDisplayRate } from "@shared/cloud-types";
-import {
-	Badge,
-	Button,
-	RadioGroup,
-	RadioGroupItem,
-} from "@shared/components/ui";
+import { Button, RadioGroup, RadioGroupItem } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
@@ -33,7 +28,7 @@ export const CloudDefaultsSettings: FC = () => {
 		(s) => s.setPreferredCloudMode,
 	);
 	const capacityQuery = useCloudCapacity(true, { pollMs: 60_000 });
-	const capacity = capacityQuery.data ?? null;
+	const capacity = capacityQuery.quote;
 
 	const rateLine = (mode: CloudComputeMode): string | null => {
 		// Never quote fallback rates before the vendor's capacity rates answer:
@@ -67,7 +62,7 @@ export const CloudDefaultsSettings: FC = () => {
 					{t("ui.chat.cloud_session.settings.compute_label")}
 				</legend>
 				<RadioGroup
-					value={preferredMode}
+					value={preferredMode ?? ""}
 					onValueChange={(next) => {
 						if (next === "cheap" || next === "fast") {
 							setPreferredMode(next);
@@ -86,13 +81,8 @@ export const CloudDefaultsSettings: FC = () => {
 							>
 								<RadioGroupItem value={mode} id={id} className="mt-0.5" />
 								<span className="flex min-w-0 flex-1 flex-col gap-1">
-									<span className="flex items-center gap-2 text-body-sm text-ink">
-										<span>{cloudModeLabel(mode)}</span>
-										{mode === "cheap" ? (
-											<Badge variant="neutral">
-												{t("ui.chat.cloud_session.tier.recommended")}
-											</Badge>
-										) : null}
+									<span className="text-body-sm text-ink">
+										{cloudModeLabel(mode)}
 									</span>
 									{rate ? (
 										<span className="text-meta text-ink-muted">{rate}</span>
