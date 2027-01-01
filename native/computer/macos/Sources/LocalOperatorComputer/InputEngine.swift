@@ -331,11 +331,15 @@ public final class InputEngine: @unchecked Sendable {
         package let lease: LeaseInfo
         package let target: Target
         package let allowDisplayWideDispatch: Bool
+        let clickEvidence: WindowClickEvidence?
 
-        package init(lease: LeaseInfo, target: Target, allowDisplayWideDispatch: Bool = false) {
+        package init(lease: LeaseInfo, target: Target, allowDisplayWideDispatch: Bool = false,
+                     clickEvidence: WindowClickEvidence? = nil) {
             self.lease = lease
-            self.target = target
+            // An app-only observation still photographed one specific window.
+            self.target = clickEvidence.map { Target(appId: target.appId, windowId: $0.window.id) } ?? target
             self.allowDisplayWideDispatch = allowDisplayWideDispatch
+            self.clickEvidence = clickEvidence
         }
     }
 
@@ -796,7 +800,7 @@ public final class InputEngine: @unchecked Sendable {
             x: Int,
             y: Int,
             normalized: NormalizedPoint?
-        ) throws -> (nativePoint: PixelPoint, desktopPoint: CGPoint, isDisplayFrame: Bool) {
+        ) throws -> (nativePoint: PixelPoint, desktopPoint: CGPoint, isDisplayFrame: Bool, clickEvidence: WindowClickEvidence?) {
             let resolved = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
@@ -814,7 +818,7 @@ public final class InputEngine: @unchecked Sendable {
 
         switch dispatchAction {
         case let .click(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
+            let (nativePt, desktopPt, isDisplayFrame, evidence) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
@@ -823,7 +827,8 @@ public final class InputEngine: @unchecked Sendable {
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
-            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame,
+                                         clickEvidence: evidence)
             let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
             try await glideBeforeEvent(to: desktopPt, anchor: anchor)
             try revalidate()
@@ -831,7 +836,7 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .doubleClick(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
+            let (nativePt, desktopPt, isDisplayFrame, evidence) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
@@ -840,7 +845,8 @@ public final class InputEngine: @unchecked Sendable {
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
-            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame,
+                                         clickEvidence: evidence)
             let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
             try await glideBeforeEvent(to: desktopPt, anchor: anchor)
             try revalidate()
@@ -848,7 +854,7 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .tripleClick(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
+            let (nativePt, desktopPt, isDisplayFrame, evidence) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
@@ -857,7 +863,8 @@ public final class InputEngine: @unchecked Sendable {
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
-            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame)
+            let input = InputDestination(lease: lease, target: target, allowDisplayWideDispatch: isDisplayFrame,
+                                         clickEvidence: evidence)
             let anchor = resolvePreAnchor(desktopPt: desktopPt, isDisplayFrame: isDisplayFrame)
             try await glideBeforeEvent(to: desktopPt, anchor: anchor)
             try revalidate()
@@ -865,7 +872,7 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .hover(observationId, frameId, x, y):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
+            let (nativePt, desktopPt, isDisplayFrame, _) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
@@ -882,7 +889,7 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .mouseDown(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
+            let (nativePt, desktopPt, isDisplayFrame, _) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
@@ -899,7 +906,7 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .mouseUp(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
+            let (nativePt, desktopPt, isDisplayFrame, _) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
@@ -916,7 +923,7 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .drag(observationId, frameId, startX, startY, endX, endY, button, durationMs, modifiers, waypoints):
-            let (startNative, startDesktop, isDisplayFrame) = try resolveDesktopPoint(
+            let (startNative, startDesktop, isDisplayFrame, _) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: startX,
@@ -932,7 +939,7 @@ public final class InputEngine: @unchecked Sendable {
             let waypointTargets = normalizedTargets?.waypoints ?? []
             for (index, wp) in waypoints.enumerated() {
                 let wpNormalized = waypointTargets.indices.contains(index) ? waypointTargets[index] : nil
-                let (_, wpDesktop, _) = try resolveDesktopPoint(
+                let (_, wpDesktop, _, _) = try resolveDesktopPoint(
                     observationId: observationId,
                     frameId: frameId,
                     x: wp.x,
@@ -946,7 +953,7 @@ public final class InputEngine: @unchecked Sendable {
                     normalizedWaypoints.append(NormalizedReceiptPoint(wpNormalized, desktop: wpDesktop))
                 }
             }
-            let (endNative, endDesktop, _) = try resolveDesktopPoint(
+            let (endNative, endDesktop, _, _) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: endX,
@@ -992,7 +999,7 @@ public final class InputEngine: @unchecked Sendable {
             }
 
         case let .scroll(observationId, frameId, x, y, deltaX, deltaY, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
+            let (nativePt, desktopPt, isDisplayFrame, _) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
@@ -1344,7 +1351,7 @@ public final class InputEngine: @unchecked Sendable {
         normalized: NormalizedPoint? = nil,
         expectedTarget: Target,
         lease: LeaseInfo
-    ) throws -> (nativePoint: PixelPoint, desktopPoint: CGPoint, isDisplayFrame: Bool) {
+    ) throws -> (nativePoint: PixelPoint, desktopPoint: CGPoint, isDisplayFrame: Bool, clickEvidence: WindowClickEvidence?) {
         guard let frameId else {
             // Direct screen coordinates: top-left display points, no observation/frame needed.
             guard lease.cursorScope == .desktop else {
@@ -1369,7 +1376,7 @@ public final class InputEngine: @unchecked Sendable {
                     message: "Screen coordinate (\(x), \(y)) lies outside active displays."
                 )
             }
-            return (resolved.native, resolved.desktop, true)
+            return (resolved.native, resolved.desktop, true, nil)
         }
         guard let observationId else {
             throw ComputerAPIError(
@@ -1418,11 +1425,11 @@ public final class InputEngine: @unchecked Sendable {
                 // The integer native pixel is derived only for the compatibility receipt
                 // field; the dispatched desktop point keeps the full float precision.
                 let nativePt = meta.geometry.normalizedToNativePixel(u: normalized.u, v: normalized.v)
-                return (nativePt, CGPoint(x: desktop.x, y: desktop.y), isDisplayFrame)
+                return (nativePt, CGPoint(x: desktop.x, y: desktop.y), isDisplayFrame, meta.clickEvidence)
             }
             let nativePt = try meta.geometry.modelToNative(x: x, y: y)
             let desktop = try meta.geometry.modelToDesktopLogical(x: x, y: y, captureBounds: meta.captureBounds)
-            return (nativePt, CGPoint(x: desktop.x, y: desktop.y), isDisplayFrame)
+            return (nativePt, CGPoint(x: desktop.x, y: desktop.y), isDisplayFrame, meta.clickEvidence)
         } catch let geoErr as FrameGeometryError {
             let code: String
             if case .invalidNormalizedCoordinate = geoErr {
@@ -1721,8 +1728,21 @@ public final class InputEngine: @unchecked Sendable {
         at point: CGPoint,
         button: MouseButton,
         clickCount: Int,
-        modifiers: [String]
+        modifiers: [String],
+        sampleWindow: ((Target) async throws -> CGImage)? = nil
     ) async throws {
+        // After the glide a lagging AX tree may still describe the previous
+        // row. Only resample an OCR-bearing window when clicking its text.
+        // Always run the fresh hit test and lease checks *after* this await.
+        if let evidence = input.clickEvidence {
+            let labels = evidence.labels.filter { $0.desktop.contains(point) }
+            if !labels.isEmpty {
+                let image: CGImage
+                if let sampleWindow { image = try await sampleWindow(input.target) }
+                else { image = try await captureEngine.sampleClickWindow(target: input.target, evidence: evidence) }
+                guard labels.allSatisfy({ $0.matches(image) }) else { throw WindowClickEvidence.stale() }
+            }
+        }
         // ARCH-2: Always run fresh frontmost point hit-testing BEFORE click synthesis
         // (matching `performDrag`), so obscured points never skip destination validation.
         let restoreHUD = try acquireHUDPassThrough(for: [point], lease: input.lease)
@@ -2697,7 +2717,10 @@ public final class InputEngine: @unchecked Sendable {
             resolution = axEngine.diagnoseInputDestination(target: target, at: point, scope: lease.cursorScope)
         }
         switch resolution {
-        case let .valid(_, bounds):
+        case let .valid(anchor, bounds):
+            if let expected = input.clickEvidence?.window, anchor?.window != expected {
+                throw WindowClickEvidence.stale()
+            }
             windowBounds = bounds
         case let .policyDenied(code, message):
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)

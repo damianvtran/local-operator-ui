@@ -2109,8 +2109,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 secureInput: secureActive
             )
 
-        case .windowScreenshot, .screenshot:
-            let windowScoped = (params.mode == .windowScreenshot)
+        case .windowScreenshot, .screenshot, .ocr:
+            let windowScoped = params.mode == .windowScreenshot || (params.mode == .ocr && normalizedDisplayId == nil)
             if windowScoped, params.target == nil {
                 throw ComputerAPIError(
                     httpStatus: 400,
@@ -2141,7 +2141,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 maxEdge: params.maxEdge,
                 format: params.format,
                 jpegQuality: params.jpegQuality,
-                includeImageData: true
+                includeImageData: params.mode != .ocr
             )
             if let pinned = pinnedTarget, params.crop == nil,
                axEngine.findWindowMetadata(target: pinned, cache: windowCache)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
@@ -2149,13 +2149,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
             }
 
-            var ocrBlocks: [OCRTextBlock]?
-            var ocrLatencyMs: Double?
-            if params.includeOcr == true, let cgImage = captured.cgImage {
-                let ocrOut = try await runVisionOCR(cgImage: cgImage, geometry: captured.frame.geometry)
-                ocrBlocks = ocrOut.blocks
-                ocrLatencyMs = ocrOut.latencyMs
-            }
+            let ocr = try await captureEngine.observationOCR(
+                observationId: obsId, params: params, captured: captured
+            )
 
             // Emit only after the frame is packaged. A display capture's bounds describe
             // the display, not the target window, so never aim at the display midpoint,
@@ -2174,76 +2170,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 tree: nil,
                 frame: captured.frame,
                 windowTitle: captured.windowTitle,
-                secureInput: IsSecureEventInputEnabled(),
-                ocrBlocks: ocrBlocks,
-                ocrLatencyMs: ocrLatencyMs
-            )
-
-        case .ocr:
-            let windowScoped = (normalizedDisplayId == nil)
-            if windowScoped, params.target == nil {
-                throw ComputerAPIError(
-                    httpStatus: 400,
-                    code: "invalid_params",
-                    message: "Observation mode '\(params.mode.rawValue)' requires 'target'."
-                )
-            }
-            let pinnedTarget: Target? = if windowScoped, let t = params.target, t.windowId != nil { t } else { nil }
-            if let pinned = pinnedTarget, axEngine.findWindowMetadata(target: pinned, cache: windowCache) == nil {
-                if axEngine.windowPresence(target: pinned) == .offSpace {
-                    throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
-                        appId: pinned.appId,
-                        windowId: pinned.windowId,
-                        reason: "window_off_space"
-                    )
-                }
-                throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window is unavailable.")
-            }
-            // Capture frame with full policy + Secure Input fences and cache `frame_id` for
-            // immediate pointer clicks, while omitting `data_b64` so OCR responses stay tiny.
-            let captured = try await captureEngine.captureSingleFrame(
-                observationId: obsId,
-                target: params.target,
-                windowScoped: windowScoped,
-                scale: params.scale,
-                displayId: normalizedDisplayId,
-                crop: params.crop,
-                maxEdge: params.maxEdge,
-                format: params.format,
-                jpegQuality: params.jpegQuality,
-                includeImageData: false
-            )
-            if let pinned = pinnedTarget, params.crop == nil,
-               axEngine.findWindowMetadata(target: pinned, cache: windowCache)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
-            {
-                throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
-            }
-            guard let cgImage = captured.cgImage else {
-                throw ComputerAPIError(
-                    httpStatus: 500,
-                    code: "ocr_failed",
-                    message: "Captured frame image was unavailable for Vision OCR.",
-                    retryable: true
-                )
-            }
-            let ocrOut = try await runVisionOCR(cgImage: cgImage, geometry: captured.frame.geometry)
-            if let target = params.target {
-                await showReadingCue(
-                    context: context, target: target,
-                    bounds: windowScoped ? captured.windowBounds : nil, ticket: ticket
-                )
-            }
-            return ObservationResult(
-                observationId: obsId,
-                target: params.target,
-                capturedAt: now,
-                mode: .ocr,
-                tree: nil,
-                frame: captured.frame,
-                windowTitle: captured.windowTitle,
-                secureInput: false,
-                ocrBlocks: ocrOut.blocks,
-                ocrLatencyMs: ocrOut.latencyMs
+                secureInput: params.mode == .ocr ? false : IsSecureEventInputEnabled(),
+                ocrBlocks: ocr?.blocks,
+                ocrLatencyMs: ocr?.latencyMs
             )
 
         case .streamFrames:
@@ -2275,25 +2204,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 secureInput: secureActive,
                 frames: streamOut.frames,
                 streamTelemetry: streamOut.telemetry
-            )
-        }
-    }
-
-    /// Vision OCR over a captured frame. OCR is read-only observation of pixels the
-    /// capture path already allowed, so macOS Secure Event Input does not gate it:
-    /// secure fields stay redacted in AX output and are refused for AX value reads.
-    private func runVisionOCR(
-        cgImage: CGImage,
-        geometry: FrameGeometry
-    ) async throws -> VisionOCREngine.OCRResult {
-        do {
-            return try await VisionOCREngine.recognizeText(cgImage: cgImage, geometry: geometry)
-        } catch {
-            throw ComputerAPIError(
-                httpStatus: 500,
-                code: "ocr_failed",
-                message: "Vision OCR recognition failed: \(error.localizedDescription)",
-                retryable: true
             )
         }
     }
@@ -3229,6 +3139,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             pillController?.setLiveCue(source: .directUI, effectiveCue)
             let applied = voiceManager.applyVerifiedSpeech(bindingId: params.bindingId, speaking: true)
             return VoiceCueResult(applied: applied)
+
+        case .listening where params.code == "voice_lock_bystander":
+            // This is a presentation-only hint for an ambiguous follow-up, not an
+            // end-of-speech event. Never clear a newer check or a barge-in hold.
+            guard voiceManager.isStreamMode, voiceManager.inputReady,
+                  voiceManager.isCurrentCapture(params.voiceCapture),
+                  stateLock.withLock({
+                      directTaskState == .idle && currentMicState == .listening
+                          && effectiveLiveCueLocked() == nil && !bargeInPending
+                  }), let pill = pillController else { return VoiceCueResult(applied: false) }
+            pill.showFollowUpRetry()
+            return VoiceCueResult(applied: true)
 
         case .listening:
             let applied = voiceManager.applyVerifiedSpeech(bindingId: params.bindingId, speaking: false)

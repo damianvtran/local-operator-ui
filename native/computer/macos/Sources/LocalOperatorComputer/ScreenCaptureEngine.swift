@@ -19,6 +19,75 @@ public struct RecordedFrameMetadata: Sendable {
     public let geometry: FrameGeometry
     public let captureBounds: Rect
     public let capturedAt: Double
+    var clickEvidence: WindowClickEvidence? = nil
+}
+
+/// Only OCR-bearing window observations supply a local appearance check. Keep
+/// two bits per sample (at most 1 KiB per label) in the existing bounded
+/// frame cache; never retain the image, its text, or the provider's backing data.
+package struct WindowClickEvidence: Sendable {
+    let window: CursorWindow
+    let geometry: FrameGeometry
+    let labels: [Label]
+
+    static func stale() -> ComputerAPIError {
+        ComputerAPIError(httpStatus: 409, code: "stale_observation",
+                         message: "The observed window or label changed. Observe it again before clicking.",
+                         retryable: true)
+    }
+
+    struct Label: Sendable {
+        let desktop: CGRect
+        let pixels: Rect
+        private struct Strokes: Sendable {
+            var dark: UInt64 = 0
+            var light: UInt64 = 0
+        }
+        private let mask: [Strokes]
+
+        init(block: OCRTextBlock, image: CGImage) {
+            desktop = block.desktopBounds?.cgRect ?? .null
+            // Keep the hit region exact. Sample a glyph-height of context at
+            // either end of this line too: OCR's old ink box alone cannot see
+            // a new prefix/suffix, including one separated by a word space.
+            let line = block.bounds.cgRect
+            let left = max(0, line.minX - line.height)
+            let right = min(CGFloat(image.width), line.maxX + line.height)
+            pixels = Rect(x: left, y: line.minY, width: right - left, height: line.height)
+            mask = Self.shape(image, pixels)
+        }
+
+        // The outer thirds of local contrast carry stroke and background.
+        // Ignore the anti-aliased middle: selecting text can invert polarity
+        // and change glyph smoothing without moving or replacing the label.
+        private static func shape(_ image: CGImage, _ pixels: Rect) -> [Strokes] {
+            let samples = HFRFrameRingBuffer.sampleLumaGrid(cgImage: image, region: pixels)
+            guard let low = samples.min(), let high = samples.max(), high > low else { return [] }
+            let third = (high - low) / 3
+            var bits = [Strokes](repeating: Strokes(), count: (samples.count + 63) / 64)
+            for i in samples.indices {
+                let bit = UInt64(1) << (i % 64)
+                if samples[i] <= low + third { bits[i / 64].dark |= bit }
+                if samples[i] >= high - third { bits[i / 64].light |= bit }
+            }
+            return bits
+        }
+
+        func matches(_ image: CGImage) -> Bool {
+            let other = Self.shape(image, pixels)
+            guard !mask.isEmpty, mask.count == other.count else { return false }
+            var changed = 0, inverted = 0, light = 0, dark = 0
+            for (a, b) in zip(mask, other) {
+                changed += ((a.dark & b.light) | (a.light & b.dark)).nonzeroBitCount
+                inverted += ((a.light & b.light) | (a.dark & b.dark)).nonzeroBitCount
+                light += a.light.nonzeroBitCount
+                dark += a.dark.nonzeroBitCount
+            }
+            // Bound residual edge noise by the smaller population, not by
+            // whitespace. Don't let a long label hide a changed final digit.
+            return min(changed, inverted) <= min(3, min(light, dark) / 50)
+        }
+    }
 }
 
 /// Strict 3-tier Screen Capture Engine enforcing zero idle recording, bounded on-demand
@@ -46,6 +115,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let epoch: UInt64
         let createdAt: Double
         let filter: SCContentFilter
+        let window: CursorWindow?
         let logicalBounds: Rect
         let backingScale: Double
         let windowTitle: String?
@@ -89,17 +159,20 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         public let windowTitle: String?
         public let windowBounds: Rect
         public let cgImage: CGImage?
+        public let window: CursorWindow?
 
         public init(
             frame: CapturedFrame,
             windowTitle: String?,
             windowBounds: Rect,
-            cgImage: CGImage? = nil
+            cgImage: CGImage? = nil,
+            window: CursorWindow? = nil
         ) {
             self.frame = frame
             self.windowTitle = windowTitle
             self.windowBounds = windowBounds
             self.cgImage = cgImage
+            self.window = window
         }
     }
 
@@ -303,22 +376,12 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
     // MARK: - Tier 1 Single-Shot GPU-Scaled Screenshot (Zero Persistent SCStream)
 
-    /// Captures a single on-demand GPU-scaled frame (`window_screenshot` or display `screenshot`)
-    /// using `SCScreenshotManager.captureImage(contentFilter:configuration:)`, enforcing
-    /// `PolicyEngine.evaluateVisualObservation` pre-flights
-    /// and post-window-match.
-    public func captureSingleFrame(
-        observationId: String,
-        target: Target?,
-        windowScoped: Bool,
-        scale: Double? = nil,
-        displayId: String? = nil,
-        crop: Rect? = nil,
-        maxEdge: Int? = nil,
-        format: String? = nil,
-        jpegQuality: Double? = nil,
-        includeImageData: Bool = true
-    ) async throws -> CaptureOutput {
+    /// Shared policy-gated path for the initial observation and its last-mile
+    /// window check. The latter never encodes, caches, or publishes a new frame.
+    private func captureImage(
+        target: Target?, windowScoped: Bool, scale: Double? = nil, displayId: String? = nil,
+        crop: Rect?, maxEdge: Int? = nil, matching: WindowClickEvidence? = nil
+    ) async throws -> (CGImage, CachedContentFilter, FrameGeometry) {
         if windowScoped, target == nil {
             throw ComputerAPIError(
                 httpStatus: 400,
@@ -345,16 +408,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 details: ["permission": .string("screen_recording")]
             )
         }
-
-        let outputFormat = (format ?? "png").lowercased()
-        guard outputFormat == "png" || outputFormat == "jpeg" else {
-            throw ComputerAPIError(
-                httpStatus: 400,
-                code: "invalid_params",
-                message: "Screenshot 'format' must be 'png' or 'jpeg'."
-            )
-        }
-        let resolvedQuality = max(0.5, min(0.95, jpegQuality ?? 0.80))
 
         let resolvedFilter = try await resolveOrCacheFilter(
             target: target,
@@ -384,10 +437,12 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             maxEdge: maxEdge
         )
 
+        if let matching, resolvedFilter.window != matching.window { throw WindowClickEvidence.stale() }
+
         // GPU downscaling & cropping directly in ScreenCaptureKit (eliminates CPU resizeCGImage).
         let config = SCStreamConfiguration()
-        config.width = geo.modelWidth
-        config.height = geo.modelHeight
+        config.width = matching?.geometry.modelVisible.width ?? geo.modelWidth
+        config.height = matching?.geometry.modelVisible.height ?? geo.modelHeight
         config.showsCursor = false
         config.scalesToFit = true
         config.pixelFormat = kCVPixelFormatType_32BGRA
@@ -419,6 +474,91 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             )
         }
 
+        let geometry = try FrameGeometry(
+            native: FrameSize(width: geo.nativeWidth, height: geo.nativeHeight),
+            modelVisible: FrameSize(width: cgImage.width, height: cgImage.height),
+            captureBounds: geo.effectiveBounds,
+            cropRect: geo.cropRect
+        )
+        if let matching, geometry != matching.geometry { throw WindowClickEvidence.stale() }
+        return (cgImage, resolvedFilter, geometry)
+    }
+
+    func sampleClickWindow(target: Target, evidence: WindowClickEvidence) async throws -> CGImage {
+        try await captureImage(target: target, windowScoped: true, crop: evidence.geometry.cropRect,
+                               matching: evidence).0
+    }
+
+    /// Both `ocr` and `window_screenshot` with OCR publish clickable frames.
+    /// Bind the provider result to the actual capture, not the requested app:
+    /// a display capture may carry that same app as a policy target.
+    func observationOCR(
+        observationId: String, params: ObserveParams, captured: CaptureOutput,
+        recognize: (CGImage, FrameGeometry) async throws -> VisionOCREngine.OCRResult = { image, geometry in
+            try await VisionOCREngine.recognizeText(cgImage: image, geometry: geometry)
+        }
+    ) async throws -> VisionOCREngine.OCRResult? {
+        guard params.mode == .ocr || params.includeOcr == true else { return nil }
+        guard let image = captured.cgImage else {
+            throw ComputerAPIError(httpStatus: 500, code: "ocr_failed",
+                                   message: "Captured frame image was unavailable for Vision OCR.", retryable: true)
+        }
+        let result: VisionOCREngine.OCRResult
+        do {
+            result = try await recognize(image, captured.frame.geometry)
+        } catch {
+            throw ComputerAPIError(httpStatus: 500, code: "ocr_failed",
+                                   message: "Vision OCR recognition failed: \(error.localizedDescription)", retryable: true)
+        }
+        if let window = captured.window {
+            bindWindowOCR(observationId: observationId, frameId: captured.frame.frameId,
+                          window: window, image: image, blocks: result.blocks)
+        } else if lookupFrame(observationId: observationId, frameId: captured.frame.frameId)?.target != nil {
+            throw WindowClickEvidence.stale()
+        }
+        return result
+    }
+
+    func bindWindowOCR(observationId: String, frameId: String, window: CursorWindow,
+                       image: CGImage, blocks: [OCRTextBlock]) {
+        // OCR runs outside the cache lock. If its frame aged out, do not
+        // resurrect it or attach evidence to any other observation.
+        let labels = blocks.map { WindowClickEvidence.Label(block: $0, image: image) }
+        let key = "\(observationId)::\(frameId)"
+        lock.withLock {
+            guard let frame = frameCache[key], frame.target != nil else { return }
+            frameCache[key]?.clickEvidence = WindowClickEvidence(window: window, geometry: frame.geometry, labels: labels)
+        }
+    }
+
+    /// Captures a single on-demand GPU-scaled frame (`window_screenshot` or display `screenshot`)
+    /// using `SCScreenshotManager.captureImage(contentFilter:configuration:)`, enforcing
+    /// `PolicyEngine.evaluateVisualObservation` pre-flights
+    /// and post-window-match.
+    public func captureSingleFrame(
+        observationId: String,
+        target: Target?,
+        windowScoped: Bool,
+        scale: Double? = nil,
+        displayId: String? = nil,
+        crop: Rect? = nil,
+        maxEdge: Int? = nil,
+        format: String? = nil,
+        jpegQuality: Double? = nil,
+        includeImageData: Bool = true
+    ) async throws -> CaptureOutput {
+        let outputFormat = (format ?? "png").lowercased()
+        guard outputFormat == "png" || outputFormat == "jpeg" else {
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "Screenshot 'format' must be 'png' or 'jpeg'."
+            )
+        }
+        let resolvedQuality = max(0.5, min(0.95, jpegQuality ?? 0.80))
+        let (cgImage, resolvedFilter, geometry) = try await captureImage(
+            target: target, windowScoped: windowScoped, scale: scale, displayId: displayId, crop: crop, maxEdge: maxEdge
+        )
         let mimeType: String
         let dataB64: String?
         let sha256Hex: String
@@ -447,12 +587,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             }
         }
 
-        let geometry = try FrameGeometry(
-            native: FrameSize(width: geo.nativeWidth, height: geo.nativeHeight),
-            modelVisible: FrameSize(width: cgImage.width, height: cgImage.height),
-            captureBounds: geo.effectiveBounds,
-            cropRect: geo.cropRect
-        )
         let frameId = "f-\(UUID().uuidString.lowercased())"
 
         let meta = RecordedFrameMetadata(
@@ -460,7 +594,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             frameId: frameId,
             target: Self.cachedFrameTarget(requestedTarget: target, windowScoped: windowScoped),
             geometry: geometry,
-            captureBounds: geo.effectiveBounds,
+            captureBounds: geometry.captureBounds ?? resolvedFilter.logicalBounds,
             capturedAt: Date().timeIntervalSince1970
         )
         cacheFrame(meta)
@@ -477,7 +611,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             frame: payload,
             windowTitle: resolvedFilter.windowTitle,
             windowBounds: resolvedFilter.logicalBounds,
-            cgImage: cgImage
+            cgImage: cgImage,
+            window: resolvedFilter.window
         )
     }
 
@@ -1083,6 +1218,9 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             epoch: focusEpoch.currentEpoch,
             createdAt: ProcessInfo.processInfo.systemUptime,
             filter: filter,
+            window: windowScoped ? targetWindow.flatMap { win in
+                win.owningApplication.map { CursorWindow(pid: $0.processID, id: String(win.windowID), bounds: win.frame) }
+            } : nil,
             logicalBounds: logicalBounds,
             backingScale: backingScale,
             windowTitle: resolvedTitle
@@ -1128,7 +1266,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             target: existing.target,
             geometry: existing.geometry,
             captureBounds: existing.captureBounds,
-            capturedAt: existing.capturedAt
+            capturedAt: existing.capturedAt,
+            clickEvidence: existing.clickEvidence
         ))
         return true
     }

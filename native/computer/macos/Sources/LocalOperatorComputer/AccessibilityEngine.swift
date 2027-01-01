@@ -2528,15 +2528,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             )
         }
 
-        func staleRef() -> ComputerAPIError {
-            ComputerAPIError(
-                httpStatus: background ? 409 : 404,
-                code: "stale_ref",
-                message: "AX element ref '\(ref)' is missing or changed on '\(target.appId)'; re-observe first.",
-                retryable: true
-            )
-        }
-        guard let control = diffEngine.control(target: target, ref: ref), control.menu == nil else { throw staleRef() }
+        var staleRef: ComputerAPIError { Self.staleRef(target: target, ref: ref, background: background) }
+        guard let control = diffEngine.control(target: target, ref: ref), control.menu == nil else { throw staleRef }
         let element = control.element
 
         // Refuse setting or pressing secure password fields.
@@ -2570,7 +2563,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                   findBundleId(pid: pid) == target.appId,
                   let window = owningWindow(element), !CFEqual(window, element),
                   let expected = findAXWindow(pid: pid, windowId: id), Self.axWindowsEqual(window, expected) else {
-                throw staleRef()
+                throw staleRef
             }
             if case let .deny(code, message) = policy.evaluateInput(
                 target: target,
@@ -2599,15 +2592,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             }
         }
         try beforeDispatch()
-        if background {
-            // The provider may repurpose a view without any new observation.
-            // Check this exact handle after slow policy reads, then verify the
-            // ref wasn't retired concurrently and the lease is still current.
-            guard liveControl(element, role: role) == control, diffEngine.control(target: target, ref: ref) == control else {
-                throw staleRef()
-            }
-            try checkLease()
-        }
+        try validateAXDispatch(target: target, ref: ref, control: control, background: background,
+                               read: { liveControl(element, role: role, background: background) }, checkLease: checkLease)
         let err: AXError
         switch operation {
         case .press:
@@ -2644,14 +2630,40 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return anchor
     }
 
-    private func liveControl(_ element: AXUIElement, role: String) -> AXControl? {
+    private static func staleRef(target: Target, ref: String, background: Bool) -> ComputerAPIError {
+        ComputerAPIError(httpStatus: background ? 409 : 404, code: "stale_ref",
+                         message: "AX element ref '\(ref)' is missing or changed on '\(target.appId)'; re-observe first.",
+                         retryable: true)
+    }
+
+    // A foreground provider can recycle the very same view during a glide. Read
+    // the exact handle after policy checks, then detect retirement during that
+    // read and recheck the lease before either kind of semantic dispatch.
+    func validateAXDispatch(target: Target, ref: String, control: AXControl, background: Bool,
+                            read: () -> AXControl?, checkLease: () throws -> Void) throws {
+        guard read() == control, diffEngine.control(target: target, ref: ref) == control else {
+            throw Self.staleRef(target: target, ref: ref, background: background)
+        }
+        try checkLease()
+    }
+
+    private func liveControl(_ element: AXUIElement, role: String, background: Bool) -> AXControl? {
         var attributes = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
                           kAXIdentifierAttribute, kAXPlaceholderValueAttribute, kAXEnabledAttribute]
         if role == kAXButtonRole { attributes.append(kAXValueAttribute) }
-        var result: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &result) == .success,
-              let values = result as? [Any], values.count == attributes.count,
-              values[0] as? String == role, (values[6] as? Bool) != false else { return nil }
+        var error = AXError.success
+        guard let values = Self.copyMultipleAttributeValues(element, attributes: attributes, error: &error) else {
+            // Some foreground providers only support the same reduced or individual
+            // reads used at observation. Keep background's stricter batch contract.
+            guard !background, !Self.isTerminalAXConnectionError(error) else { return nil }
+            let attrs = readNodeAttributes(element: element)
+            guard attrs.role == role, attrs.enabled else { return nil }
+            let unnamed = Self.nonEmpty(attrs.title) == nil && Self.nonEmpty(attrs.description) == nil
+            return AXControl(element: element, role: role, subrole: attrs.subrole, title: attrs.title,
+                             description: attrs.description, identifier: attrs.identifier, placeholder: attrs.placeholder,
+                             buttonLabel: role == kAXButtonRole && unnamed ? attrs.value : nil)
+        }
+        guard values[0] as? String == role, (values[6] as? Bool) != false else { return nil }
         let title = values[2] as? String
         let description = values[3] as? String
         let unnamed = Self.nonEmpty(title) == nil && Self.nonEmpty(description) == nil
