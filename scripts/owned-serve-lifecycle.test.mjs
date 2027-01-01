@@ -83,6 +83,18 @@ const python = spawnSync(
  * this file failed and then hung on a runner with none.
  */
 process.env.PATH = env.PATH;
+/*
+ * `probeLauncherFor` runs the launcher with `process.env` (plus the bytecode
+ * guard), not with `shellEnv`: the fixture's fake package must be importable
+ * there too or every start's launcher probe would fail on ModuleNotFoundError.
+ */
+process.env.PYTHONPATH = home;
+/*
+ * What `local-operator --version` answers; the ready-successor handoff opt-in
+ * (`LOCAL_OPERATOR_RELOAD_ALLOW_PID_CHANGE`) is gated on this being at least
+ * the first release that publishes `handoff_from_pid` (`0.136.30`).
+ */
+writeFileSync(join(home, "launcher-version.txt"), "v0.136.29");
 assert.ok(python.startsWith("/"));
 mkdirSync(join(home, "bin"));
 mkdirSync(join(home, "local_operator"));
@@ -98,6 +110,10 @@ writeFileSync(
 import http.server, json, os, signal, subprocess, sys, threading, time
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--version':
+        version_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'launcher-version.txt')
+        print(open(version_file).read().strip())
+        return
     assert sys.argv[1] == 'serve', sys.argv
     port = int(sys.argv[sys.argv.index('--port') + 1])
     mode = os.environ.get('FIXTURE_MODE', '')
@@ -121,7 +137,7 @@ def main():
                 self.wfile.write(b'{"detail":{"code":"serve_reloading"}}')
                 return
             self.send_response(200); self.end_headers()
-            self.wfile.write(json.dumps({'pid': os.getpid(), 'name': 'local-operator serve python', 'mode': mode}).encode())
+            self.wfile.write(json.dumps({'pid': os.getpid(), 'name': 'local-operator serve python', 'mode': mode, 'allow_pid_change': os.environ.get('LOCAL_OPERATOR_RELOAD_ALLOW_PID_CHANGE')}).encode())
             if self.path == '/quit': threading.Thread(target=self.server.shutdown).start()
             if self.path == '/die': os._exit(3)
         def log_message(self, *args): pass
@@ -387,6 +403,48 @@ test("real owned servers: direct exec PID, external sentinel and durable runtime
 		`HTTP 200 owned=${aChild.pid}, second=${bChild.pid}, sentinel=${external.child.pid}, durable=${durableIdentity.pid}; owned exit=${JSON.stringify(result)}; survivors HTTP 200`,
 	);
 	await b.stop(false);
+});
+
+test("the ready-successor reload opt-in is gated on a backend new enough to publish handoff_from_pid", async () => {
+	assert.equal(bundle.supportsReadySuccessorHandoff("v0.136.30"), true);
+	assert.equal(bundle.supportsReadySuccessorHandoff("0.136.30"), true);
+	assert.equal(bundle.supportsReadySuccessorHandoff("v0.136.31"), true);
+	assert.equal(bundle.supportsReadySuccessorHandoff("v0.136.29"), false);
+	assert.equal(bundle.supportsReadySuccessorHandoff("v0.136.27"), false);
+	assert.equal(bundle.supportsReadySuccessorHandoff(null), false);
+	assert.equal(bundle.supportsReadySuccessorHandoff("not a version"), false);
+
+	/*
+	 * `0.136.29` was bumped before local-operator #6250 merged: a backend older
+	 * than the first release that can carry `handoff_from_pid` must keep today's
+	 * spawn environment (the server then refuses PID-changing handoff for a
+	 * desktop-owned daemon and reloads in place via execve).
+	 */
+	writeFileSync(join(home, "launcher-version.txt"), "v0.136.29");
+	const old = await manager();
+	assert.equal(await old.start(), true);
+	try {
+		assert.equal(
+			(await response(old.port)).allow_pid_change,
+			null,
+			"a backend older than 0.136.30 must not be opted into a pid-changing handoff",
+		);
+	} finally {
+		await old.stop(false).catch(() => {});
+	}
+
+	writeFileSync(join(home, "launcher-version.txt"), "v0.136.30");
+	const fresh = await manager();
+	assert.equal(await fresh.start(), true);
+	try {
+		assert.equal(
+			(await response(fresh.port)).allow_pid_change,
+			"1",
+			"a backend that publishes handoff_from_pid is opted into the ready-successor handoff",
+		);
+	} finally {
+		await fresh.stop(false).catch(() => {});
+	}
 });
 
 test("ignored graceful signal escalates only captured serve; normal/restart grace defaults", async () => {

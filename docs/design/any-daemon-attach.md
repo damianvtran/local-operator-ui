@@ -710,3 +710,18 @@ code against the design without re-deriving either.
    everything else is `warning`. The band's content column also GROWS so the
    action sits on the trailing edge in every state (agent review round 1's
    MINOR-2; scoped in `notice-band.ts`, not in `alert.tsx`).
+
+5. **Owned ready-successor handoff does not reach S1.** A desktop-owned daemon
+   may now reload by handing its bound listener to a ready successor process
+   (`LOCAL_OPERATOR_RELOAD_ALLOW_PID_CHANGE=1`, local-operator #6219/#6250)
+   instead of an in-place `execve`: the child this app spawned exits 0 and the
+   successor's serve record carries `handoff_from_pid === child.pid`. The
+   owned-lifecycle re-anchor (`BackendServiceManager.reanchorOwnedSuccessor`)
+   accepts that handoff only on exact proof - record `handoff_from_pid`, this
+   app's port, `desktop: true`, and `/health` answering under that record's
+   `instance_id` and pid - and then installs a successor-backed `OwnedServe`
+   generation: `owned` stays true, the `reanchored` observation updates identity
+   and pid, pairing is left to `recordTransportSuccess`, and no detach or
+   compatibility banner is produced. S1 remains for a daemon this app did not
+   spawn and for any succession the record cannot prove (the re-anchor is
+   fail-closed and falls through to the pre-existing exit handling).
