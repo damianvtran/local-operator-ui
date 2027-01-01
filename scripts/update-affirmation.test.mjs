@@ -3081,6 +3081,35 @@ test("only a newer matching deadline can finish convergence at a rolled-back ver
 	}
 });
 
+test("owned rollover convergence timeout forwards restartable=true so the panel never mislabels it as an external server", () => {
+	const handle = mountNotification();
+	updater.emit("backend-update-completed", {
+		...EXTERNAL_PROMOTION,
+		converging: true,
+		restartable: true,
+		appOwnedEnvironment: false,
+		observationId: 1,
+	});
+	handle.render();
+	assert.equal(useUpdateNoticeStore.getState().inflight.backend, true);
+
+	updater.emit("backend-update-not-available", {
+		...CHECK_AFTER_PROMOTION,
+		observationId: 2,
+		observationOnly: true,
+		convergenceEnded: true,
+		bootVersionVerified: false,
+		runningVersion: "0.113.8",
+		restartable: true,
+		appOwnedEnvironment: false,
+	});
+	handle.render();
+	assert.equal(useUpdateNoticeStore.getState().inflight.backend, false);
+	const copy = allCopy(handle).join(" ");
+	assert.match(copy, /Restart Local Operator/);
+	assert.doesNotMatch(copy, /started outside Local Operator/);
+});
+
 /**
  * R2-3: silence on SUCCESS is the one outcome this panel must not produce.
  *

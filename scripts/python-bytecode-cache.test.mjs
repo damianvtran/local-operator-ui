@@ -911,24 +911,39 @@ test("every backend spawn carries the prefix even with the shell-env load unreso
 			const [spawned] = globalThis.__loSpawns;
 			const env = spawned.options.env;
 
-			// The claim, asserted at the spawn: the interpreter this spawn runs
-			// cannot write bytecode into the bundle.
+			// Out-of-bundle installs (generations, managed-python, Homebrew, uv tools)
+			// explicitly strip PYTHONPYCACHEPREFIX and PYTHONDONTWRITEBYTECODE so
+			// CPython reads the install's pre-compiled __pycache__/*.pyc directly and
+			// never inherits a hostile in-bundle prefix from shellEnv.
 			assert.equal(
-				env.PYTHONPYCACHEPREFIX,
+				"PYTHONPYCACHEPREFIX" in env,
+				false,
+				`${label}: out-of-bundle spawn must strip PYTHONPYCACHEPREFIX (even a hostile in-bundle seed)`,
+			);
+			assert.equal(
+				"PYTHONDONTWRITEBYTECODE" in env,
+				false,
+				`${label}: out-of-bundle spawn must strip PYTHONDONTWRITEBYTECODE so generation .pyc files are used`,
+			);
+			// And when the spawn targets an interpreter inside a sealed .app bundle,
+			// backendSpawnEnv still enforces both the out-of-bundle prefix and refusal
+			// even while loadShellEnvironment is unresolved.
+			const inBundleEnv = manager.backendSpawnEnv(
+				"/Applications/Local Operator.app/Contents/Resources/python_aarch64/bin/python3",
+			);
+			assert.equal(
+				inBundleEnv.PYTHONPYCACHEPREFIX,
 				pythonBytecodeCacheDir(PATHS.userData),
-				`${label}: the spawn environment must carry the prefix`,
+				`${label}: in-bundle spawn must replace hostile prefix with userData cache`,
 			);
 			assert.ok(
-				!env.PYTHONPYCACHEPREFIX.includes(".app"),
-				`${label}: ${env.PYTHONPYCACHEPREFIX} is not outside every bundle`,
+				!inBundleEnv.PYTHONPYCACHEPREFIX.includes(".app"),
+				`${label}: ${inBundleEnv.PYTHONPYCACHEPREFIX} is not outside every bundle`,
 			);
-			// The refusal travels with the redirect: a spawn that carries one and not
-			// the other is the state this pair exists to prevent, and it is asserted
-			// at the spawn rather than only on the builder.
 			assert.equal(
-				env.PYTHONDONTWRITEBYTECODE,
+				inBundleEnv.PYTHONDONTWRITEBYTECODE,
 				"1",
-				`${label}: the interpreter must not be able to write bytecode at all`,
+				`${label}: in-bundle spawn must refuse bytecode writes`,
 			);
 			// Additive, never a replacement: the backend needs the operator's PATH
 			// to reach gh and brew.
@@ -1387,22 +1402,31 @@ test("the installer never executes the macOS in-bundle seed", async () => {
 	if (process.platform === "darwin") assert.equal(installer.findPython(), null);
 });
 
-test("the update service's python probe runs with the guards in the child's own environment", async () => {
+test("the update service's python probe guards in-bundle pythons and strips guards for out-of-bundle pythons", async () => {
 	const { LocalOperatorStartupMode, UpdateService } = await loadMainProcess();
 
 	const probeDir = mkdtempSync(join(tmpdir(), "lo-probe-python-"));
-	// The interpreter reports its OWN environment to a file, and `execFile` really
-	// runs it: the assertion is about what the bundled python inherits - the
-	// thing that decides whether its stdlib writes bytecode into the sealed
-	// bundle - rather than about what the app believes it passed. This probe is
-	// `pip show`, which compiles stdlib modules.
-	const envReport = join(probeDir, "child-env.txt");
-	const stub = join(probeDir, "python3");
-	writeFileSync(
-		stub,
-		`#!/bin/bash\nprintf '%s %s' "\${PYTHONPYCACHEPREFIX:-}" "\${PYTHONDONTWRITEBYTECODE:-}" > '${envReport}'\necho "Name: local-operator"\necho "Version: 0.54.0"\n`,
+	const inBundleDir = join(
+		probeDir,
+		"Local Operator.app",
+		"Contents",
+		"Resources",
+		"python_aarch64",
+		"bin",
 	);
-	chmodSync(stub, 0o755);
+	mkdirSync(inBundleDir, { recursive: true });
+	const envReport = join(probeDir, "child-env.txt");
+	const writeStub = (target) => {
+		writeFileSync(
+			target,
+			`#!/bin/bash\nprintf '%s|%s' "\${PYTHONPYCACHEPREFIX:-}" "\${PYTHONDONTWRITEBYTECODE:-}" > '${envReport}'\necho "Name: local-operator"\necho "Version: 0.54.0"\n`,
+		);
+		chmodSync(target, 0o755);
+	};
+	const inBundleStub = join(inBundleDir, "python3");
+	const outOfBundleStub = join(probeDir, "python3");
+	writeStub(inBundleStub);
+	writeStub(outOfBundleStub);
 
 	const service = new UpdateService(
 		{
@@ -1413,31 +1437,42 @@ test("the update service's python probe runs with the guards in the child's own 
 	);
 	const interval = service.updateCheckInterval;
 	try {
+		// In-bundle python MUST receive an out-of-bundle prefix and refusal flag.
 		assert.equal(
-			await service.readBundledBackendVersion(stub),
+			await service.readBundledBackendVersion(inBundleStub),
 			"0.54.0",
-			"the probe's output must still parse",
+			"the in-bundle probe's output must still parse",
 		);
-		// The invariant rather than equality with the test's temp userData: the
-		// guard is that the child carries a usable prefix and the refusal, and a
-		// caller whose own shell already exports an absolute, outside-bundle prefix
-		// is a case the module keeps on purpose - so equality here made this case
-		// measure the shell it was run from (measured: green on CI, red in an agent
-		// shell, on the operator's machine).
-		//
-		// Split at the LAST space rather than on every one: a real macOS prefix
-		// carries one (`.../Application Support/Local Operator/...`), so a split on
-		// every space would read the prefix's second word as the refusal.
-		const report = readFileSync(envReport, "utf8");
-		const boundary = report.lastIndexOf(" ");
+		const [inBundlePrefix, inBundleFlag] = readFileSync(
+			envReport,
+			"utf8",
+		).split("|");
 		assertUsablePrefix(
-			report.slice(0, boundary),
-			"the child's own environment must carry a prefix outside every bundle",
+			inBundlePrefix,
+			"in-bundle python must carry a prefix outside every bundle",
 		);
 		assert.equal(
-			report.slice(boundary + 1),
+			inBundleFlag,
 			"1",
-			"and the refusal beside it: the two are one guarantee, and the child is where it is observed",
+			"in-bundle python must carry PYTHONDONTWRITEBYTECODE=1",
+		);
+
+		// Out-of-bundle python MUST strip both variables so pre-compiled .pyc is used.
+		assert.equal(
+			await service.readBundledBackendVersion(outOfBundleStub),
+			"0.54.0",
+			"the out-of-bundle probe's output must still parse",
+		);
+		const [outPrefix, outFlag] = readFileSync(envReport, "utf8").split("|");
+		assert.equal(
+			outPrefix,
+			"",
+			"out-of-bundle python must strip PYTHONPYCACHEPREFIX",
+		);
+		assert.equal(
+			outFlag,
+			"",
+			"out-of-bundle python must strip PYTHONDONTWRITEBYTECODE",
 		);
 	} finally {
 		if (interval) clearInterval(interval);
@@ -1572,7 +1607,7 @@ test("every python-running runCommand call site in the update service passes the
 	);
 	assert.match(
 		probeCalls[0].text,
-		/env:\s*this\.pythonSpawnEnv\(\)/,
+		/env:\s*this\.pythonSpawnEnv\([^)]*\)/,
 		`the installer list probe must pass the guarded environment: ${probeCalls[0].text.replace(/\s+/g, " ")}`,
 	);
 	/*
@@ -1591,7 +1626,7 @@ test("every python-running runCommand call site in the update service passes the
 	);
 	assert.match(
 		venvCalls[0].text,
-		/env:\s*this\.pythonSpawnEnv\(\)/,
+		/env:\s*this\.pythonSpawnEnv\([^)]*\)/,
 		`the update path's environment creation must pass the guarded environment: ${venvCalls[0].text.replace(/\s+/g, " ")}`,
 	);
 	/*
@@ -1616,7 +1651,7 @@ test("every python-running runCommand call site in the update service passes the
 	const runnerCall = source.slice(runnerAt);
 	assert.match(
 		runnerCall,
-		/env:\s*\{\s*\.\.\.this\.pythonSpawnEnv\(\),\s*PATH:\s*updatePath\s*\}/,
+		/env:\s*\{\s*\.\.\.this\.pythonSpawnEnv\([^)]*\),\s*PATH:\s*updatePath\s*\}/,
 		"the global install's update child must pass the guarded environment plus the installer PATH",
 	);
 	/*
@@ -1657,8 +1692,8 @@ test("every python-running runCommand call site in the update service passes the
 	const verifyPreamble = source.slice(verifyAt, verifyProbeCalls[0].at);
 	assert.match(
 		verifyPreamble,
-		/const isolatedEnv = withPythonBytecodeCache\([\s\S]*?,\s*home,?\s*\);/,
-		"verifyInstalledEnvironment must build isolatedEnv via withPythonBytecodeCache(..., home)",
+		/const isolatedEnv = withPythonBytecodeCache\([\s\S]*?,\s*home(?:,\s*pythonPath)?,?\s*\);/,
+		"verifyInstalledEnvironment must build isolatedEnv via withPythonBytecodeCache(..., home, pythonPath)",
 	);
 	assert.doesNotMatch(
 		verifyPreamble,
@@ -1694,7 +1729,7 @@ test("every python-running runCommand call site in the update service passes the
 		 */
 		assert.match(
 			text,
-			/env:\s*(this\.pythonSpawnEnv\(\)|\{[^}]*\.\.\.this\.pythonSpawnEnv\(\))/,
+			/env:\s*(this\.pythonSpawnEnv\([^)]*\)|\{[^}]*\.\.\.this\.pythonSpawnEnv\([^)]*\))/,
 			`the python spawn at src/main/update-service.ts:${line} must pass the guarded environment: ${text.replace(/\s+/g, " ")}`,
 		);
 	}
@@ -2265,7 +2300,7 @@ function findChildProcessSites(files = mainProcessSources()) {
  * new one fails for being absent rather than for what it does.
  */
 const GUARDED_ENV =
-	/withPythonBytecodeCache|backendSpawnEnv\(\)|pythonSpawnEnv\(\)/;
+	/withPythonBytecodeCache|backendSpawnEnv\(|pythonSpawnEnv\(/;
 
 /**
  * A spawn that runs an interpreter this app ships, and the guard it must carry.
@@ -2369,8 +2404,8 @@ const SPAWN_SITES = [
 		 * `withPythonBytecodeCache` is applied.
 		 */
 		/env:\s*launch\.env/,
-		"the owned serve launch, whose plan carries the environment `this.backendSpawnEnv()` built, whichever interpreter it admitted",
-		/const env = this\.backendSpawnEnv\(\);/,
+		"the owned serve launch, whose plan carries the environment `this.backendSpawnEnv(targetExecutable)` built, whichever interpreter it admitted",
+		/const env = this\.backendSpawnEnv\(/,
 	),
 	passThrough(
 		"src/main/backend/owned-serve-launch.ts",
