@@ -1,0 +1,24 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "1b2b1c92239e-hub-lifecycle-uk",
+  "namespace": "ui.hub.lifecycle",
+  "locale": "uk",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+    "uk": "2a68dadce278f2ae173af3f396a52e2e940d70a608969f2b0933c9a88647d259"
+  },
+  "findings": [
+    {
+      "severity": "nit",
+      "id": "UK-LC-1",
+      "key": "ui.hub.lifecycle.status.archived_skills_shared",
+      "current": "{count, plural, one {# архівована навичка} few {# архівовані навички} many {# архівованих навичок} other {# архівованої навички}} у {organization}",
+      "proposed": "{count, plural, one {# архівована навичка} few {# архівовані навички} many {# архівованих навичок} other {# архівованої навички}} в {organization}",
+      "reason": "uk.md euphony: в after a vowel before a consonant (the one/few/other arms end навичка/навички); в {organization} is also the shipped ui.hub.subscriptions.enable_private form. у fits only the many arm (навичок)."
+    }
+  ]
+}

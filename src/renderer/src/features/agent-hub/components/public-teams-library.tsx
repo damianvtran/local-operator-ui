@@ -26,7 +26,10 @@ import {
 } from "../hooks/use-public-teams-query";
 import { useTeamPullMutation } from "../hooks/use-team-pull-mutation";
 import { publicHubFailureMessage } from "../public-hub-failure";
+import { ArchivedBadge } from "./archived-badge";
+import { ArchivedFilter, type ArchivedFilterValue } from "./archived-filter";
 import { DirectorySearch, featuredGrid, galleryGrid } from "./hub-directory";
+import { HubItemLifecycleControls } from "./hub-item-lifecycle-controls";
 import { HubPager } from "./hub-pager";
 import { matchingTeams, publicTeamGroups } from "./team-directory";
 import { TeamGalleryItem } from "./team-gallery-item";
@@ -78,13 +81,30 @@ export const PublicTeamsLibrary: FC<{
 	/** Whether this machine holds a Radient credential (pulling needs one). */
 	signedIn: boolean;
 	onOpenSettings: () => void;
-}> = ({ signedIn, onOpenSettings }) => {
+	archivedFilter?: ArchivedFilterValue;
+	onArchivedFilterChange?: (value: ArchivedFilterValue) => void;
+	userId?: string;
+}> = ({
+	signedIn,
+	onOpenSettings,
+	archivedFilter = "active",
+	onArchivedFilterChange = () => {},
+	userId,
+}) => {
 	const locale = useI18nLocale();
+	const archivedActive = archivedFilter === "archived";
+	const archivedSignedOut = archivedActive && !signedIn;
 	const [page, setPage] = useState(1);
 	const [searchText, setSearchText] = useState("");
 
 	const { teams, isLoading, isFetching, isError, error, refetch, pagination } =
-		usePublicTeamsQuery({ page, perPage: PUBLIC_TEAMS_PER_PAGE });
+		usePublicTeamsQuery({
+			page,
+			perPage: PUBLIC_TEAMS_PER_PAGE,
+			archived: archivedActive,
+			// Archived lists are the caller's own rows and need the credential.
+			enabled: archivedActive ? signedIn : true,
+		});
 
 	const pull = useTeamPullMutation();
 	const [failedTeamId, setFailedTeamId] = useState<string | null>(null);
@@ -219,12 +239,28 @@ export const PublicTeamsLibrary: FC<{
 					aria-label={t("ui.hub.teams.public.search_aria")}
 					data-testid="agent-hub-public-teams-search"
 				/>
+				<ArchivedFilter
+					section="teams"
+					value={archivedFilter}
+					onChange={(value) => {
+						onArchivedFilterChange(value);
+						setPage(1);
+					}}
+				/>
 				{pagination && pagination.totalPages > 1 && (
 					<span className="text-meta text-ink-dim">
 						{t("ui.hub.pages.teams.page_only")}
 					</span>
 				)}
 			</div>
+			{archivedSignedOut && (
+				<p
+					className="text-body-sm text-ink-muted"
+					data-testid="agent-hub-public-teams-archived-sign-in"
+				>
+					{t("ui.hub.lifecycle.archived.sign_in")}
+				</p>
+			)}
 			{signedIn ? null : (
 				<div
 					className="mb-3 flex flex-wrap items-center gap-2"
@@ -244,7 +280,7 @@ export const PublicTeamsLibrary: FC<{
 				</div>
 			)}
 
-			{coldLoading && (
+			{!archivedSignedOut && coldLoading && (
 				<div
 					aria-hidden="true"
 					className="flex max-w-4xl flex-col gap-3"
@@ -256,7 +292,7 @@ export const PublicTeamsLibrary: FC<{
 				</div>
 			)}
 
-			{!coldLoading && isError && (
+			{!archivedSignedOut && !coldLoading && isError && (
 				<Alert
 					variant="danger"
 					className="w-auto max-w-2xl"
@@ -285,16 +321,18 @@ export const PublicTeamsLibrary: FC<{
 				</Alert>
 			)}
 
-			{!coldLoading && !isError && teams.length === 0 && (
+			{!archivedSignedOut && !coldLoading && !isError && teams.length === 0 && (
 				<p
 					className="max-w-2xl text-body-sm text-ink-muted"
 					data-testid="agent-hub-public-teams-empty"
 				>
-					{t("ui.hub.teams.public.empty")}
+					{archivedActive
+						? t("ui.hub.lifecycle.empty.archived_teams")
+						: t("ui.hub.teams.public.empty")}
 				</p>
 			)}
 
-			{!coldLoading && !isError && teams.length > 0 && (
+			{!archivedSignedOut && !coldLoading && !isError && teams.length > 0 && (
 				<>
 					{visibleCount > 0 && (
 						<p
@@ -309,10 +347,15 @@ export const PublicTeamsLibrary: FC<{
 											total: teams.length,
 											query,
 										})
-									: t("ui.hub.pages.status.count.teams", {
-											count: totalRecords,
-											scope: t("ui.hub.pages.status.scope.public"),
-										})}
+									: archivedActive
+										? t("ui.hub.lifecycle.status.count.archived_teams", {
+												count: totalRecords,
+												scope: t("ui.hub.pages.status.scope.public"),
+											})
+										: t("ui.hub.pages.status.count.teams", {
+												count: totalRecords,
+												scope: t("ui.hub.pages.status.scope.public"),
+											})}
 							</span>
 						</p>
 					)}
@@ -361,6 +404,8 @@ export const PublicTeamsLibrary: FC<{
 													}
 													team={team}
 													catalogueTeams={teams}
+													archivedActive={archivedActive}
+													userId={userId}
 													pulling={pullingTeamId === team.id}
 													pullPending={pull.isPending}
 													onPull={handlePull}
@@ -406,6 +451,8 @@ const PublicTeamRow: FC<{
 	team: HubTeamRow;
 	catalogueTeams: readonly HubTeamRow[];
 	featured: boolean;
+	archivedActive: boolean;
+	userId: string | undefined;
 	openSettings?: () => void;
 	pulling: boolean;
 	pullPending: boolean;
@@ -423,6 +470,8 @@ const PublicTeamRow: FC<{
 	team,
 	catalogueTeams,
 	featured,
+	archivedActive,
+	userId,
 	openSettings,
 	pulling,
 	pullPending,
@@ -449,24 +498,38 @@ const PublicTeamRow: FC<{
 				team={team}
 				catalogueTeams={catalogueTeams}
 				featured={featured}
+				meta={(archivedActive || team.archived_at) && <ArchivedBadge />}
 				onPreview={setOpen}
 				actions={
-					<Button
-						ref={pullButtonRef}
-						data-glass-well=""
-						variant="tonal"
-						size="sm"
-						onClick={() => onPull(team)}
-						disabled={pullPending}
-						aria-busy={pulling}
-						aria-label={t("ui.hub.pages.teams.add_named", {
-							name: displayName,
-						})}
-					>
-						{pulling
-							? t("ui.hub.pages.teams.adding")
-							: t("ui.hub.pages.teams.add")}
-					</Button>
+					<>
+						{!archivedActive && (
+							<Button
+								ref={pullButtonRef}
+								data-glass-well=""
+								variant="tonal"
+								size="sm"
+								onClick={() => onPull(team)}
+								disabled={pullPending}
+								aria-busy={pulling}
+								aria-label={t("ui.hub.pages.teams.add_named", {
+									name: displayName,
+								})}
+							>
+								{pulling
+									? t("ui.hub.pages.teams.adding")
+									: t("ui.hub.pages.teams.add")}
+							</Button>
+						)}
+						<HubItemLifecycleControls
+							family="team"
+							scope={{ visibility: "public" }}
+							itemId={team.id}
+							itemName={displayName}
+							archived={archivedActive || !!team.archived_at}
+							isOwner={!!userId && team.account_id === userId}
+							viewerAccountId={userId}
+						/>
+					</>
 				}
 				feedback={
 					failed && (

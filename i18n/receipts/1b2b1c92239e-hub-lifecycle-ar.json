@@ -1,0 +1,32 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "1b2b1c92239e-hub-lifecycle-ar",
+  "namespace": "ui.hub.lifecycle",
+  "locale": "ar",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+    "ar": "719c8c57f367a367b5cad3097fa813e151dae419f7bf3437a85f79d891af0901"
+  },
+  "findings": [
+    {
+      "severity": "minor",
+      "id": "AR-LC-1",
+      "key": "ui.hub.lifecycle.refusal.not_a_member",
+      "current": "أنت لست عضوًا في هذه المؤسسة.",
+      "proposed": "حسابك ليس عضوًا في هذه المؤسسة.",
+      "reason": "ar.md bans a spelled-out pronoun «أنت» (address is written gender-neutrally with the ـك suffix). The shipped sibling ui.agents.publication.not_a_member.headline reads حسابك ليس عضوًا في تلك المؤسسة."
+    },
+    {
+      "severity": "minor",
+      "id": "AR-LC-2",
+      "key": "ui.hub.lifecycle.refusal.remote_revision_changed",
+      "current": "تغيّر العنصر منذ فتحت سجله. أعد تحميل السجل وحاول مرة أخرى.",
+      "proposed": "تغيّر العنصر منذ فتحك سجله. أعد تحميل السجل وحاول مرة أخرى.",
+      "reason": "ar.md forbids conjugating a second-person verb that would be gendered (فتحتَ/فتحتِ). The masdar فتحك is the guide's neutral alternative and matches the بعد فتحه pattern in ui.hub.conflict.body."
+    }
+  ]
+}

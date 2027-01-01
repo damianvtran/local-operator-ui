@@ -55,6 +55,7 @@ export async function listAgents(
 		description?: string;
 		sort?: string;
 		order?: string;
+		archived?: string;
 	},
 ): Promise<RadientApiResponse<PaginatedAgentList>> {
 	const query: Record<string, string | number> = { page, per_page: perPage };
@@ -337,6 +338,7 @@ export async function listOrgAgents(
 		description?: string;
 		sort?: string;
 		order?: string;
+		archived?: string;
 	},
 ): Promise<RadientApiResponse<PaginatedAgentList>> {
 	const query: Record<string, string | number> = { page, per_page: perPage };
@@ -361,10 +363,27 @@ export async function listOrgAgents(
  */
 export async function listOrgTeams(
 	tenantId: string,
+	archived = false,
 ): Promise<RadientApiResponse<HubTeamsResult>> {
 	return radientProxyEnvelope<HubTeamsResult>({
 		operation: "org_teams.list",
 		tenantId,
+		...(archived ? { query: { archived: "true" } } : {}),
+	});
+}
+
+/**
+ * Archived public teams (`teams.list` with `archived=true`) through the
+ * credential proxy. Archived rows are the caller's own, so the anonymous
+ * public catalogue cannot answer them.
+ */
+export async function listArchivedPublicTeams(
+	page = 1,
+	perPage = 12,
+): Promise<RadientApiResponse<PaginatedTeamList>> {
+	return radientProxyEnvelope<PaginatedTeamList>({
+		operation: "teams.list",
+		query: { page, per_page: perPage, archived: "true" },
 	});
 }
 

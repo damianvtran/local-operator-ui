@@ -7643,6 +7643,14 @@ export const STORIES = [
 	["agent-hub-page--org-teams-plan-lapsed", 1280, 900],
 	["agent-hub-page--teams-public-scope", 1280, 900],
 	["agent-hub-page--teams-signed-out", 1280, 900],
+	/* History, rollback, archive/restore/permanent delete (agent-hub-lifecycle.stories.tsx). */
+	["agent-hub-lifecycle--archived-agents-filter", 1280, 900],
+	["agent-hub-lifecycle--archived-empty", 1280, 900],
+	["agent-hub-lifecycle--archive-confirm", 1280, 900],
+	["agent-hub-lifecycle--restore", 1280, 900],
+	["agent-hub-lifecycle--permanent-delete-confirm", 1280, 900],
+	["agent-hub-lifecycle--history-dialog", 1280, 900],
+	["agent-hub-lifecycle--rollback-confirm", 1280, 900],
 	/*
 	 * The public catalogue's own states (2026-10-05): the read in flight, a hub
 	 * with nothing published, a hub that refused the read (and the same fixture

@@ -11,6 +11,8 @@ export type HubSkillManifest = {
 export type HubSkillContract = { revision_cas: number; skills: number };
 export type HubSkillRow = {
 	id: string;
+	/** Publisher account when the hub states it (used for public ownership). */
+	account_id?: string;
 	name: string;
 	description: string;
 	document_version: 1;
@@ -30,6 +32,8 @@ export type HubSkillRow = {
 	/** Opaque INCLUDING quotes; never synthesize/decode into a semantic version. */
 	revision: string;
 	sync_contract: HubSkillContract;
+	archived_at?: string;
+	archived_by?: string;
 };
 /**
  * The `bundle` sub-object a BUNDLE skill serves instead of `files` (core's
@@ -163,10 +167,28 @@ export function getPublicSkill(
  */
 export function listOrgSkills(
 	tenantId: string,
+	archived = false,
 ): Promise<RadientApiResponse<OrgSkillList>> {
 	return radientProxyEnvelope<OrgSkillList>({
 		operation: "org_skills.list",
 		tenantId,
+		...(archived ? { query: { archived: "true" } } : {}),
+	});
+}
+
+/**
+ * Archived PUBLIC skills through the credential proxy (`skills.list` with
+ * `archived=true`). The anonymous catalogue read cannot serve archived rows:
+ * they are scoped to the caller's own account, so this route carries the
+ * stored credential through the backend like every other write-scoped read.
+ */
+export function listArchivedPublicSkills(
+	page = 1,
+	perPage = 20,
+): Promise<RadientApiResponse<PublicSkillList>> {
+	return radientProxyEnvelope<PublicSkillList>({
+		operation: "skills.list",
+		query: { page, per_page: perPage, archived: "true" },
 	});
 }
 export function getOrgSkill(

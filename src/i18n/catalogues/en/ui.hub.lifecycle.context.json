@@ -1,0 +1,366 @@
+{
+	"ui.hub.lifecycle.action.archive": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.action.archive_aria": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.action.delete": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.action.delete_aria": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.action.history": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.action.history_aria": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.action.restore": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.action.restore_aria": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.action.restoring": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.archive.body": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.archive.busy": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.archive.confirm": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.archive.failed": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.archive.title": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.archived.sign_in": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.badge.archived": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.delete.body": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.delete.busy": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.delete.confirm": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.delete.failed": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.delete.title": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.empty.archived_agents.body": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.empty.archived_agents.title": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.empty.archived_skills": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.empty.archived_teams": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.filter.active": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.filter.archived": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.filter.legend": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.by_you": {
+		"role": "metadata line",
+		"tone": "plain",
+		"note": "Shown when the revision's actor_account_id matches the signed-in viewer's account id."
+	},
+	"ui.hub.lifecycle.history.close": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.current": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.empty": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.failed": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.loading": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.operation": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"operation": "Machine operation token (publish, update, rollback...)."
+		}
+	},
+	"ui.hub.lifecycle.history.revision": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"revision": "Content revision number."
+		}
+	},
+	"ui.hub.lifecycle.history.rollback_action": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.rollback_body": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"revision": "Content revision number."
+		}
+	},
+	"ui.hub.lifecycle.history.rollback_busy": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.rollback_confirm": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.rollback_failed": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.rollback_succeeded": {
+		"role": "status message",
+		"tone": "calm",
+		"placeholders": {
+			"revision": "The content revision number rolled back to."
+		}
+	},
+	"ui.hub.lifecycle.history.rollback_title": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"revision": "Content revision number."
+		}
+	},
+	"ui.hub.lifecycle.history.saved": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"date": "Calendar date, already formatted."
+		}
+	},
+	"ui.hub.lifecycle.history.select": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.title": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.history.title_named": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"name": "The item's display name."
+		}
+	},
+	"ui.hub.lifecycle.history.version": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"version": "Version string of the item at that revision."
+		}
+	},
+	"ui.hub.lifecycle.operation.create": {
+		"role": "revision operation label",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.operation.preexisting": {
+		"role": "revision operation label",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.operation.publish": {
+		"role": "revision operation label",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.operation.republish": {
+		"role": "revision operation label",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.operation.rollback": {
+		"role": "revision operation label",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.operation.update": {
+		"role": "revision operation label",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.operation.upload": {
+		"role": "revision operation label",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.already_current_revision": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.archive_required": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.generic": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.insufficient_role": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.item_archived": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.not_a_member": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.not_owner": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.precondition_required": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.remote_revision_changed": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.revision_bundle_unavailable": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.revision_not_found": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.refusal.unsupported_precondition": {
+		"role": "refusal sentence",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.restore.failed": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.status.archived_agents_scope": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"scope": "Already-translated scope phrase, e.g. 'in the public hub'."
+		}
+	},
+	"ui.hub.lifecycle.status.archived_skills": {
+		"role": "ui copy",
+		"tone": "plain"
+	},
+	"ui.hub.lifecycle.status.archived_skills_shared": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"organization": "Organization display name."
+		}
+	},
+	"ui.hub.lifecycle.status.archived_teams_scope": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"scope": "Already-translated scope phrase, e.g. 'in the public hub'."
+		}
+	},
+	"ui.hub.lifecycle.status.count.archived_agents": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"scope": "Already-translated scope phrase, e.g. 'in the public hub'."
+		}
+	},
+	"ui.hub.lifecycle.status.count.archived_teams": {
+		"role": "ui copy",
+		"tone": "plain",
+		"placeholders": {
+			"scope": "Already-translated scope phrase, e.g. 'in the public hub'."
+		}
+	},
+	"ui.hub.lifecycle.unsupported": {
+		"role": "ui copy",
+		"tone": "plain"
+	}
+}

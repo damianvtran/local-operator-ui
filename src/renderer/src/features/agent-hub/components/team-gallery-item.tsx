@@ -29,6 +29,7 @@ export function TeamGalleryItem({
 	feedback,
 	children,
 	onPreview,
+	meta,
 }: {
 	team: HubTeam;
 	/** The public listing or the already-indexed private listing, never a local lookup. */
@@ -39,6 +40,7 @@ export function TeamGalleryItem({
 	feedback?: ReactNode;
 	children?: ReactNode;
 	onPreview?: (open: boolean) => void;
+	meta?: ReactNode;
 }) {
 	// Subscribes to locale switches so leaf role labels repaint in place.
 	useI18nLocale();
@@ -87,6 +89,7 @@ export function TeamGalleryItem({
 			featured={featured}
 			description={teamDescription(team) ?? t("ui.hub.teams.no_description")}
 			byline={byline}
+			meta={meta}
 			facts={[
 				managerLabel,
 				[count, slotList(team, orgCatalogue)].filter(Boolean).join(" "),

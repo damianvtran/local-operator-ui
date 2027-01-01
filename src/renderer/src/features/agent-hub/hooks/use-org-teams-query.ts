@@ -20,19 +20,25 @@ import { useQuery } from "@tanstack/react-query";
 export const orgTeamKeys = {
 	all: ["org-teams"] as const,
 	list: (tenantId: string) => [...orgTeamKeys.all, "list", tenantId] as const,
+	archived: (tenantId: string) =>
+		[...orgTeamKeys.all, "list-archived", tenantId] as const,
 };
 
 export const useOrgTeamsQuery = ({
 	tenantId,
 	enabled = true,
+	archived = false,
 }: {
 	tenantId: string | undefined;
 	enabled?: boolean;
+	archived?: boolean;
 }) => {
 	const query = useQuery<HubTeamsResult, Error>({
-		queryKey: orgTeamKeys.list(tenantId ?? ""),
+		queryKey: archived
+			? orgTeamKeys.archived(tenantId ?? "")
+			: orgTeamKeys.list(tenantId ?? ""),
 		queryFn: async () => {
-			const response = await listOrgTeams(tenantId as string);
+			const response = await listOrgTeams(tenantId as string, archived);
 			return response.result ?? { teams: [] };
 		},
 		enabled: enabled && !!tenantId,

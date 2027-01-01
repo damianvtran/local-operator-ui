@@ -28,6 +28,26 @@ export type RadientOperation =
 	| "agents.create"
 	| "agents.update"
 	| "agents.delete"
+	| "agents.revisions"
+	| "agents.rollback"
+	| "agents.archive"
+	| "agents.restore"
+	/* Lifecycle + history for the hub families (design: hub history/archive).
+	 * Public teams/skills also gain authenticated list ops so archived rows
+	 * can be read through the stored credential; their active listings remain
+	 * the existing anonymous public read. */
+	| "teams.list"
+	| "teams.revisions"
+	| "teams.rollback"
+	| "teams.archive"
+	| "teams.restore"
+	| "teams.delete"
+	| "skills.list"
+	| "skills.revisions"
+	| "skills.rollback"
+	| "skills.archive"
+	| "skills.restore"
+	| "skills.delete"
 	| "agents.like"
 	| "agents.unlike"
 	| "agents.liked"
@@ -74,6 +94,21 @@ export type RadientOperation =
 	| "org_auto_sync.set"
 	| "org_skills.list"
 	| "org_skill.get"
+	| "org_agents.revisions"
+	| "org_agents.rollback"
+	| "org_agents.archive"
+	| "org_agents.restore"
+	| "org_agents.delete"
+	| "org_teams.revisions"
+	| "org_teams.rollback"
+	| "org_teams.archive"
+	| "org_teams.restore"
+	| "org_teams.delete"
+	| "org_skills.revisions"
+	| "org_skills.rollback"
+	| "org_skills.archive"
+	| "org_skills.restore"
+	| "org_skills.delete"
 	/*
 	 * The verification-email resend the quota notice offers on an unverified
 	 * Radient account (core PR2). It maps to the upstream's JWT-only

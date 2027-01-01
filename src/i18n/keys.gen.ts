@@ -153,6 +153,7 @@ import arUiHubCard from "./catalogues/ar/ui.hub.card.json";
 import arUiHubComments from "./catalogues/ar/ui.hub.comments.json";
 import arUiHubDetail from "./catalogues/ar/ui.hub.detail.json";
 import arUiHub from "./catalogues/ar/ui.hub.json";
+import arUiHubLifecycle from "./catalogues/ar/ui.hub.lifecycle.json";
 import arUiHubPages from "./catalogues/ar/ui.hub.pages.json";
 import arUiHubTaxonomy from "./catalogues/ar/ui.hub.taxonomy.json";
 import arUiHubTeams from "./catalogues/ar/ui.hub.teams.json";
@@ -370,6 +371,7 @@ import enUiHubCard from "./catalogues/en/ui.hub.card.json";
 import enUiHubComments from "./catalogues/en/ui.hub.comments.json";
 import enUiHubDetail from "./catalogues/en/ui.hub.detail.json";
 import enUiHub from "./catalogues/en/ui.hub.json";
+import enUiHubLifecycle from "./catalogues/en/ui.hub.lifecycle.json";
 import enUiHubPages from "./catalogues/en/ui.hub.pages.json";
 import enUiHubTaxonomy from "./catalogues/en/ui.hub.taxonomy.json";
 import enUiHubTeams from "./catalogues/en/ui.hub.teams.json";
@@ -587,6 +589,7 @@ import esUiHubCard from "./catalogues/es/ui.hub.card.json";
 import esUiHubComments from "./catalogues/es/ui.hub.comments.json";
 import esUiHubDetail from "./catalogues/es/ui.hub.detail.json";
 import esUiHub from "./catalogues/es/ui.hub.json";
+import esUiHubLifecycle from "./catalogues/es/ui.hub.lifecycle.json";
 import esUiHubPages from "./catalogues/es/ui.hub.pages.json";
 import esUiHubTaxonomy from "./catalogues/es/ui.hub.taxonomy.json";
 import esUiHubTeams from "./catalogues/es/ui.hub.teams.json";
@@ -804,6 +807,7 @@ import frUiHubCard from "./catalogues/fr/ui.hub.card.json";
 import frUiHubComments from "./catalogues/fr/ui.hub.comments.json";
 import frUiHubDetail from "./catalogues/fr/ui.hub.detail.json";
 import frUiHub from "./catalogues/fr/ui.hub.json";
+import frUiHubLifecycle from "./catalogues/fr/ui.hub.lifecycle.json";
 import frUiHubPages from "./catalogues/fr/ui.hub.pages.json";
 import frUiHubTaxonomy from "./catalogues/fr/ui.hub.taxonomy.json";
 import frUiHubTeams from "./catalogues/fr/ui.hub.teams.json";
@@ -1021,6 +1025,7 @@ import hiUiHubCard from "./catalogues/hi/ui.hub.card.json";
 import hiUiHubComments from "./catalogues/hi/ui.hub.comments.json";
 import hiUiHubDetail from "./catalogues/hi/ui.hub.detail.json";
 import hiUiHub from "./catalogues/hi/ui.hub.json";
+import hiUiHubLifecycle from "./catalogues/hi/ui.hub.lifecycle.json";
 import hiUiHubPages from "./catalogues/hi/ui.hub.pages.json";
 import hiUiHubTaxonomy from "./catalogues/hi/ui.hub.taxonomy.json";
 import hiUiHubTeams from "./catalogues/hi/ui.hub.teams.json";
@@ -1238,6 +1243,7 @@ import koUiHubCard from "./catalogues/ko/ui.hub.card.json";
 import koUiHubComments from "./catalogues/ko/ui.hub.comments.json";
 import koUiHubDetail from "./catalogues/ko/ui.hub.detail.json";
 import koUiHub from "./catalogues/ko/ui.hub.json";
+import koUiHubLifecycle from "./catalogues/ko/ui.hub.lifecycle.json";
 import koUiHubPages from "./catalogues/ko/ui.hub.pages.json";
 import koUiHubTaxonomy from "./catalogues/ko/ui.hub.taxonomy.json";
 import koUiHubTeams from "./catalogues/ko/ui.hub.teams.json";
@@ -1455,6 +1461,7 @@ import ptUiHubCard from "./catalogues/pt/ui.hub.card.json";
 import ptUiHubComments from "./catalogues/pt/ui.hub.comments.json";
 import ptUiHubDetail from "./catalogues/pt/ui.hub.detail.json";
 import ptUiHub from "./catalogues/pt/ui.hub.json";
+import ptUiHubLifecycle from "./catalogues/pt/ui.hub.lifecycle.json";
 import ptUiHubPages from "./catalogues/pt/ui.hub.pages.json";
 import ptUiHubTaxonomy from "./catalogues/pt/ui.hub.taxonomy.json";
 import ptUiHubTeams from "./catalogues/pt/ui.hub.teams.json";
@@ -1672,6 +1679,7 @@ import ruUiHubCard from "./catalogues/ru/ui.hub.card.json";
 import ruUiHubComments from "./catalogues/ru/ui.hub.comments.json";
 import ruUiHubDetail from "./catalogues/ru/ui.hub.detail.json";
 import ruUiHub from "./catalogues/ru/ui.hub.json";
+import ruUiHubLifecycle from "./catalogues/ru/ui.hub.lifecycle.json";
 import ruUiHubPages from "./catalogues/ru/ui.hub.pages.json";
 import ruUiHubTaxonomy from "./catalogues/ru/ui.hub.taxonomy.json";
 import ruUiHubTeams from "./catalogues/ru/ui.hub.teams.json";
@@ -1889,6 +1897,7 @@ import ukUiHubCard from "./catalogues/uk/ui.hub.card.json";
 import ukUiHubComments from "./catalogues/uk/ui.hub.comments.json";
 import ukUiHubDetail from "./catalogues/uk/ui.hub.detail.json";
 import ukUiHub from "./catalogues/uk/ui.hub.json";
+import ukUiHubLifecycle from "./catalogues/uk/ui.hub.lifecycle.json";
 import ukUiHubPages from "./catalogues/uk/ui.hub.pages.json";
 import ukUiHubTaxonomy from "./catalogues/uk/ui.hub.taxonomy.json";
 import ukUiHubTeams from "./catalogues/uk/ui.hub.teams.json";
@@ -2106,6 +2115,7 @@ import urUiHubCard from "./catalogues/ur/ui.hub.card.json";
 import urUiHubComments from "./catalogues/ur/ui.hub.comments.json";
 import urUiHubDetail from "./catalogues/ur/ui.hub.detail.json";
 import urUiHub from "./catalogues/ur/ui.hub.json";
+import urUiHubLifecycle from "./catalogues/ur/ui.hub.lifecycle.json";
 import urUiHubPages from "./catalogues/ur/ui.hub.pages.json";
 import urUiHubTaxonomy from "./catalogues/ur/ui.hub.taxonomy.json";
 import urUiHubTeams from "./catalogues/ur/ui.hub.teams.json";
@@ -2323,6 +2333,7 @@ import viUiHubCard from "./catalogues/vi/ui.hub.card.json";
 import viUiHubComments from "./catalogues/vi/ui.hub.comments.json";
 import viUiHubDetail from "./catalogues/vi/ui.hub.detail.json";
 import viUiHub from "./catalogues/vi/ui.hub.json";
+import viUiHubLifecycle from "./catalogues/vi/ui.hub.lifecycle.json";
 import viUiHubPages from "./catalogues/vi/ui.hub.pages.json";
 import viUiHubTaxonomy from "./catalogues/vi/ui.hub.taxonomy.json";
 import viUiHubTeams from "./catalogues/vi/ui.hub.teams.json";
@@ -2540,6 +2551,7 @@ import zhCNUiHubCard from "./catalogues/zh-CN/ui.hub.card.json";
 import zhCNUiHubComments from "./catalogues/zh-CN/ui.hub.comments.json";
 import zhCNUiHubDetail from "./catalogues/zh-CN/ui.hub.detail.json";
 import zhCNUiHub from "./catalogues/zh-CN/ui.hub.json";
+import zhCNUiHubLifecycle from "./catalogues/zh-CN/ui.hub.lifecycle.json";
 import zhCNUiHubPages from "./catalogues/zh-CN/ui.hub.pages.json";
 import zhCNUiHubTaxonomy from "./catalogues/zh-CN/ui.hub.taxonomy.json";
 import zhCNUiHubTeams from "./catalogues/zh-CN/ui.hub.teams.json";
@@ -2760,6 +2772,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiHubComments,
 	...enUiHubDetail,
 	...enUiHub,
+	...enUiHubLifecycle,
 	...enUiHubPages,
 	...enUiHubTaxonomy,
 	...enUiHubTeams,
@@ -2984,6 +2997,7 @@ export const bundledCatalogues: Readonly<
 		...arUiHubComments,
 		...arUiHubDetail,
 		...arUiHub,
+		...arUiHubLifecycle,
 		...arUiHubPages,
 		...arUiHubTaxonomy,
 		...arUiHubTeams,
@@ -3204,6 +3218,7 @@ export const bundledCatalogues: Readonly<
 		...esUiHubComments,
 		...esUiHubDetail,
 		...esUiHub,
+		...esUiHubLifecycle,
 		...esUiHubPages,
 		...esUiHubTaxonomy,
 		...esUiHubTeams,
@@ -3423,6 +3438,7 @@ export const bundledCatalogues: Readonly<
 		...frUiHubComments,
 		...frUiHubDetail,
 		...frUiHub,
+		...frUiHubLifecycle,
 		...frUiHubPages,
 		...frUiHubTaxonomy,
 		...frUiHubTeams,
@@ -3642,6 +3658,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiHubComments,
 		...hiUiHubDetail,
 		...hiUiHub,
+		...hiUiHubLifecycle,
 		...hiUiHubPages,
 		...hiUiHubTaxonomy,
 		...hiUiHubTeams,
@@ -3861,6 +3878,7 @@ export const bundledCatalogues: Readonly<
 		...koUiHubComments,
 		...koUiHubDetail,
 		...koUiHub,
+		...koUiHubLifecycle,
 		...koUiHubPages,
 		...koUiHubTaxonomy,
 		...koUiHubTeams,
@@ -4080,6 +4098,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiHubComments,
 		...ptUiHubDetail,
 		...ptUiHub,
+		...ptUiHubLifecycle,
 		...ptUiHubPages,
 		...ptUiHubTaxonomy,
 		...ptUiHubTeams,
@@ -4299,6 +4318,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiHubComments,
 		...ruUiHubDetail,
 		...ruUiHub,
+		...ruUiHubLifecycle,
 		...ruUiHubPages,
 		...ruUiHubTaxonomy,
 		...ruUiHubTeams,
@@ -4518,6 +4538,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiHubComments,
 		...ukUiHubDetail,
 		...ukUiHub,
+		...ukUiHubLifecycle,
 		...ukUiHubPages,
 		...ukUiHubTaxonomy,
 		...ukUiHubTeams,
@@ -4737,6 +4758,7 @@ export const bundledCatalogues: Readonly<
 		...urUiHubComments,
 		...urUiHubDetail,
 		...urUiHub,
+		...urUiHubLifecycle,
 		...urUiHubPages,
 		...urUiHubTaxonomy,
 		...urUiHubTeams,
@@ -4956,6 +4978,7 @@ export const bundledCatalogues: Readonly<
 		...viUiHubComments,
 		...viUiHubDetail,
 		...viUiHub,
+		...viUiHubLifecycle,
 		...viUiHubPages,
 		...viUiHubTaxonomy,
 		...viUiHubTeams,
@@ -5175,6 +5198,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiHubComments,
 		...zhCNUiHubDetail,
 		...zhCNUiHub,
+		...zhCNUiHubLifecycle,
 		...zhCNUiHubPages,
 		...zhCNUiHubTaxonomy,
 		...zhCNUiHubTeams,
@@ -13326,6 +13350,90 @@ export type MessageParams = {
 	"ui.hub.subscriptions.subscribe_description_blocked_unsourced": undefined;
 	"ui.hub.subscriptions.subscribe_description_unsourced": undefined;
 	"ui.hub.subscriptions.unsupported": undefined;
+	"ui.hub.lifecycle.action.archive": undefined;
+	"ui.hub.lifecycle.action.archive_aria": { name: string };
+	"ui.hub.lifecycle.action.delete": undefined;
+	"ui.hub.lifecycle.action.delete_aria": { name: string };
+	"ui.hub.lifecycle.action.history": undefined;
+	"ui.hub.lifecycle.action.history_aria": { name: string };
+	"ui.hub.lifecycle.action.restore": undefined;
+	"ui.hub.lifecycle.action.restore_aria": { name: string };
+	"ui.hub.lifecycle.action.restoring": undefined;
+	"ui.hub.lifecycle.archive.body": { name: string };
+	"ui.hub.lifecycle.archive.busy": undefined;
+	"ui.hub.lifecycle.archive.confirm": undefined;
+	"ui.hub.lifecycle.archive.failed": undefined;
+	"ui.hub.lifecycle.archive.title": { name: string };
+	"ui.hub.lifecycle.archived.sign_in": undefined;
+	"ui.hub.lifecycle.badge.archived": undefined;
+	"ui.hub.lifecycle.delete.body": { name: string };
+	"ui.hub.lifecycle.delete.busy": undefined;
+	"ui.hub.lifecycle.delete.confirm": undefined;
+	"ui.hub.lifecycle.delete.failed": undefined;
+	"ui.hub.lifecycle.delete.title": { name: string };
+	"ui.hub.lifecycle.empty.archived_agents.body": undefined;
+	"ui.hub.lifecycle.empty.archived_agents.title": undefined;
+	"ui.hub.lifecycle.empty.archived_skills": undefined;
+	"ui.hub.lifecycle.empty.archived_teams": undefined;
+	"ui.hub.lifecycle.filter.active": undefined;
+	"ui.hub.lifecycle.filter.archived": undefined;
+	"ui.hub.lifecycle.filter.legend": undefined;
+	"ui.hub.lifecycle.history.by_you": undefined;
+	"ui.hub.lifecycle.history.close": undefined;
+	"ui.hub.lifecycle.history.current": undefined;
+	"ui.hub.lifecycle.history.empty": undefined;
+	"ui.hub.lifecycle.history.failed": undefined;
+	"ui.hub.lifecycle.history.loading": undefined;
+	"ui.hub.lifecycle.history.operation": { operation: string };
+	"ui.hub.lifecycle.history.revision": { revision: string };
+	"ui.hub.lifecycle.history.rollback_action": undefined;
+	"ui.hub.lifecycle.history.rollback_body": { revision: string };
+	"ui.hub.lifecycle.history.rollback_busy": undefined;
+	"ui.hub.lifecycle.history.rollback_confirm": undefined;
+	"ui.hub.lifecycle.history.rollback_failed": undefined;
+	"ui.hub.lifecycle.history.rollback_succeeded": { revision: string };
+	"ui.hub.lifecycle.history.rollback_title": { revision: string };
+	"ui.hub.lifecycle.history.saved": { date: string };
+	"ui.hub.lifecycle.history.select": undefined;
+	"ui.hub.lifecycle.history.title": undefined;
+	"ui.hub.lifecycle.history.title_named": { name: string };
+	"ui.hub.lifecycle.history.version": { version: string };
+	"ui.hub.lifecycle.operation.create": undefined;
+	"ui.hub.lifecycle.operation.preexisting": undefined;
+	"ui.hub.lifecycle.operation.publish": undefined;
+	"ui.hub.lifecycle.operation.republish": undefined;
+	"ui.hub.lifecycle.operation.rollback": undefined;
+	"ui.hub.lifecycle.operation.update": undefined;
+	"ui.hub.lifecycle.operation.upload": undefined;
+	"ui.hub.lifecycle.refusal.already_current_revision": undefined;
+	"ui.hub.lifecycle.refusal.archive_required": undefined;
+	"ui.hub.lifecycle.refusal.generic": undefined;
+	"ui.hub.lifecycle.refusal.insufficient_role": undefined;
+	"ui.hub.lifecycle.refusal.item_archived": undefined;
+	"ui.hub.lifecycle.refusal.not_a_member": undefined;
+	"ui.hub.lifecycle.refusal.not_owner": undefined;
+	"ui.hub.lifecycle.refusal.precondition_required": undefined;
+	"ui.hub.lifecycle.refusal.remote_revision_changed": undefined;
+	"ui.hub.lifecycle.refusal.revision_bundle_unavailable": undefined;
+	"ui.hub.lifecycle.refusal.revision_not_found": undefined;
+	"ui.hub.lifecycle.refusal.unsupported_precondition": undefined;
+	"ui.hub.lifecycle.restore.failed": undefined;
+	"ui.hub.lifecycle.status.archived_agents_scope": { scope: string };
+	"ui.hub.lifecycle.status.archived_skills": { count: number };
+	"ui.hub.lifecycle.status.archived_skills_shared": {
+		count: number;
+		organization: string;
+	};
+	"ui.hub.lifecycle.status.archived_teams_scope": { scope: string };
+	"ui.hub.lifecycle.status.count.archived_agents": {
+		count: number;
+		scope: string;
+	};
+	"ui.hub.lifecycle.status.count.archived_teams": {
+		count: number;
+		scope: string;
+	};
+	"ui.hub.lifecycle.unsupported": undefined;
 	"ui.hub.pages.agent.details": undefined;
 	"ui.hub.pages.agent.preview": { name: string };
 	"ui.hub.pages.browse_aria": undefined;

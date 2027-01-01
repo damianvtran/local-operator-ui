@@ -1,0 +1,15 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "1b2b1c92239e-hub-lifecycle-ru",
+  "namespace": "ui.hub.lifecycle",
+  "locale": "ru",
+  "status": "passed",
+  "result": "clean",
+  "sha256": {
+    "en": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+    "ru": "5242ef7b30e9221c8efdb1da71617e2f5063c54183a0d9a4b2b29c2da50d3e89"
+  },
+  "findings": []
+}

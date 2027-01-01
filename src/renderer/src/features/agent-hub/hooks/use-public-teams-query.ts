@@ -31,6 +31,7 @@
 import {
 	PublicHubError,
 	getPublicTeam,
+	listArchivedPublicTeams,
 	listPublicTeams,
 } from "@shared/api/radient/agents-api";
 import type {
@@ -51,6 +52,9 @@ export const publicTeamKeys = {
 	all: ["public-teams"] as const,
 	list: (page: number, perPage: number) =>
 		[...publicTeamKeys.all, "list", { page, perPage }] as const,
+	/** Archived rows ride the authenticated relay op, a separate cache entry. */
+	archived: (page: number, perPage: number) =>
+		[...publicTeamKeys.all, "list-archived", { page, perPage }] as const,
 	detail: (teamId: string) =>
 		[...publicTeamKeys.all, "detail", teamId] as const,
 };
@@ -82,18 +86,25 @@ export const usePublicTeamsQuery = ({
 	page = 1,
 	perPage = PUBLIC_TEAMS_PER_PAGE,
 	enabled = true,
+	archived = false,
 }: {
 	page?: number;
 	perPage?: number;
 	enabled?: boolean;
+	archived?: boolean;
 } = {}) => {
 	const query = useQuery<
 		RadientApiResponse<PaginatedTeamList>,
 		Error,
 		PaginatedTeamList
 	>({
-		queryKey: publicTeamKeys.list(page, perPage),
-		queryFn: () => listPublicTeams(apiConfig.radientBaseUrl, page, perPage),
+		queryKey: archived
+			? publicTeamKeys.archived(page, perPage)
+			: publicTeamKeys.list(page, perPage),
+		queryFn: () =>
+			archived
+				? listArchivedPublicTeams(page, perPage)
+				: listPublicTeams(apiConfig.radientBaseUrl, page, perPage),
 		select: (data) => data.result,
 		enabled,
 		retry: retryPublicHubQuery,
@@ -109,7 +120,10 @@ export const usePublicTeamsQuery = ({
 		 * rule — never carry records across a scope — has no second scope here:
 		 * this key is the one read, and both halves of it move together.
 		 */
-		placeholderData: (previousData) => previousData,
+		placeholderData: (previousData, previousQuery) =>
+			archived && !previousQuery?.queryKey.includes("list-archived")
+				? undefined
+				: previousData,
 	});
 
 	return {
