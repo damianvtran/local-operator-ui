@@ -1130,16 +1130,31 @@ test("Fix 3(a)+(b): manual background prestage reuse, single-flight join, abort,
 	};
 
 	const harness = await loadUpdateServiceHarness(userData);
-	const service = new harness.UpdateService(harness.mainWindow, null, {
-		quietReason: null,
+	const prevPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+	const restorePlatform = () => {
+		if (prevPlatform) {
+			Object.defineProperty(process, "platform", prevPlatform);
+		} else {
+			Reflect.deleteProperty(process, "platform");
+		}
+	};
+	// startManualBackgroundPrestage(), prepareAppInstall(), and canScheduleOvernight()
+	// gate on darwin while test:desktop runs on Linux CI, and none of these assertions
+	// rely on macOS-only binaries.
+	Object.defineProperty(process, "platform", {
+		value: "darwin",
+		configurable: true,
 	});
-	service.runningBundleProbe = () => bundlePath;
-	service.runningFromDiskImage = () => null;
-	service.freeBytesAt = () => 50 * 1024 * 1024 * 1024;
-	service.inspectStagedSignature = async () => null;
-	service.downloadedArtifactPath = zipPath;
-
+	let service;
 	try {
+		service = new harness.UpdateService(harness.mainWindow, null, {
+			quietReason: null,
+		});
+		service.runningBundleProbe = () => bundlePath;
+		service.runningFromDiskImage = () => null;
+		service.freeBytesAt = () => 50 * 1024 * 1024 * 1024;
+		service.inspectStagedSignature = async () => null;
+		service.downloadedArtifactPath = zipPath;
 		// ---- 3(b) Artifact verification cache ----
 		let hashCalls = 0;
 		const origSha512 = harness.UpdateService.sha512Base64;
@@ -1376,6 +1391,23 @@ test("Fix 3(a)+(b): manual background prestage reuse, single-flight join, abort,
 		);
 		assert.equal(service.stagedManualApp, null);
 
+		// Non-darwin safety: manual background prestage is a clean no-op on Linux.
+		Object.defineProperty(process, "platform", {
+			value: "linux",
+			configurable: true,
+		});
+		try {
+			const stagesBeforeLinux = stageCalls;
+			service.startManualBackgroundPrestage(info);
+			assert.equal(service.manualPrestageInFlight, null);
+			assert.equal(stageCalls, stagesBeforeLinux);
+		} finally {
+			Object.defineProperty(process, "platform", {
+				value: "darwin",
+				configurable: true,
+			});
+		}
+
 		// Scenario 4 (MAJOR-4): With automatic updates enabled (canScheduleOvernight
 		// + automaticPreference=true + backgroundPrestageInitialDelayMs=0), emitting
 		// `update-downloaded` runs AT MOST ONE stageInstallerHandoff (never concurrent
@@ -1393,7 +1425,16 @@ test("Fix 3(a)+(b): manual background prestage reuse, single-flight join, abort,
 			const autoRoot = makeTempDir("lo-fix3-major4-");
 			const autoUserData = join(autoRoot, "userData");
 			mkdirSync(autoUserData, { recursive: true });
-			const autoHarness = await loadUpdateServiceHarness(autoUserData);
+			restorePlatform();
+			let autoHarness;
+			try {
+				autoHarness = await loadUpdateServiceHarness(autoUserData);
+			} finally {
+				Object.defineProperty(process, "platform", {
+					value: "darwin",
+					configurable: true,
+				});
+			}
 			const autoService = new autoHarness.UpdateService(
 				autoHarness.mainWindow,
 				null,
@@ -1504,7 +1545,8 @@ test("Fix 3(a)+(b): manual background prestage reuse, single-flight join, abort,
 			}
 		}
 	} finally {
-		service.dispose();
+		service?.dispose();
+		restorePlatform();
 	}
 });
 
