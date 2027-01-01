@@ -194,10 +194,14 @@ export function cloudRequestChannel(
 			if (card.binding && interrupted.has(card.binding)) card.actions = [];
 		}
 		authoritative = true;
-		if (settledRevision && previous.resultId) {
+		// A partial view also contains retained siblings. Only an observation
+		// in this read can supersede a receipt, never a retained pre-write row.
+		if (
+			settledRevision &&
+			previous.resultId &&
+			next.items.some((row) => row.id === previous.resultId)
+		) {
 			const card = view.cards.find((c) => c.id === previous.resultId);
-			// Changed revision may be a different answer, even on the same ask.
-			// Let the card tell its own delivery story; absence proves nothing.
 			if (
 				card &&
 				(card.revision !== settledRevision ||
@@ -343,10 +347,42 @@ export function cloudRequestChannel(
 			!unsettled && result !== "refused"
 				? (receipt.safeParse(raw).data?.revision ?? null)
 				: null;
+		// A validated reply is newer than the retained ask even when the next
+		// list read fails. Project only its public outcome, never the submitted
+		// text, the previous answer or a new grant to revise it.
+		const revision = settledRevision;
+		const state = store.getState();
+		const card = state.cards.find((c) => c.id === a.id);
+		const status = a.action === "ask_decline" ? "declined" : "answered";
+		const settledAsk =
+			revision &&
+			card?.ask &&
+			(result === "delivered" || result === "pending_delivery")
+				? {
+						...card,
+						revision,
+						state: status,
+						binding: undefined,
+						actions: [],
+						ask: {
+							...card.ask,
+							status,
+							answers: undefined,
+							delivered: result === "delivered",
+						},
+					}
+				: null;
 		store.setState({
 			result,
 			resultId: a.id,
 			denied: a.action === "deny" && result === "recorded",
+			...(settledAsk
+				? {
+						cards: state.cards.map((c) => (c === card ? settledAsk : c)),
+						open:
+							card?.state === "open" ? Math.max(0, state.open - 1) : state.open,
+					}
+				: {}),
 		});
 	};
 	const reconcile = async (a: Attempt) => {

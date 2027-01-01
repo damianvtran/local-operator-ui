@@ -980,6 +980,137 @@ test("a broken POST reconciles only the exact attempt on reconnect and Check aga
 		});
 });
 
+test("a settled revision outranks the retained answer on 503, but not a fresh matching item", async (t) => {
+	const { current, pushFrame } = await mountRequests(t);
+	const data = liveSet();
+	const ask = data.items[1];
+	ask.state = ask.ask.status = "answered";
+	ask.ask.answers = { format: ["Table"] };
+	ask.actions = [{ action: "ask_revise", proof: "none" }];
+	data.asks_open = 0;
+	await pushFrame(requestFrame(1, data));
+	const old = current().cards[1];
+	let writes = 0;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.requests") return { status: 503 };
+		writes++;
+		return {
+			status: 200,
+			body: {
+				id: ask.id,
+				attempt_id: req.body.attempt_id,
+				action: "ask_revise",
+				status: "settled",
+				state: "answered",
+				revision: "q3",
+				delivered: true,
+				answer_proof: { counted: false, surface: "remote", reason: "unsigned" },
+			},
+		};
+	};
+	const decision = {
+		action: "ask_revise",
+		input: { answers: { format: ["List"] } },
+	};
+	await act(async () => current().send(old, decision));
+	const retained = current().cards[1];
+	assert.ok(current().stale);
+	assert.equal(current().result, "delivered");
+	assert.equal(retained.ask.delivered, true);
+	assert.equal(retained.ask.answers, undefined);
+	assert.equal(retained.binding, undefined);
+	assert.deepEqual(retained.actions, []);
+	await act(async () => current().send(old, decision));
+	await act(async () => current().send(retained, decision));
+	await pushFrame(
+		requestFrame(2, { ...data, complete: false, items: [data.items[0]] }),
+	);
+	assert.equal(current().result, "delivered");
+	assert.equal(current().cards[1].ask.delivered, true);
+	ask.revision = "q4";
+	await pushFrame(requestFrame(3, { ...data, set_revision: "s32" }));
+	assert.equal(current().result, null);
+	assert.equal(current().cards[1].ask.delivered, false);
+	assert.deepEqual(current().cards[1].actions, ["ask_revise"]);
+	assert.equal(writes, 1);
+});
+
+test("settled denial survives omitted rows across pages and unavailable reads, not a new generation", async (t) => {
+	const { current, pushFrame } = await mountRequests(t);
+	const data = liveSet();
+	const [gate, ask] = data.items;
+	const sibling = {
+		...gate,
+		id: "r_other",
+		revision: "g7",
+		binding: "b_other",
+	};
+	await pushFrame(
+		requestFrame(1, {
+			...data,
+			items: [gate, sibling, ask],
+			pending_count: 2,
+			total: 3,
+		}),
+	);
+	const cursors = [];
+	let writes = 0;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.requests") {
+			cursors.push(req.cursor);
+			return {
+				status: 200,
+				body: {
+					...data,
+					set_revision: "s31",
+					...(req.cursor
+						? { items: [ask] }
+						: { items: [sibling], complete: false, next_cursor: "rest" }),
+				},
+			};
+		}
+		writes++;
+		return {
+			status: 200,
+			body: {
+				id: gate.id,
+				attempt_id: req.body.attempt_id,
+				action: "deny",
+				status: "settled",
+				state: "denied",
+				revision: "g5",
+			},
+		};
+	};
+	await act(async () =>
+		current().send(current().cards[0], { action: "deny", input: {} }),
+	);
+	assert.deepEqual(cursors, [undefined, "rest"]);
+	assert.equal(current().resultId, gate.id);
+	assert.ok(current().denied);
+	assert.deepEqual(
+		current().cards.map((c) => c.id),
+		[sibling.id, ask.id],
+	);
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+	const missing = {
+		...data,
+		availability: "unavailable",
+		complete: false,
+		items: [],
+		pending_count: null,
+		asks_open: null,
+		total: null,
+	};
+	await pushFrame(requestFrame(2, missing));
+	assert.ok(current().stale && current().denied);
+	assert.ok(current().cards.every((c) => !c.actions.length));
+	await pushFrame(requestFrame(3, { ...missing, generation: 4 }));
+	assert.equal(current().result, null);
+	assert.equal(current().denied, false);
+	assert.equal(writes, 1);
+});
+
 for (const action of ["ask_respond", "ask_decline"])
 	test(`${action}: exact receipt yields to delivered state and never follows a new request`, async (t) => {
 		const { current, pushFrame } = await mountRequests(t);
