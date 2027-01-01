@@ -718,6 +718,84 @@ const mountRequests = async (t, read = emptyOwnerList) => {
 	};
 };
 
+// The core rejects an owner list overtaken by a newer displayed revision.
+// The stream may win in the daemon but arrive second in the renderer.
+const staleOwner = { status: 409, body: { error: { code: "request_stale" } } };
+for (const early of [true, false])
+	for (const idle of [true, false])
+		test(`owner 409 ${early ? "before" : "after"} ${idle ? "idle ask" : "approval and sibling"} recovers with one list`, async (t) => {
+			const first = Promise.withResolvers();
+			const next = Promise.withResolvers();
+			let reads = 0;
+			const { current, pushFrame } = await mountRequests(t, () =>
+				++reads === 1 ? first.promise : next.promise,
+			);
+			const data = liveSet();
+			if (idle) {
+				data.items.shift();
+				data.pending_count = 0;
+				data.total = 1;
+			}
+			const push = (version) =>
+				pushFrame({
+					...JSON.parse(requestFrame(version, data)),
+					projection: { streaming: !idle },
+				});
+			if (!early) await push(1);
+			assert.equal(reads, 1);
+			await act(async () => first.resolve(staleOwner));
+			if (early) {
+				assert.equal(reads, 1);
+				await push(1);
+			}
+			assert.equal(reads, 2);
+			assert.deepEqual([current().pending, current().open], [idle ? 0 : 1, 1]);
+			await push(2);
+			await act(async () => current().refresh());
+			assert.equal(reads, 2);
+			assert.ok(current().cards.every((c) => !c.actions.length));
+			await act(async () => next.resolve(emptyOwnerList()));
+			assert.equal(current().localApi, "supported");
+			assert.deepEqual(
+				current().cards.map((c) => c.id),
+				data.items.map((i) => i.id),
+			);
+			assert.ok(current().cards.at(-1).actions.includes("ask_respond"));
+			if (!idle) assert.deepEqual(current().cards[0].actions, ["deny"]);
+			await push(3);
+			assert.equal(reads, 2);
+		});
+
+test("repeated discovery failure stays checkable without polling or replay", async (t) => {
+	let reads = 0;
+	const { current, pushFrame } = await mountRequests(t, () =>
+		++reads === 1 ? staleOwner : { status: 503 },
+	);
+	for (let i = 1; i <= 5; i++) await pushFrame(requestFrame(i));
+	assert.equal(reads, 2);
+	assert.ok(current().stale);
+	assert.deepEqual(
+		current().cards.map((c) => c.actions),
+		[[], []],
+	);
+	const calls = [];
+	window.api.desktop.request = async (req) => {
+		calls.push(req.op);
+		return calls.length === 1 ? staleOwner : { status: 200, body: liveSet() };
+	};
+	await act(async () => current().refresh());
+	await pushFrame(requestFrame(6));
+	assert.ok(current().stale);
+	assert.deepEqual(calls, ["cloud_sessions.requests"]);
+	await act(async () => current().refresh());
+	assert.deepEqual(calls, [
+		"cloud_sessions.requests",
+		"cloud_sessions.requests",
+	]);
+	assert.deepEqual(current().cards[0].actions, ["deny"]);
+	assert.ok(!current().stale);
+});
+
 for (const status of [404, 405, 422, 501])
 	test(`local ${status} vetoes a live relay before and after negotiation`, async (t) => {
 		const pending = Promise.withResolvers();

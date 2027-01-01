@@ -187,7 +187,10 @@ export function cloudRequestChannel(
 	// Keep its lifetime separate from the display ticket: an SSE frame can
 	// supersede a GET's rows while the local route is still being negotiated.
 	let probe = 0;
-	let probeOnOffer = false;
+	// The core can reject a list overtaken by SSE with request_stale.
+	// Join the two arrivals in either order, with one automatic fresh GET
+	// per connection. Further failures require an explicit Check again.
+	let discovery: "deferred" | "pending" | "retry" | "manual" | null = null;
 	let localApi: State["localApi"] = "unknown";
 	const offers = new Map<string, CloudCard["actions"]>();
 	// A read-only or older local API can expose a strict subset of the
@@ -196,6 +199,7 @@ export function cloudRequestChannel(
 	const supported = (action: CloudDecision["action"]) =>
 		capabilities.includes(action);
 	const rememberApi = (page?: RequestSet) => {
+		discovery = null;
 		localApi = page ? "supported" : "unsupported";
 		capabilities = page?.availability === "live" ? page.capabilities : [];
 	};
@@ -308,7 +312,7 @@ export function cloudRequestChannel(
 			...view,
 			localApi,
 			generation,
-			stale: !next.complete,
+			stale: !next.complete || (discovery === "manual" && offers.size > 0),
 			...(!sameGeneration ? { busy: false } : {}),
 		});
 		return true;
@@ -320,8 +324,6 @@ export function cloudRequestChannel(
 		if (!live || !owned()) return;
 		invalidate();
 		const read = ticket;
-		const route = first && !first.next_cursor ? probe : ++probe;
-		if (!first || first.next_cursor) probeOnOffer = false;
 		const valid = () => read === ticket && owned() && live;
 		const cursors = new Set<string>();
 		let page = first;
@@ -344,8 +346,13 @@ export function cloudRequestChannel(
 				if (evidence.pending > 0 && !page.next_cursor)
 					page = { ...page, pending_count: evidence.pending };
 			}
-			if (!publish(page)) return;
+			if (!publish(page) || !page.next_cursor) return;
 		}
+		const route = ++probe;
+		const discovering = localApi === "unknown";
+		const mayRetry = discovery === null || discovery === "deferred";
+		if (discovering) discovery = "pending";
+		let transient = false;
 		try {
 			while (valid()) {
 				if (page && !page.next_cursor) return;
@@ -380,7 +387,10 @@ export function cloudRequestChannel(
 					}
 					return;
 				}
-				if (response.status !== 200) return;
+				if (response.status !== 200) {
+					transient = response.status === 409 || response.status >= 500;
+					return;
+				}
 				// A success status alone is not evidence of a compatible owner API.
 				const parsed = requestSet.safeParse(response.body);
 				if (!parsed.success) return;
@@ -426,7 +436,22 @@ export function cloudRequestChannel(
 				if (!publish(page, true) || page.complete) return;
 			}
 		} catch {
-			/* Keep the previous, now read-only view. Never expose transport prose. */
+			transient = true;
+		} finally {
+			// A fresh frame supersedes rows (ticket), not route discovery (probe).
+			if (
+				discovering &&
+				route === probe &&
+				owned() &&
+				live &&
+				localApi === "unknown"
+			) {
+				discovery = mayRetry && transient ? "retry" : "manual";
+				if (offers.size) {
+					if (discovery === "retry") void readSet();
+					else store.setState({ stale: true });
+				}
+			}
 		}
 	};
 	const frame = (
@@ -461,7 +486,11 @@ export function cloudRequestChannel(
 			}
 			ticket++;
 			if (!publish(set)) invalidate();
-			else if (probeOnOffer && offers.size) void readSet();
+			else if (
+				(discovery === "deferred" || discovery === "retry") &&
+				offers.size
+			)
+				void readSet();
 		}
 	};
 	// Receipts describe a gesture, not necessarily the latest version of its
@@ -602,7 +631,8 @@ export function cloudRequestChannel(
 		}
 	};
 	const refresh = async () => {
-		if (!live || !owned() || store.getState().busy) return;
+		if (!live || !owned() || store.getState().busy || discovery === "pending")
+			return;
 		invalidate();
 		if (attempt) await reconcile(attempt);
 		await readSet();
@@ -685,7 +715,7 @@ export function cloudRequestChannel(
 		live = false;
 		connection++;
 		probe++;
-		probeOnOffer = false;
+		discovery = null;
 		localApi = "unknown";
 		capabilities = [];
 		invalidate();
@@ -714,7 +744,7 @@ export function cloudRequestChannel(
 			legacy = emptyCards;
 			store.setState({ connected: true });
 			if (read) void refresh();
-			else probeOnOffer = true;
+			else discovery = "deferred";
 		},
 		dispose: () => {
 			disconnect();
