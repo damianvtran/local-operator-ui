@@ -22224,3 +22224,960 @@ test("a Windows uv-tool install without features.update keeps the manual-require
 		rmSync(install.root, { recursive: true, force: true });
 	}
 });
+
+// Phase 18B: Combined one-click updates for pinned global `lop` (`uv-tool`)
+// installs + automatic silent backend sync when an app update lands.
+// ---------------------------------------------------------------------------
+
+const createGlobalGenerationTree = (
+	stableRoot,
+	id,
+	version,
+	{ sourceRef = `pypi ${version}`, pointCurrent = true } = {},
+) => {
+	const genDir = join(stableRoot, "generations", id);
+	const prefix = join(genDir, "tools", "local-operator");
+	mkdirSync(join(prefix, "bin"), { recursive: true });
+	const script = join(prefix, "bin", "local-operator");
+	writeFileSync(script, `#!${join(prefix, "bin", "python3")}\n`, {
+		mode: 0o755,
+	});
+	writeFileSync(join(prefix, "bin", "python3"), "", { mode: 0o755 });
+	writeFileSync(join(prefix, "pyvenv.cfg"), "home = /synthetic\n", "utf8");
+	writeFileSync(
+		join(prefix, "uv-receipt.toml"),
+		'[tool]\nname = "local-operator"\n',
+		"utf8",
+	);
+	const distInfo = join(
+		prefix,
+		"lib",
+		"python3.12",
+		"site-packages",
+		`local_operator-${version}.dist-info`,
+	);
+	mkdirSync(distInfo, { recursive: true });
+	writeFileSync(
+		join(distInfo, "METADATA"),
+		`Metadata-Version: 2.1\nName: local-operator\nVersion: ${version}\n`,
+		"utf8",
+	);
+	writeFileSync(join(distInfo, "INSTALLER"), "uv\n", "utf8");
+	if (sourceRef !== null) {
+		writeFileSync(join(prefix, ".lop-source"), `${sourceRef}\n`, "utf8");
+	}
+	if (pointCurrent) {
+		const currentPath = join(stableRoot, "current");
+		rmSync(currentPath, { force: true });
+		symlinkSync(genDir, currentPath);
+	}
+	return { genDir, prefix, script };
+};
+
+test("Phase 18B: /health update_target_version gates combinedInstallable for global entry-point installs and fails closed on legacy/adopted/source builds", async (t) => {
+	if (process.platform === "win32") {
+		t.skip("POSIX generation entry-point layout is non-Windows");
+		return;
+	}
+	const dir = mkdtempSync(join(tmpdir(), "lo-phase18b-offer-"));
+	const stableRoot = join(dir, "lop-home");
+	const originalPaths = globalThis.__loTestPaths;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	const gen = createGlobalGenerationTree(stableRoot, "g-013636", "0.136.36");
+	const sourceGenRoot = join(dir, "lop-source");
+	const sourceGen = createGlobalGenerationTree(
+		sourceGenRoot,
+		"g-src",
+		"0.136.36",
+		{ sourceRef: "0123456789abcdef" },
+	);
+	let healthBody = {
+		status: 200,
+		message: "OK",
+		result: {
+			version: "0.136.36",
+			prefix: gen.prefix,
+			install_kind: "uv-tool",
+			update_target_version: true,
+		},
+	};
+	const server = createServer((req, res) => {
+		if (req.url === "/health") {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify(healthBody));
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address();
+	const { service: mod, serviceDir } = await loadUpdateServiceModule();
+	const { UpdateService, LocalOperatorStartupMode } = mod;
+
+	let startupMode = LocalOperatorStartupMode.GLOBAL_INSTALL;
+	let external = false;
+	let owned = true;
+	const sent = [];
+	const backend = {
+		getStartupMode: () => startupMode,
+		isUsingExternalBackend: () => external,
+		getBackendUrl: () => `http://127.0.0.1:${port}`,
+		servingInstall: () => ({
+			readings: {
+				bootVersion: "0.136.36",
+				instanceId: "inst-1",
+				prefix: healthBody.result.prefix,
+				installKind: "uv-tool",
+			},
+			owned: { owned, because: owned ? "test-owned" : "test-unowned" },
+		}),
+	};
+	const frame = {};
+	const webContents = {
+		mainFrame: frame,
+		isDestroyed: () => false,
+		send: (channel, payload) => sent.push([channel, payload]),
+	};
+	const service = new UpdateService(
+		{ webContents, isDestroyed: () => false },
+		backend,
+		{ quietReason: "test: no periodic checks" },
+	);
+	service.quietReason = null;
+	service.networkIsReachable = () => true;
+	service.getLatestPypiVersion = async () => "0.136.37";
+	service.readServerReleaseNotes = async () => null;
+	service.settleBackendVersionDrift = async () => {};
+
+	t.after(async () => {
+		service.dispose();
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(resolve));
+		globalThis.__loTestPaths = originalPaths;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	const runCheck = async () => {
+		sent.length = 0;
+		const report = await service.checkForBackendUpdates(true);
+		const offer = sent.find(([ch]) => ch === "backend-update-available")?.[1];
+		return { report, offer };
+	};
+
+	// 1. Pinned global entry-point with update_target_version: true -> combinedInstallable: true
+	const supported = await runCheck();
+	assert.equal(supported.report.status, "available");
+	assert.equal(supported.offer?.combinedInstallable, true);
+	assert.equal(supported.offer?.latestVersion, "0.136.37");
+	assert.equal(supported.offer?.nonDisruptive, true);
+	assert.equal(service.combinedServerOfferVersion, "0.136.37");
+	assert.equal(service.combinedServerRoute, "entry-point");
+
+	// 2. Legacy lop omitting update_target_version -> fail closed
+	healthBody = {
+		status: 200,
+		message: "OK",
+		result: {
+			version: "0.136.36",
+			prefix: gen.prefix,
+			install_kind: "uv-tool",
+		},
+	};
+	const legacy = await runCheck();
+	assert.equal(legacy.offer?.combinedInstallable, false);
+	assert.equal(service.combinedServerOfferVersion, null);
+	assert.equal(service.combinedServerRoute, null);
+
+	// 3. Explicit false or non-boolean string "true" -> fail closed
+	for (const badFlag of [false, "true", 1, null]) {
+		healthBody = {
+			status: 200,
+			message: "OK",
+			result: {
+				version: "0.136.36",
+				prefix: gen.prefix,
+				install_kind: "uv-tool",
+				update_target_version: badFlag,
+			},
+		};
+		const res = await runCheck();
+		assert.equal(
+			res.offer?.combinedInstallable,
+			false,
+			`non-true update_target_version (${JSON.stringify(badFlag)}) must fail closed`,
+		);
+	}
+
+	// Restore update_target_version: true and verify safety boundaries still fail closed.
+	healthBody = {
+		status: 200,
+		message: "OK",
+		result: {
+			version: "0.136.36",
+			prefix: gen.prefix,
+			install_kind: "uv-tool",
+			update_target_version: true,
+		},
+	};
+
+	// 4. Adopted / EXISTING_SERVER -> fail closed
+	startupMode = LocalOperatorStartupMode.EXISTING_SERVER;
+	assert.equal((await runCheck()).offer?.combinedInstallable, false);
+	startupMode = LocalOperatorStartupMode.GLOBAL_INSTALL;
+
+	// 5. External backend -> fail closed
+	external = true;
+	assert.equal((await runCheck()).offer?.combinedInstallable, false);
+	external = false;
+
+	// 6. Unowned daemon -> fail closed
+	owned = false;
+	assert.equal((await runCheck()).offer?.combinedInstallable, false);
+	owned = true;
+
+	// 7. Source build (.lop-source hex ref) -> fail closed
+	healthBody = {
+		status: 200,
+		message: "OK",
+		result: {
+			version: "0.136.36",
+			prefix: sourceGen.prefix,
+			install_kind: "uv-tool",
+			update_target_version: true,
+		},
+	};
+	assert.equal((await runCheck()).offer?.combinedInstallable, false);
+});
+
+test("Phase 18B: global entry-point combined update pins --target-version, proves zero-downtime rollover, recovers cleanly on app handoff failure, and hands off on success", async (t) => {
+	if (process.platform === "win32") {
+		t.skip("POSIX generation entry-point layout is non-Windows");
+		return;
+	}
+	const dir = mkdtempSync(join(tmpdir(), "lo-phase18b-e2e-"));
+	const stableRoot = join(dir, "lop-home");
+	const originalPaths = globalThis.__loTestPaths;
+	const originalDownload = globalThis.__loTestDownload;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	globalThis.__loTestDownload = async () => ["combined-app.zip"];
+
+	const oldGen = createGlobalGenerationTree(stableRoot, "g-013636", "0.136.36");
+	const targets = { app: "0.86.0", server: "0.136.37" };
+
+	let activePrefix = oldGen.prefix;
+	let activeVersion = "0.136.36";
+	let activeInstance = "inst-old";
+	let activeBootVersion = "0.136.36";
+
+	const server = createServer((req, res) => {
+		if (req.url === "/health") {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					status: 200,
+					message: "OK",
+					result: {
+						version: activeVersion,
+						prefix: activePrefix,
+						install_kind: "uv-tool",
+						update_target_version: true,
+					},
+				}),
+			);
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address();
+
+	const { service: mod, serviceDir } = await loadUpdateServiceModule();
+	const { UpdateService, LocalOperatorStartupMode, currentUpdateOperation } =
+		mod;
+
+	let autoUpdating = false;
+	let starts = 0;
+	let restarts = 0;
+	let reconciles = 0;
+	let pendingRollover = null;
+	const backend = {
+		getStartupMode: () => LocalOperatorStartupMode.GLOBAL_INSTALL,
+		isUsingExternalBackend: () => false,
+		getBackendUrl: () => `http://127.0.0.1:${port}`,
+		checkIsAutoUpdating: () => autoUpdating,
+		setAutoUpdating: (value) => {
+			autoUpdating = value;
+		},
+		start: async (opts) => {
+			assert.deepEqual(opts, { quiet: true });
+			starts += 1;
+			return true;
+		},
+		restart: async () => {
+			restarts += 1;
+			return true;
+		},
+		reconcileOwnedServeAfterRollover: async () => {
+			reconciles += 1;
+			if (pendingRollover) {
+				const next = pendingRollover;
+				pendingRollover = null;
+				activeBootVersion = next.bootVersion;
+				activeInstance = next.instanceId;
+			}
+		},
+		servingInstall: () => ({
+			readings: {
+				bootVersion: activeBootVersion,
+				instanceId: activeInstance,
+				prefix: activePrefix,
+				installKind: "uv-tool",
+			},
+			owned: { owned: true, because: "reanchored-successor" },
+		}),
+	};
+	const frame = {};
+	const webContents = {
+		mainFrame: frame,
+		isDestroyed: () => false,
+		send: () => {},
+	};
+	const owner = { sender: webContents, senderFrame: frame };
+	const service = new UpdateService(
+		{ webContents, isDestroyed: () => false },
+		backend,
+		{ quietReason: "test: no periodic checks" },
+	);
+	service.quietReason = null;
+	service.networkIsReachable = () => true;
+	service.getLatestPypiVersion = async () => targets.server;
+	service.readServerReleaseNotes = async () => null;
+	service.settleBackendVersionDrift = async () => {};
+	service.readFleetSnapshot = async () => [];
+	service.readStragglerCensus = async () => ({ count: 0, source: "build" });
+	service.resolveLocalOperatorPath = () =>
+		join(
+			stableRoot,
+			"current",
+			"tools",
+			"local-operator",
+			"bin",
+			"local-operator",
+		);
+
+	let commitResult = false;
+	const commits = [];
+	service.prepareStrictAppInstall = async () => ({
+		targetVersion: targets.app,
+		handoff: { stagingRoot: join(dir, "staged-app") },
+	});
+	service.commitAppInstall = async ({ targetVersion }) => {
+		commits.push(targetVersion);
+		return commitResult;
+	};
+	service.lastUpdateInfo = { version: targets.app };
+	service.combinedAppOfferVersion = targets.app;
+
+	const spawnedCommands = [];
+	let rolloutCount = 0;
+	service.runGlobalUpdate = async (command) => {
+		spawnedCommands.push(command);
+		rolloutCount += 1;
+		const newGen = createGlobalGenerationTree(
+			stableRoot,
+			`g-013637-${rolloutCount}`,
+			targets.server,
+		);
+		// Simulate zero-downtime SCM_RIGHTS handoff where /health has moved onto
+		// the new generation, while BackendServiceManager's ownedServe re-anchor
+		// settles inside `reconcileOwnedServeAfterRollover()` (covering both
+		// in-flight child re-anchor and chained successor->successor rollovers).
+		activePrefix = newGen.prefix;
+		activeVersion = targets.server;
+		pendingRollover = {
+			bootVersion: targets.server,
+			instanceId: `inst-new-${rolloutCount}`,
+		};
+		return {
+			exitCode: 0,
+			stdout: "",
+			stderr: "",
+			ran: true,
+			groupPid: null,
+			timedOut: false,
+			groupStillRunning: false,
+		};
+	};
+
+	service.setupIpcHandlers();
+	const installCombined = globalThis.__loIpcHandlers["install-combined-update"];
+
+	t.after(async () => {
+		service.dispose();
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(resolve));
+		globalThis.__loTestPaths = originalPaths;
+		globalThis.__loTestDownload = originalDownload;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	// 1. Discover backend update through real checkForBackendUpdates(true).
+	const check = await service.checkForBackendUpdates(true);
+	assert.equal(check.status, "available");
+	assert.equal(check.info?.combinedInstallable, true);
+	assert.equal(service.combinedServerRoute, "entry-point");
+
+	// 2. Handoff failure after zero-downtime global rollover restores cleanly via
+	// backend.start({ quiet: true }) and releases lease + autoUpdating.
+	commitResult = false;
+	const failedHandoff = await installCombined(owner, targets);
+	assert.deepEqual(failedHandoff, { status: "app_install_failed" });
+	assert.equal(spawnedCommands.length, 1);
+	assert.equal(spawnedCommands[0].path, oldGen.script);
+	assert.deepEqual(spawnedCommands[0].args, [
+		"update",
+		"--target-version",
+		targets.server,
+	]);
+	assert.equal(restarts, 0, "zero-downtime rollover did not bounce daemon");
+	assert.equal(
+		reconciles,
+		1,
+		"runGlobalUpdateAttempt must reconcile ownedServe before reading servingRecordReadings",
+	);
+	assert.equal(starts, 1, "failed handoff ensured backend stays live");
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+
+	// 3. Reset back to 0.136.36 and run happy path through handoff.
+	rmSync(join(stableRoot, "current"), { force: true });
+	symlinkSync(oldGen.genDir, join(stableRoot, "current"));
+	activePrefix = oldGen.prefix;
+	activeVersion = "0.136.36";
+	activeBootVersion = "0.136.36";
+	activeInstance = "inst-old-2";
+	spawnedCommands.length = 0;
+	commits.length = 0;
+	commitResult = true;
+
+	const handoff = await installCombined(owner, targets);
+	assert.deepEqual(handoff, { status: "handoff" });
+	assert.equal(spawnedCommands.length, 1);
+	assert.equal(spawnedCommands[0].path, oldGen.script);
+	assert.deepEqual(spawnedCommands[0].args, [
+		"update",
+		"--target-version",
+		targets.server,
+	]);
+	assert.equal(restarts, 0);
+	assert.equal(reconciles, 2);
+	assert.deepEqual(commits, [targets.app]);
+	assert.equal(currentUpdateOperation(), "combined");
+	globalThis.__loAppEvents.emit("quit");
+	assert.equal(currentUpdateOperation(), null);
+});
+
+test("Phase 18B: global entry-point combined update fails closed on updater error, wrong version, or lost update_target_version capability while keeping standalone update unchanged", async (t) => {
+	if (process.platform === "win32") {
+		t.skip("POSIX generation entry-point layout is non-Windows");
+		return;
+	}
+	const dir = mkdtempSync(join(tmpdir(), "lo-phase18b-refuse-"));
+	const stableRoot = join(dir, "lop-home");
+	const originalPaths = globalThis.__loTestPaths;
+	const originalDownload = globalThis.__loTestDownload;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	globalThis.__loTestDownload = async () => ["combined-app.zip"];
+
+	const oldGen = createGlobalGenerationTree(stableRoot, "g-013636", "0.136.36");
+	const targets = { app: "0.86.0", server: "0.136.37" };
+
+	let activePrefix = oldGen.prefix;
+	let activeVersion = "0.136.36";
+	let activeInstance = "inst-old";
+	let activeBootVersion = "0.136.36";
+	let healthFlags = [true];
+	let healthReads = 0;
+
+	const server = createServer((req, res) => {
+		if (req.url === "/health") {
+			const idx = Math.min(healthReads, healthFlags.length - 1);
+			const flag = healthFlags[idx];
+			healthReads += 1;
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					status: 200,
+					message: "OK",
+					result: {
+						version: activeVersion,
+						prefix: activePrefix,
+						install_kind: "uv-tool",
+						...(flag === undefined ? {} : { update_target_version: flag }),
+					},
+				}),
+			);
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address();
+
+	const { service: mod, serviceDir } = await loadUpdateServiceModule();
+	const { UpdateService, LocalOperatorStartupMode, currentUpdateOperation } =
+		mod;
+
+	let autoUpdating = false;
+	const backend = {
+		getStartupMode: () => LocalOperatorStartupMode.GLOBAL_INSTALL,
+		isUsingExternalBackend: () => false,
+		getBackendUrl: () => `http://127.0.0.1:${port}`,
+		checkIsAutoUpdating: () => autoUpdating,
+		setAutoUpdating: (value) => {
+			autoUpdating = value;
+		},
+		start: async () => true,
+		restart: async () => true,
+		servingInstall: () => ({
+			readings: {
+				bootVersion: activeBootVersion,
+				instanceId: activeInstance,
+				prefix: activePrefix,
+				installKind: "uv-tool",
+			},
+			owned: { owned: true, because: "test-owned" },
+		}),
+	};
+	const frame = {};
+	const webContents = {
+		mainFrame: frame,
+		isDestroyed: () => false,
+		send: () => {},
+	};
+	const owner = { sender: webContents, senderFrame: frame };
+	const service = new UpdateService(
+		{ webContents, isDestroyed: () => false },
+		backend,
+		{ quietReason: "test: no periodic checks" },
+	);
+	service.quietReason = null;
+	service.networkIsReachable = () => true;
+	service.getLatestPypiVersion = async () => targets.server;
+	service.readServerReleaseNotes = async () => null;
+	service.settleBackendVersionDrift = async () => {};
+	service.readFleetSnapshot = async () => [];
+	service.readStragglerCensus = async () => ({ count: 0, source: "build" });
+	service.resolveLocalOperatorPath = () =>
+		join(
+			stableRoot,
+			"current",
+			"tools",
+			"local-operator",
+			"bin",
+			"local-operator",
+		);
+
+	let commits = 0;
+	service.prepareStrictAppInstall = async () => ({
+		targetVersion: targets.app,
+		handoff: { stagingRoot: join(dir, "staged-app") },
+	});
+	service.commitAppInstall = async () => {
+		commits += 1;
+		return true;
+	};
+	service.lastUpdateInfo = { version: targets.app };
+	service.combinedAppOfferVersion = targets.app;
+
+	const spawnedCommands = [];
+	let runBehavior = async () => ({
+		exitCode: 1,
+		stdout: "",
+		stderr: "target version unavailable",
+		ran: true,
+		groupPid: null,
+		timedOut: false,
+		groupStillRunning: false,
+	});
+	service.runGlobalUpdate = async (command) => {
+		spawnedCommands.push(command);
+		return await runBehavior(command);
+	};
+
+	service.setupIpcHandlers();
+	const installCombined = globalThis.__loIpcHandlers["install-combined-update"];
+	const updateBackendIpc = globalThis.__loIpcHandlers["update-backend"];
+
+	t.after(async () => {
+		service.dispose();
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(resolve));
+		globalThis.__loTestPaths = originalPaths;
+		globalThis.__loTestDownload = originalDownload;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	const resetToOld = async () => {
+		rmSync(join(stableRoot, "current"), { force: true });
+		symlinkSync(oldGen.genDir, join(stableRoot, "current"));
+		activePrefix = oldGen.prefix;
+		activeVersion = "0.136.36";
+		activeBootVersion = "0.136.36";
+		activeInstance = "inst-old";
+		healthFlags = [true];
+		healthReads = 0;
+		spawnedCommands.length = 0;
+		commits = 0;
+		const offer = await service.checkForBackendUpdates(true);
+		assert.equal(offer.info?.combinedInstallable, true);
+		assert.equal(service.combinedServerRoute, "entry-point");
+	};
+
+	// 1. CLI exits non-zero -> server_failed, desktop installer never starts.
+	await resetToOld();
+	assert.deepEqual(await installCombined(owner, targets), {
+		status: "server_failed",
+	});
+	assert.equal(spawnedCommands.length, 1);
+	assert.deepEqual(spawnedCommands[0].args, [
+		"update",
+		"--target-version",
+		targets.server,
+	]);
+	assert.equal(commits, 0);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 2. CLI exits 0 but lands on a newer version (0.136.38 !== 0.136.37) -> refused!
+	await resetToOld();
+	runBehavior = async () => {
+		const wrongGen = createGlobalGenerationTree(
+			stableRoot,
+			"g-013638",
+			"0.136.38",
+		);
+		activePrefix = wrongGen.prefix;
+		activeVersion = "0.136.38";
+		activeBootVersion = "0.136.38";
+		activeInstance = "inst-wrong";
+		return {
+			exitCode: 0,
+			stdout: "",
+			stderr: "",
+			ran: true,
+			groupPid: null,
+			timedOut: false,
+			groupStillRunning: false,
+		};
+	};
+	assert.deepEqual(await installCombined(owner, targets), {
+		status: "server_failed",
+	});
+	assert.equal(commits, 0);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 2b. Rolled-over generation carrying a non-PyPI `.lop-source` marker
+	// (hex SHA or `snapshot`) must still fail closed in `proveCombinedBackend`.
+	for (const [label, marker] of [
+		["hex-sha", "0123456789abcdef main"],
+		["snapshot", "snapshot"],
+	]) {
+		await resetToOld();
+		runBehavior = async () => {
+			const badSourceGen = createGlobalGenerationTree(
+				stableRoot,
+				`g-${label}`,
+				targets.server,
+				{ sourceRef: marker },
+			);
+			activePrefix = badSourceGen.prefix;
+			activeVersion = targets.server;
+			activeBootVersion = targets.server;
+			activeInstance = `inst-${label}`;
+			return {
+				exitCode: 0,
+				stdout: "",
+				stderr: "",
+				ran: true,
+				groupPid: null,
+				timedOut: false,
+				groupStillRunning: false,
+			};
+		};
+		assert.deepEqual(
+			await installCombined(owner, targets),
+			{ status: "server_failed" },
+			`non-PyPI .lop-source (${label}) must fail closed in proveCombinedBackend`,
+		);
+		assert.equal(commits, 0);
+		assert.equal(currentUpdateOperation(), null);
+	}
+
+	// 3. update_target_version disappears between offer and click -> fails closed
+	// before spawning runGlobalUpdate.
+	await resetToOld();
+	healthFlags = [undefined];
+	healthReads = 0;
+	assert.deepEqual(await installCombined(owner, targets), {
+		status: "server_failed",
+	});
+	assert.equal(
+		spawnedCommands.length,
+		0,
+		"must never spawn updater when update_target_version disappeared",
+	);
+	assert.equal(commits, 0);
+
+	// 4. update_target_version disappears between runBackendUpdate's check and
+	// runGlobalUpdateAttempt's fresh pre-spawn /health check -> fails closed!
+	await resetToOld();
+	healthFlags = [true, false];
+	healthReads = 0;
+	assert.deepEqual(await installCombined(owner, targets), {
+		status: "server_failed",
+	});
+	assert.equal(
+		spawnedCommands.length,
+		0,
+		"fresh pre-spawn /health re-verification must refuse unpinned spawn",
+	);
+	assert.equal(commits, 0);
+
+	// 5. Standalone non-combined updateBackend still runs unpinned ["update"].
+	await resetToOld();
+	runBehavior = async () => {
+		const standaloneGen = createGlobalGenerationTree(
+			stableRoot,
+			"g-standalone",
+			targets.server,
+		);
+		activePrefix = standaloneGen.prefix;
+		activeVersion = targets.server;
+		activeBootVersion = targets.server;
+		activeInstance = "inst-standalone";
+		return {
+			exitCode: 0,
+			stdout: "",
+			stderr: "",
+			ran: true,
+			groupPid: null,
+			timedOut: false,
+			groupStillRunning: false,
+		};
+	};
+	assert.equal(await updateBackendIpc(owner, targets.server), true);
+	assert.equal(spawnedCommands.length, 1);
+	assert.deepEqual(spawnedCommands[0].args, ["update"]);
+});
+
+test("Phase 18B: update-available and update-downloaded trigger debounced silent backend sync and respect suppression, active leases, and checkForAllUpdates", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-phase18b-sync-"));
+	const originalPaths = globalThis.__loTestPaths;
+	const originalDownload = globalThis.__loTestDownload;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+
+	const { service: mod, serviceDir } = await loadUpdateServiceModule();
+	const { UpdateService, LocalOperatorStartupMode, acquireUpdateOperation } =
+		mod;
+	const updater = globalThis.__loAutoUpdater;
+	const backend = {
+		getStartupMode: () => LocalOperatorStartupMode.GLOBAL_INSTALL,
+		isUsingExternalBackend: () => false,
+		checkIsAutoUpdating: () => false,
+		setAutoUpdating: () => {},
+		servingInstall: () => ({
+			readings: { bootVersion: "0.136.36", instanceId: "inst-1" },
+			owned: { owned: true, because: "test" },
+		}),
+	};
+	const frame = {};
+	const webContents = {
+		mainFrame: frame,
+		isDestroyed: () => false,
+		send: () => {},
+	};
+	const service = new UpdateService(
+		{ webContents, isDestroyed: () => false },
+		backend,
+		{ quietReason: "test: no periodic checks" },
+	);
+	service.quietReason = null;
+	service.ensureStagedArtifactVerified = async () => null;
+	service.prestageDownloadedUpdate = () => {};
+
+	let now = 1_000_000;
+	service.nowMs = () => now;
+
+	const syncCalls = [];
+	let pendingSync = null;
+	let nextSyncStatus = "current";
+	service.checkForBackendUpdates = async (silent) => {
+		syncCalls.push({ silent, at: now });
+		if (pendingSync) await pendingSync.promise;
+		return { status: nextSyncStatus, info: null };
+	};
+
+	const flush = async () => {
+		await new Promise((resolve) => setImmediate(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
+	};
+
+	t.after(() => {
+		service.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		globalThis.__loTestDownload = originalDownload;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	// 1. Standalone update-available fires one silent backend check.
+	updater.emit("update-available", { version: "0.86.0" });
+	await flush();
+	assert.deepEqual(syncCalls, [{ silent: true, at: 1_000_000 }]);
+
+	// 2. update-downloaded 5 s later is debounced (within 60 s window).
+	now += 5_000;
+	updater.emit("update-downloaded", { version: "0.86.0" });
+	await flush();
+	assert.equal(syncCalls.length, 1);
+
+	// 3. update-downloaded after >= 60 s triggers a fresh silent backend check.
+	now += 60_000;
+	updater.emit("update-downloaded", { version: "0.86.0" });
+	await flush();
+	assert.equal(syncCalls.length, 2);
+	assert.equal(syncCalls[1].silent, true);
+
+	// 4. Coalesces while an earlier sync check is still in flight.
+	now += 70_000;
+	pendingSync = Promise.withResolvers();
+	updater.emit("update-available", { version: "0.86.1" });
+	updater.emit("update-downloaded", { version: "0.86.1" });
+	await flush();
+	assert.equal(syncCalls.length, 3);
+	pendingSync.resolve();
+	pendingSync = null;
+	await flush();
+
+	// 5. Suppressed during backgroundPrestageInFlight and overnightInFlight.
+	now += 70_000;
+	service.backgroundPrestageInFlight = true;
+	updater.emit("update-available", { version: "0.86.2" });
+	updater.emit("update-downloaded", { version: "0.86.2" });
+	await flush();
+	service.backgroundPrestageInFlight = false;
+	service.overnightInFlight = true;
+	updater.emit("update-available", { version: "0.86.2" });
+	updater.emit("update-downloaded", { version: "0.86.2" });
+	await flush();
+	service.overnightInFlight = false;
+	assert.equal(
+		syncCalls.length,
+		3,
+		"suppressed renderer events must never trigger backend sync",
+	);
+
+	// 6. Suppressed while any update operation lease or serverUpdateInFlight is held.
+	now += 70_000;
+	const releaseLease = acquireUpdateOperation("combined");
+	try {
+		updater.emit("update-available", { version: "0.86.3" });
+		updater.emit("update-downloaded", { version: "0.86.3" });
+		await flush();
+	} finally {
+		releaseLease();
+	}
+	service.serverUpdateInFlight = true;
+	updater.emit("update-available", { version: "0.86.3" });
+	await flush();
+	service.serverUpdateInFlight = false;
+	assert.equal(syncCalls.length, 3);
+
+	// 7. Inside checkForAllUpdates, update-available does NOT spawn a duplicate
+	// concurrent backend check alongside checkForAllUpdates's own sequential one.
+	now += 70_000;
+	service.checkForUpdates = async () => {
+		updater.emit("update-available", { version: "0.86.4" });
+		return "available";
+	};
+	await service.checkForAllUpdates(true);
+	await flush();
+	assert.equal(
+		syncCalls.length,
+		4,
+		"checkForAllUpdates must run checkForBackendUpdates once, not twice",
+	);
+
+	// 8. Manual download-update IPC holds the "app" lease while update-downloaded
+	// fires, then triggers one silent backend sync right after the lease releases.
+	now += 70_000;
+	service.setupIpcHandlers();
+	service.verifiedArtifactPath = join(dir, "verified.zip");
+	globalThis.__loTestDownload = async () => {
+		updater.emit("update-downloaded", { version: "0.86.4" });
+		await flush();
+		assert.equal(
+			syncCalls.length,
+			4,
+			"must not trigger sync while download-update holds the app lease",
+		);
+		return ["verified.zip"];
+	};
+	await globalThis.__loIpcHandlers["download-update"]();
+	await flush();
+	assert.equal(
+		syncCalls.length,
+		5,
+		"download-update completion triggers silent backend sync once lease releases",
+	);
+	assert.equal(syncCalls[4].silent, true);
+
+	// 9. An `unavailable` backend check (transient PyPI/network failure or
+	// NOT_STARTED) must NOT arm the 60 s debounce window, so a follow-up
+	// `update-downloaded` 5 s later still retries immediately.
+	now += 70_000;
+	nextSyncStatus = "unavailable";
+	updater.emit("update-available", { version: "0.86.5" });
+	await flush();
+	assert.equal(syncCalls.length, 6);
+	now += 5_000;
+	nextSyncStatus = "current";
+	updater.emit("update-downloaded", { version: "0.86.5" });
+	await flush();
+	assert.equal(
+		syncCalls.length,
+		7,
+		"transient unavailable sync must not suppress follow-up update-downloaded retry",
+	);
+	// Now that the retry returned `current`, another event 5 s later IS debounced.
+	now += 5_000;
+	updater.emit("update-downloaded", { version: "0.86.5" });
+	await flush();
+	assert.equal(syncCalls.length, 7);
+});

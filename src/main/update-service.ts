@@ -207,6 +207,7 @@ import {
 	installerSearchPath,
 	isDiskImageLaunch,
 	isInstallInFlight,
+	isSourceBuildRef,
 	matchArtifactMetadata,
 	measureDirectoryBytes,
 	moveToApplications,
@@ -988,6 +989,13 @@ type HealthCheckResult = {
 	 * of evidence the app cannot derive from a path alone.
 	 */
 	install_kind?: string;
+	/**
+	 * Whether this server's `update` CLI accepts `--target-version <VERSION>` to
+	 * pin an exact reviewed PyPI release (`local-operator >= 0.136.37`). Absent on
+	 * older builds, which Desktop fails closed to `false` so combined updates
+	 * never spawn an unpinned global `lop update`.
+	 */
+	update_target_version?: boolean;
 };
 
 /**
@@ -1096,6 +1104,11 @@ type RunningBackendReading = {
 	prefix: string | null;
 	/** The process's own `install_kind()`, or null when it did not report one. */
 	installKind: string | null;
+	/**
+	 * True only when `/health` explicitly advertises `result.update_target_version === true`.
+	 * Optional for compatibility with test doubles; absent/false fails closed.
+	 */
+	updateTargetVersion?: boolean;
 };
 
 /**
@@ -1111,8 +1124,18 @@ function readingOfHealth(health: HealthCheckResponse): RunningBackendReading {
 		version: result?.version ?? null,
 		prefix: result?.prefix ? result.prefix : null,
 		installKind: result?.install_kind ? result.install_kind : null,
+		updateTargetVersion: result?.update_target_version === true,
 	};
 }
+
+type CombinedServerRoute = "app-owned" | "entry-point";
+
+/**
+ * Minimum interval between a completed backend update check and an automatic
+ * silent backend sync triggered by `update-available` / `update-downloaded`.
+ * Keeps paired app+server releases discoverable without check storms.
+ */
+const BACKEND_SYNC_DEBOUNCE_MS = 60_000;
 
 /**
  * The install that is actually serving this app, and what the app may do to it.
@@ -2657,6 +2680,18 @@ export class UpdateService {
 	private lastPublishedBackendVersion: string | null = null;
 	private combinedAppOfferVersion: string | null = null;
 	private combinedServerOfferVersion: string | null = null;
+	/**
+	 * The combined backend route authorized when `combinedServerOfferVersion`
+	 * was offered (`"app-owned"` vs pinned global `"entry-point"`), so click-time
+	 * execution and post-update proof enforce the exact route that was offered.
+	 */
+	private combinedServerRoute: CombinedServerRoute | null = null;
+	/** Injectable clock for deterministic backend-sync debounce tests. */
+	public nowMs: () => number = Date.now;
+	private allUpdatesChecksInFlight = 0;
+	private backendChecksInFlight = 0;
+	private backendSyncCheckInFlight = false;
+	private lastBackendCheckCompletedAt: number | null = null;
 
 	/**
 	 * The version PyPI most recently NAMED whose files were not yet
@@ -6848,6 +6883,7 @@ export class UpdateService {
 				this.manualPrestageInFlight.abort.abort();
 			}
 			this.sendToRenderer("update-available", info);
+			this.syncBackendCheckOnAppUpdate();
 		});
 
 		// When no update is available
@@ -6880,6 +6916,7 @@ export class UpdateService {
 
 			this.sendToRenderer("update-downloaded", info);
 			this.prestageDownloadedUpdate(info);
+			this.syncBackendCheckOnAppUpdate();
 		});
 
 		// When there's an error with the update
@@ -7092,43 +7129,126 @@ export class UpdateService {
 		);
 	}
 
-	/** A combined promise needs both rights: to move the install and to bring
-	 * its serving process onto the target. A standalone offer can lack the second. */
-	private canCombineBackend(
-		startupMode: LocalOperatorStartupMode,
-		serving: ServingInstall,
-		plan: { sourceBuild: boolean },
-	): boolean {
-		const backend = this.backendService;
-		return (
-			!this.quietReason &&
-			backend?.isUsingExternalBackend?.() === false &&
-			startupMode !== LocalOperatorStartupMode.EXISTING_SERVER &&
-			!plan.sourceBuild &&
-			this.backendIsAppOwned() &&
-			// The app-managed publish path takes an explicit version. The stand-alone
-			// global entry point runs `lop update` unpinned; a newer PyPI release
-			// arriving during confirmation must not substitute a different target.
-			serving.appOwned &&
-			this.appOwnsInstall(startupMode, serving)
-		);
+	/**
+	 * Refresh backend update discovery quietly when a desktop app update arrives
+	 * or finishes downloading, so paired app+server releases surface together as
+	 * one-click "Install all updates" without waiting for the 5-minute tick.
+	 *
+	 * Skipped during `checkForAllUpdates` (which runs `checkForBackendUpdates`
+	 * sequentially right after `checkForUpdates`), during overnight/pre-stage
+	 * suppression, while any update operation or backend check is active, or when
+	 * a backend check completed within `BACKEND_SYNC_DEBOUNCE_MS`.
+	 */
+	private syncBackendCheckOnAppUpdate(): void {
+		if (
+			this.disposed ||
+			this.quietReason ||
+			!this.backendService ||
+			this.shouldSuppressRendererEvents() ||
+			currentUpdateOperation() !== null ||
+			this.serverUpdateInFlight ||
+			this.allUpdatesChecksInFlight > 0 ||
+			this.backendChecksInFlight > 0 ||
+			this.backendSyncCheckInFlight
+		) {
+			return;
+		}
+		const now = this.nowMs();
+		if (
+			this.lastBackendCheckCompletedAt !== null &&
+			now - this.lastBackendCheckCompletedAt < BACKEND_SYNC_DEBOUNCE_MS
+		) {
+			return;
+		}
+		this.backendSyncCheckInFlight = true;
+		void this.checkForBackendUpdates(true)
+			.then((report) => {
+				// Also stamp here for tests that stub `checkForBackendUpdates`; only a
+				// real observation (`status !== "unavailable"`) arms the 60 s debounce
+				// window so transient failures/offline states still retry on download.
+				if (report && report.status !== "unavailable") {
+					this.lastBackendCheckCompletedAt = this.nowMs();
+				}
+			})
+			.catch(() => {})
+			.finally(() => {
+				this.backendSyncCheckInFlight = false;
+			});
 	}
 
-	private async proveCombinedBackend(target: string): Promise<boolean> {
+	/**
+	 * Resolve which combined-update backend route is authorized for the serving
+	 * daemon, or null when combined install must fail closed.
+	 *
+	 * A combined promise needs both rights: to pin the exact reviewed target
+	 * version and to bring the serving process onto it. That holds for Desktop's
+	 * own managed environment (`app-owned`), and for a global generation
+	 * `uv-tool` install (`entry-point`) whose live `/health` explicitly
+	 * advertises `update_target_version: true` and exposes its console script.
+	 * Older global `lop` installs omit the capability and stay fail-closed.
+	 */
+	private resolveCombinedBackendRoute(
+		startupMode: LocalOperatorStartupMode,
+		serving: ServingInstall,
+		plan: {
+			sourceBuild: boolean;
+			canManageUpdate?: boolean;
+			managedRoute?: "entry-point" | "source-build" | "windows-swap" | null;
+			installPrefix?: string | null;
+		},
+		health?: Pick<RunningBackendReading, "updateTargetVersion">,
+	): CombinedServerRoute | null {
+		const backend = this.backendService;
+		if (
+			this.quietReason ||
+			backend?.isUsingExternalBackend?.() !== false ||
+			startupMode === LocalOperatorStartupMode.EXISTING_SERVER ||
+			plan.sourceBuild ||
+			!this.backendIsAppOwned()
+		) {
+			return null;
+		}
+		if (serving.appOwned && this.appOwnsInstall(startupMode, serving)) {
+			return "app-owned";
+		}
+		if (
+			startupMode === LocalOperatorStartupMode.GLOBAL_INSTALL &&
+			plan.canManageUpdate === true &&
+			plan.managedRoute === "entry-point" &&
+			typeof plan.installPrefix === "string" &&
+			plan.installPrefix.length > 0 &&
+			health?.updateTargetVersion === true &&
+			serving.prefix !== null &&
+			this.servingConsoleScript(serving.prefix) !== null
+		) {
+			return "entry-point";
+		}
+		return null;
+	}
+
+	private async proveCombinedBackend(
+		target: string,
+		route: CombinedServerRoute = "app-owned",
+	): Promise<boolean> {
 		// /health's version can come from new on-disk metadata while old code
 		// is still serving. Use it for liveness and the install root; require the
 		// same daemon's own boot version before and after the asynchronous read.
+		// On global entry-point updates, SCM_RIGHTS handoff re-anchors ownedServe
+		// onto the successor so servingRecordReadings() and backendIsAppOwned()
+		// prove the rolled-over process itself booted on the exact target.
 		const before = this.servingRecordReadings();
 		const health = await this.readRunningBackend();
 		const after = this.servingRecordReadings();
 		const install = this.readServingInstall(health, { exactPackage: true });
+		const routeMatches =
+			route === "app-owned" ? install.appOwned : !install.appOwned;
 		return Boolean(
 			before.instanceId &&
 				before.instanceId === after.instanceId &&
 				before.bootVersion === after.bootVersion &&
 				after.bootVersion &&
-				health.version &&
-				install.appOwned &&
+				health.version === target &&
+				routeMatches &&
 				// The ordering comparator intentionally drops release suffixes. A
 				// reviewed target is an identity, not a numeric ordering threshold.
 				install.version === target &&
@@ -7192,6 +7312,10 @@ export class UpdateService {
 		) {
 			return { status: "offer_changed" };
 		}
+		// Enforce the exact server route that was offered; defaults to the stricter
+		// "app-owned" route if a test seeded `combinedServerOfferVersion` directly.
+		const offeredRoute: CombinedServerRoute =
+			this.combinedServerRoute ?? "app-owned";
 		const release = acquireUpdateOperation("combined");
 		if (!release) return { status: "busy" };
 		return runUpdateOperation(release, async (transfer) => {
@@ -7230,7 +7354,8 @@ export class UpdateService {
 					this.lastUpdateInfo?.version !== appTarget ||
 					this.combinedAppOfferVersion !== appTarget ||
 					this.failedVerificationVersions.has(appTarget) ||
-					this.combinedServerOfferVersion !== serverTarget
+					this.combinedServerOfferVersion !== serverTarget ||
+					(this.combinedServerRoute ?? "app-owned") !== offeredRoute
 				) {
 					return { status: "offer_changed" };
 				}
@@ -7238,11 +7363,17 @@ export class UpdateService {
 				failure = "server_failed";
 				// The existing backend path owns authorization/routing and recovery.
 				// Its boolean also covers publish-without-restart; it is not proof.
-				// Reuse the held combined lease directly without re-acquiring or
-				// transferring ownership away from this combined transaction.
+				// Pass `transfer` so an entry-point updater whose process group
+				// outlives a timeout can keep the combined lease fenced until exit
+				// (returning false so commitAppInstall is never entered).
 				if (
-					!(await this.runBackendUpdate(serverTarget, true)) ||
-					!(await this.proveCombinedBackend(serverTarget))
+					!(await this.runBackendUpdate(
+						serverTarget,
+						true,
+						transfer,
+						offeredRoute,
+					)) ||
+					!(await this.proveCombinedBackend(serverTarget, offeredRoute))
 				)
 					return { status: failure };
 
@@ -7255,6 +7386,10 @@ export class UpdateService {
 				if (!stillAuthorized()) return { status: failure };
 				// Keep the stop reversible until the installer handoff succeeds. The
 				// normal quit path marks the backend as closing only on an actual quit.
+				// If a global entry-point server already rolled over cleanly and
+				// commitAppInstall fails before stopping it, start() sees the live
+				// ownedServe successor and leaves it intact; if stop(true) stopped it,
+				// start() restarts cleanly from the already-updated current generation.
 				try {
 					handedOff = await this.commitAppInstall(prepared, {
 						stillAuthorized,
@@ -8239,6 +8374,9 @@ export class UpdateService {
 					!this.failedVerificationVersions.has(this.lastUpdateInfo.version)
 				) {
 					this.prestageDownloadedUpdate(this.lastUpdateInfo);
+					// `update-downloaded` fires while the "app" download lease is still
+					// held; run the debounced backend sync here once the lease releases.
+					this.syncBackendCheckOnAppUpdate();
 				}
 			},
 		);
@@ -8778,6 +8916,7 @@ export class UpdateService {
 			version: null,
 			prefix: null,
 			installKind: null,
+			updateTargetVersion: false,
 		};
 		try {
 			const backendUrl = this.liveBackendUrl();
@@ -8902,7 +9041,12 @@ export class UpdateService {
 						 * the check treats a missing root as "the serving install could not be
 						 * named" rather than as a reading of the global install.
 						 */
-						return { version, prefix: null, installKind: null };
+						return {
+							version,
+							prefix: null,
+							installKind: null,
+							updateTargetVersion: false,
+						};
 					}
 				} catch (pipError) {
 					logger.error(
@@ -9141,14 +9285,20 @@ export class UpdateService {
 			 * version is not evidence that the install is behind, and the `Unknown`
 			 * sentinel an older backend answers must not become the subject here.
 			 */
-			if (exactPackage && (markers.editable || markers.sourceRef)) {
-				// A combined install needs independent on-disk package evidence. The
-				// general Settings reading may use health for a source checkout; this
-				// transaction must never count that fallback as a second proof.
-				version = null;
+			const nonPypiSourceMarker =
+				markers.sourceRef !== null &&
+				markers.sourceRef.trim().toLowerCase() !== "pypi";
+			if (exactPackage) {
+				// A combined install needs independent on-disk package evidence. Real
+				// PyPI `lop update` installs write `.lop-source` as `pypi <version>\n`,
+				// which identifies a published wheel rather than a source checkout;
+				// reject editable installs and any non-PyPI `.lop-source` marker (git
+				// SHA, snapshot, etc.) fail-closed.
+				version =
+					markers.editable || nonPypiSourceMarker ? null : markers.version;
 			} else {
 				version =
-					(markers.editable || markers.sourceRef) &&
+					(markers.editable || isSourceBuildRef(markers.sourceRef)) &&
 					isReadableVersion(reading.version)
 						? reading.version
 						: markers.version;
@@ -9629,23 +9779,45 @@ export class UpdateService {
 		// must not displace the attached install's last real reading.
 		if (currentUpdateOperation() === "combined")
 			return { status: "unavailable", info: null };
+		this.backendChecksInFlight += 1;
+		try {
+			const report = await this.performBackendUpdateCheck(
+				silent,
+				reportFailure,
+			);
+			// Only arm the 60 s sync debounce window after a real observation. A
+			// transient network/PyPI failure, offline skip, or `NOT_STARTED` returns
+			// `unavailable` and must not suppress a follow-up `update-downloaded`
+			// sync check.
+			if (report.status !== "unavailable") {
+				this.lastBackendCheckCompletedAt = this.nowMs();
+			}
+			return report;
+		} finally {
+			this.backendChecksInFlight -= 1;
+		}
+	}
+
+	private async performBackendUpdateCheck(
+		silent: boolean,
+		reportFailure: boolean,
+	): Promise<BackendCheckReport> {
 		const observationId = ++this.backendObservationId;
 		logger.info(
 			`Checking for backend updates... (silent mode: ${silent})`,
 			LogFileType.UPDATE_SERVICE,
 		);
 
-		/*
-		 * BEFORE anything is compared, and on every check rather than once at
-		 * construction: the check is the first thing that runs after the renderer is
-		 * listening (the offer appears seconds after the first frame), and this has to
-		 * reach a surface. It reports at most once per attempt - the marker is cleared
-		 * as soon as it is read - so a periodic check finding nothing left says
-		 * nothing (UX U6).
-		 */
-		await this.reportUnattendedServerUpdate();
-
 		try {
+			/*
+			 * BEFORE anything is compared, and on every check rather than once at
+			 * construction: the check is the first thing that runs after the renderer is
+			 * listening (the offer appears seconds after the first frame), and this has to
+			 * reach a surface. It reports at most once per attempt - the marker is cleared
+			 * as soon as it is read - so a periodic check finding nothing left says
+			 * nothing (UX U6).
+			 */
+			await this.reportUnattendedServerUpdate();
 			// Handle dev mode case
 			if (this.isDevMode) {
 				logger.info(
@@ -10042,14 +10214,17 @@ export class UpdateService {
 				 */
 				const releaseNotes = await this.readServerReleaseNotes(latestVersion);
 
-				const combinedInstallable = this.canCombineBackend(
+				const combinedRoute = this.resolveCombinedBackendRoute(
 					startupMode,
 					serving,
 					plan,
+					running,
 				);
+				const combinedInstallable = combinedRoute !== null;
 				this.combinedServerOfferVersion = combinedInstallable
 					? latestVersion
 					: null;
+				this.combinedServerRoute = combinedRoute;
 				const updateInfo: BackendUpdateInfo = {
 					combinedInstallable,
 					currentVersion: installedVersion,
@@ -10140,6 +10315,7 @@ export class UpdateService {
 			}
 
 			this.combinedServerOfferVersion = null;
+			this.combinedServerRoute = null;
 			logger.info(
 				`No new backend version available. (installed: ${installedVersion}, latest: ${latestVersion})`,
 				LogFileType.UPDATE_SERVICE,
@@ -11889,6 +12065,7 @@ export class UpdateService {
 		plan: { installedInstallVersion: string | null },
 		target: string | null,
 		transfer: TransferUpdateOperation,
+		options: { pinTargetVersion?: boolean } = {},
 	): Promise<boolean> {
 		/*
 		 * THE RECORD IS CONSULTED HERE, NOT ONLY WRITTEN (review round 3, Q-3's
@@ -11989,7 +12166,12 @@ export class UpdateService {
 		this.serverUpdateInFlight = true;
 		let handedOff = false;
 		try {
-			const landed = await this.runGlobalUpdateAttempt(backend, plan, target);
+			const landed = await this.runGlobalUpdateAttempt(
+				backend,
+				plan,
+				target,
+				options,
+			);
 			/*
 			 * THE GUARD IS HANDED OFF, NOT DROPPED, WHEN A STOPPED GROUP IS STILL
 			 * ALIVE. The attempt left its record on disk in that case, because the run it
@@ -12012,6 +12194,7 @@ export class UpdateService {
 							error,
 						),
 				);
+				return false;
 			}
 			return landed;
 		} finally {
@@ -12211,6 +12394,7 @@ export class UpdateService {
 		backend: BackendServiceManager,
 		plan: { installedInstallVersion: string | null },
 		target: string | null,
+		options: { pinTargetVersion?: boolean } = {},
 	): Promise<boolean> {
 		// The same resolution the plan classified - not a fresh lookup and not the
 		// `lop` name either: the app has to run the front end of the install it is
@@ -12293,7 +12477,35 @@ export class UpdateService {
 		 * verify on the new version.
 		 */
 		const windowsSwapRoute = freshPlan.managedRoute === "windows-swap";
-		if (!consolePath && !rebuildRoute) {
+		const pinTargetVersion = options.pinTargetVersion === true;
+		if (pinTargetVersion) {
+			// Re-verify fresh /health and the serving generation entry point right
+			// before spawning `<consoleScript> update --target-version <target>`.
+			// Fail closed if the serving daemon changed between offer and click to
+			// one without `--target-version` support or off the managed layout.
+			const validTarget =
+				typeof target === "string" &&
+				target.trim() === target &&
+				isReadableVersion(target);
+			if (
+				!validTarget ||
+				running.updateTargetVersion !== true ||
+				!generationInstall ||
+				!freshPlan.canManageUpdate ||
+				freshPlan.sourceBuild ||
+				serving.appOwned ||
+				!servingScript ||
+				backend.isUsingExternalBackend() ||
+				!this.backendIsAppOwned()
+			) {
+				logger.warn(
+					`Refusing pinned combined global update right before launching (target=${target ?? "none"}, updateTargetVersion=${running.updateTargetVersion === true}, route=${freshPlan.managedRoute ?? "none"}, sourceBuild=${freshPlan.sourceBuild}, servingScript=${servingScript ?? "none"})`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				return false;
+			}
+		}
+		if (!consolePath && !rebuildRoute && !pinTargetVersion) {
 			this.sendToRenderer("backend-update-error", {
 				message: t("ui.updates.service.install_not_found.message"),
 				phase: "update",
@@ -12435,13 +12647,18 @@ export class UpdateService {
 		const run = await this.runGlobalUpdate(
 			rebuildRoute && rebuildPath !== null
 				? { path: rebuildPath, args: [] }
-				: /*
-					 * THE SERVING INSTALL'S OWN FRONT END when it has one, and the shim's
-					 * resolution only as the fallback: the identity above is that script's, so
-					 * running anything else would update one install and verify another - the
-					 * seam this case classifies (review round 5, Q-1 = M2).
-					 */
-					{ path: installPath ?? "", args: ["update"] },
+				: pinTargetVersion && target
+					? {
+							path: servingScript ?? "",
+							args: ["update", "--target-version", target],
+						}
+					: /*
+						 * THE SERVING INSTALL'S OWN FRONT END when it has one, and the shim's
+						 * resolution only as the fallback: the identity above is that script's, so
+						 * running anything else would update one install and verify another - the
+						 * seam this case classifies (review round 5, Q-1 = M2).
+						 */
+						{ path: installPath ?? "", args: ["update"] },
 			budgetMs,
 			(pid) => {
 				/*
@@ -12484,7 +12701,9 @@ export class UpdateService {
 						before: markerBefore ?? { ref: null, mtimeMs: null },
 						after: markerAfter ?? { ref: null, mtimeMs: null },
 					})
-				: didUpgradeLand({ before, after, target }));
+				: pinTargetVersion
+					? after !== null && target !== null && after === target
+					: didUpgradeLand({ before, after, target }));
 		if (!landed) {
 			const running = await this.getInstalledBackendVersion();
 			/*
@@ -12644,16 +12863,23 @@ export class UpdateService {
 		let serveHealthOk: boolean | null = null;
 		let serveMovedWithoutRestart = false;
 		if (generationInstall) {
+			// Await any in-flight successor re-anchor (or reconcile a chained
+			// rollover from a successor generation with no ChildProcess exit event)
+			// before inspecting `servingRecordReadings()` so a completed zero-downtime
+			// handoff is proven rather than mistimed into a bounce or ownership loss.
+			await backend.reconcileOwnedServeAfterRollover?.();
 			serveRecordAfter = this.servingRecordReadings();
 			serveHealthOk = await this.checkBackendHealth();
-			serveMovedWithoutRestart = serveMovedOntoBuild({
-				instanceBefore: serveInstanceBefore,
-				recordAfter: serveRecordAfter,
-				installVersion: after,
-				target,
-				reportServe: updateReport?.serve[0] ?? null,
-				healthOk: serveHealthOk,
-			});
+			serveMovedWithoutRestart =
+				serveMovedOntoBuild({
+					instanceBefore: serveInstanceBefore,
+					recordAfter: serveRecordAfter,
+					installVersion: after,
+					target,
+					reportServe: updateReport?.serve[0] ?? null,
+					healthOk: serveHealthOk,
+				}) &&
+				(!pinTargetVersion || serveRecordAfter.bootVersion === target);
 			this.logRolloverEvidence({
 				report: updateReport,
 				moved: serveMovedWithoutRestart,
@@ -12780,7 +13006,11 @@ export class UpdateService {
 			 * convergence until the background move finishes instead of killing a
 			 * live healthy server and causing a multi-minute outage under load.
 			 */
-			if (serveHealthOk === true && serveRecordAfter.reloadable !== false) {
+			if (
+				!pinTargetVersion &&
+				serveHealthOk === true &&
+				serveRecordAfter.reloadable !== false
+			) {
 				const converging = this.beginAttachedPromotion({
 					report: updateReport,
 					before,
@@ -12914,9 +13144,9 @@ export class UpdateService {
 			// is back and answering at all.
 			rebuildRoute ? null : target,
 		);
-		if (reported === null) {
+		if (reported === null || (pinTargetVersion && reported !== target)) {
 			logger.error(
-				`Backend restarted onto the updated install but did not report ${target ?? "the target version"}`,
+				`Backend restarted onto the updated install but did not report ${target ?? "the target version"} (reported ${reported ?? "no reading"})`,
 				LogFileType.UPDATE_SERVICE,
 			);
 			return await this.reportPostInstallVerificationFailure({
@@ -13178,6 +13408,7 @@ export class UpdateService {
 		targetVersion: string | undefined,
 		combined: boolean,
 		transfer?: TransferUpdateOperation,
+		combinedRoute?: CombinedServerRoute,
 	): Promise<boolean> {
 		logger.info("Updating backend...", LogFileType.UPDATE_SERVICE);
 		/*
@@ -13287,8 +13518,19 @@ export class UpdateService {
 						startupMode,
 						serving,
 					);
-					if (combined && !this.canCombineBackend(startupMode, serving, plan))
-						return false;
+					if (combined) {
+						const actualRoute = this.resolveCombinedBackendRoute(
+							startupMode,
+							serving,
+							plan,
+							running,
+						);
+						if (
+							!actualRoute ||
+							(combinedRoute && actualRoute !== combinedRoute)
+						)
+							return false;
+					}
 					// The caller's target when it named one (the "Update server" button
 					// does), otherwise the published release the last check read: the
 					// compatibility banner calls this with no target at all, and the
@@ -13321,6 +13563,21 @@ export class UpdateService {
 						return await this.updateAppOwnedEnvironment(targetVersion ?? null);
 					}
 					if (plan.canManageUpdate && transfer) {
+						let globalTarget = target;
+						if (combined) {
+							if (
+								typeof targetVersion !== "string" ||
+								targetVersion.trim() !== targetVersion ||
+								!isReadableVersion(targetVersion)
+							) {
+								logger.warn(
+									`Refusing combined global backend update: invalid target version "${String(targetVersion)}"`,
+									LogFileType.UPDATE_SERVICE,
+								);
+								return false;
+							}
+							globalTarget = targetVersion;
+						}
 						/*
 						 * The app runs the install's own updater. This is the ONE branch that
 						 * may start an install without stopping the daemon first, and
@@ -13331,8 +13588,9 @@ export class UpdateService {
 						return await this.updateGlobalInstall(
 							this.backendService,
 							plan,
-							target,
+							globalTarget,
 							transfer,
+							{ pinTargetVersion: combined },
 						);
 					}
 
@@ -13379,15 +13637,19 @@ export class UpdateService {
 				}
 
 				case LocalOperatorStartupMode.APP_BUNDLED_VENV:
-					if (
-						combined &&
-						!this.canCombineBackend(
+					if (combined) {
+						const actualRoute = this.resolveCombinedBackendRoute(
 							startupMode,
 							serving,
 							await this.resolveBackendUpdatePlan(startupMode, serving),
+							running,
+						);
+						if (
+							!actualRoute ||
+							(combinedRoute && actualRoute !== combinedRoute)
 						)
-					)
-						return false;
+							return false;
+					}
 					// Continue with update process for this mode
 					break;
 
@@ -14347,9 +14609,14 @@ asyncio.run(check_health())`;
 		// the only thing here that reads both - so running them together would
 		// change nothing a user sees while making the pair's failures harder to
 		// attribute.
-		const app = await this.checkForUpdates(silent, reportFailure);
-		const server = await this.checkForBackendUpdates(silent, reportFailure);
-		return updateCheckVerdict({ app, server: server.status });
+		this.allUpdatesChecksInFlight += 1;
+		try {
+			const app = await this.checkForUpdates(silent, reportFailure);
+			const server = await this.checkForBackendUpdates(silent, reportFailure);
+			return updateCheckVerdict({ app, server: server.status });
+		} finally {
+			this.allUpdatesChecksInFlight -= 1;
+		}
 	}
 
 	/**
