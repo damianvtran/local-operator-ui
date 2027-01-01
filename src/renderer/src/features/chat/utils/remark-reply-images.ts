@@ -11,6 +11,7 @@ export function isLocalImagePath(path: string): boolean {
 const SPACE = 32;
 const EXCLAMATION = 33;
 const DOUBLE_QUOTE = 34;
+const DOLLAR = 36;
 const SINGLE_QUOTE = 39;
 const OPEN = 40;
 const CLOSE = 41;
@@ -19,6 +20,7 @@ const RIGHT_ANGLE = 62;
 const LEFT_BRACKET = 91;
 const BACKSLASH = 92;
 const RIGHT_BRACKET = 93;
+const BACKTICK = 96;
 
 // CommonMark stops a bare destination at the first space. Recognize the
 // additional spelling only where the inline parser can start an image: code,
@@ -80,7 +82,17 @@ const image: NonNullable<Syntax["text"]>[number] = {
 		};
 		let hasLabel = false;
 		const label: typeof ok = (code) => {
-			if (code === null || code < SPACE || (!escaped && code === LEFT_BRACKET))
+			// The first `]` need not close a label containing code, HTML,
+			// math or nested labels. Leave those to the full inline parser:
+			// a destination-shaped literal must never select a local file.
+			if (
+				code === null ||
+				code < SPACE ||
+				(!escaped &&
+					(code === BACKTICK || code === LEFT_ANGLE || code === DOLLAR)) ||
+				code === LEFT_BRACKET ||
+				(escaped && code === OPEN)
+			)
 				return nok(code);
 			if (!escaped && code === RIGHT_BRACKET) {
 				if (hasLabel) effects.exit("chunkText");

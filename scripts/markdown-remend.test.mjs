@@ -131,6 +131,25 @@ test("streaming holds the image through inner parentheses without withdrawing it
 	}
 });
 
+test("completed images and inline examples never withdraw the following prose", () => {
+	for (const text of [
+		"Before ![photo](/tmp/ok.png (Class of '26)) after.",
+		"Before ![shot]( </tmp/a (b.png> ) after.",
+		'Try ![shot](  </tmp/a (b.png> "See (here" ) after.',
+		"Try `![preview](/tmp/Day (2)` then close it.",
+		"Try `something\n![preview](/tmp/Day (2)` then close it.",
+		"Try ``a ` ![preview](/tmp/Day (2)`` then close it.",
+		"Try `![preview](/tmp/Day (2)` then `.png)`.",
+		"![`x](/tmp/My File.png)`](/tmp/ok.png) end",
+	]) {
+		assert.equal(closed(text), text);
+	}
+	assert.equal(closed("`code` ![photo](/tmp/Day (2)"), "`code` ");
+	assert.equal(closed("`earlier\n\n![photo](/tmp/Day (2)"), "`earlier\n\n");
+	const example = "Try `![x](/tmp/Day (2)` then read ";
+	assert.equal(closed(`${example}[docs](https://exa`), `${example}docs`);
+});
+
 test("only the last inline unit closes: earlier paragraphs, items and table rows stay as written", () => {
 	assert.equal(closed("a **b\n\nc `d"), "a **b\n\nc `d`");
 	assert.equal(closed("- a **b\n- c"), "- a **b\n- c");
