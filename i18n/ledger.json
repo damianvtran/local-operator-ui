@@ -218084,6 +218084,369 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "d1ca431c14c419628551cee457473e87f6dc3e919c140e73813e1c41286da7a3",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-fr",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "1b2b1c92239e-hub-lifecycle-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-fr.json",
+					"receipt_sha256": "5337a32d72fc8c76c40bd516054ee658491b5178d113c69b4698b9512c32219e",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 0 BLOCKER/MAJOR/MINOR/NIT. Mechanical parity, ICU args, CLDR one/many/other clean; glossary + fr guide terms match shipped hub/teamBridge wording; typography (U+202F, «», ’) verified."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "645596fce1fdf0d30e6997656d144dc655ca2a86588d626d92d1d1a7b3ed11b7",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-es",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "1b2b1c92239e-hub-lifecycle-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-es.json",
+					"receipt_sha256": "b42e9a4edf6c23b134e3f914a8c59ed8fff5543dad06d1b706b5112d552c8959",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 0 BLOCKER/MAJOR/MINOR/NIT. Mechanical parity, ICU args, CLDR one/many/other clean; es guide (tú, infinitives, “”) and shipped hub wording match."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "c11420b33e6a754632e01c0278e773dea07d06d73085f76139342a4c9985aaac",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-zh-CN",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "1b2b1c92239e-hub-lifecycle-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-zh-CN.json",
+					"receipt_sha256": "5df2d02bd914e76ea9384447b55239716f2b210985d523bae9447a2ba03687e8",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 1 MINOR (ZH-LC-1 archive.body 活动目录 reads as Active Directory). Else clean: parity/ICU/CLDR other-only, zh-CN guide punctuation and 请 usage verified."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "5242ef7b30e9221c8efdb1da71617e2f5063c54183a0d9a4b2b29c2da50d3e89",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-ru",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "1b2b1c92239e-hub-lifecycle-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-ru.json",
+					"receipt_sha256": "dde2e744bdac9c6ecf5bada4ceaa531bf1898dea36cab048aff0ed9df7806811",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 0 BLOCKER/MAJOR/MINOR/NIT. Parity/ICU/CLDR one/few/many/other and genitive forms clean; ревизия/В архиве/Удалить навсегда match shipped hub copy."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "ac581906f84a0cabb5b94bec84de5222bfd4338ec803f52c013ec2cb0e31dbdd",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-vi",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "1b2b1c92239e-hub-lifecycle-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-vi.json",
+					"receipt_sha256": "a88bd84ac64069719cb15294d343b015255d86f99e1b05ee903afc85714b1b97",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 1 NIT (VI-LC-1 unsupported drops the object). Else clean: parity/ICU/CLDR other-only, vi guide register and punctuation verified."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "f6548f2fe3df8f6b218c0260359c9cccee49ec544220ba917698fe8ac90c4034",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-ur",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "1b2b1c92239e-hub-lifecycle-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-ur.json",
+					"receipt_sha256": "d80d450722d1494dafb3e7c0df3c7cf19273c690e55eef57f85ab9c615718a4a",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 1 MINOR (UR-LC-1 unsupported ورژن ورژن stutter). Else clean: parity/ICU/CLDR one/other, Urdu punctuation, no manual bidi controls; RTL order verified."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "1549fd4a5234c36b8a9ce016b49b09381b639b846bedb3266442a2ba98bacb38",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-hi",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "1b2b1c92239e-hub-lifecycle-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-hi.json",
+					"receipt_sha256": "a11095b74d1a7487ab7445e1f9615bdf067579d6530108122e0288ca46ef24f1",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 1 MINOR (HI-LC-1 unsupported संस्करण संस्करण stutter). Else clean: parity/ICU/CLDR one/other, danda and “” verified; संग्रहित/बहाल करें match shipped copy."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ar",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "719c8c57f367a367b5cad3097fa813e151dae419f7bf3437a85f79d891af0901",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-ar",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "1b2b1c92239e-hub-lifecycle-ar",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 2,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-ar.json",
+					"receipt_sha256": "9ddbbc28020ed63ff4bc1fc7ca117f9f4be6ec9bf78dd7ad43c409285efff3c2",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 2 MINOR (AR-LC-1 refusal.not_a_member spelled-out أنت; AR-LC-2 refusal.remote_revision_changed gendered فتحت). Else clean: six CLDR arms, punctuation, no forbidden chars."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ko",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "61a1a9815de985e6bc5d4685a685e9283d28822b182950d9b44e54bcc6f61d1f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-ko",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "1b2b1c92239e-hub-lifecycle-ko",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-ko.json",
+					"receipt_sha256": "6ae9bcc2602a62f18f8127e205ec174a145a92475330a5ad75f55c21cf031f24",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 0 BLOCKER/MAJOR/MINOR/NIT. Parity/ICU/CLDR other-only clean; 해요체, coda-safe appositive forms and shipped hub counters (에이전트 #명) verified."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "pt",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "4fab291c8137c5d0e318dd9cdb0545760ebbea7f9475599060158c994b2947da",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-pt",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "1b2b1c92239e-hub-lifecycle-pt",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-pt.json",
+					"receipt_sha256": "ae73ae94bdd1e688a4a0d2e6eeff41d8ea4f6cb1b1fc0dff5a6d830fe549fe63",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 1 MINOR (PT-LC-1 archive.body gender agreement + em Arquivados). Else clean: parity/ICU/CLDR one/other, pt-BR register and punctuation verified."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "uk",
+			"namespace": "ui.hub.lifecycle",
+			"source_sha256": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+			"target_sha256": "2a68dadce278f2ae173af3f396a52e2e940d70a608969f2b0933c9a88647d259",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-31",
+				"instance": "i18n-translator-hub-lifecycle-uk",
+				"note": "Translated all 75 new ui.hub.lifecycle keys (Agent Hub archive/restore/permanent-delete and revision history). Awaiting independent i18n-auditor pass."
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "1b2b1c92239e-hub-lifecycle-uk",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/1b2b1c92239e-hub-lifecycle-uk.json",
+					"receipt_sha256": "58251b93ffd6eeaa5d9df4d681eac62e73e9af2ef630050fb08b8842a518668b",
+					"scope": "ui.hub.lifecycle 75-key new namespace (archive/restore/permanent delete, Active/Archived filter, revision history/rollback); full key set audited against en at 18b54e5eba, all 11 locales in one consolidated pass.",
+					"note": "Independent audit of all 75 ui.hub.lifecycle keys: 1 NIT (UK-LC-1 status.archived_skills_shared у/в euphony). Else clean: parity/ICU/CLDR one/few/many/other, no Russian-only letters or ASCII apostrophes."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

@@ -1,0 +1,24 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "1b2b1c92239e-hub-lifecycle-vi",
+  "namespace": "ui.hub.lifecycle",
+  "locale": "vi",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "d8069728a953d5b267ae781baf955e543de6f3ec74cb1a8536f8d8beb799dbd8",
+    "vi": "ac581906f84a0cabb5b94bec84de5222bfd4338ec803f52c013ec2cb0e31dbdd"
+  },
+  "findings": [
+    {
+      "severity": "nit",
+      "id": "VI-LC-1",
+      "key": "ui.hub.lifecycle.unsupported",
+      "current": "Phiên bản Local Operator này không hỗ trợ lịch sử phiên bản hoặc các mục đã lưu trữ. Hãy cập nhật Local Operator để sử dụng.",
+      "proposed": "Phiên bản Local Operator này không hỗ trợ lịch sử phiên bản hoặc các mục đã lưu trữ. Hãy cập nhật Local Operator để sử dụng chúng.",
+      "reason": "The final clause ends on the bare verb để sử dụng; the English has the object 'them' (cf. es 'para usarlos'). Adding chúng completes the sentence."
+    }
+  ]
+}

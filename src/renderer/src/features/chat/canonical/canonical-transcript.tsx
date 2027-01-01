@@ -6086,6 +6086,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		feedReady: boolean;
 		/** Survives promotion of a local echo to an owner row with the same id. */
 		sentPrompt: string | null;
+		echoCandidates: TranscriptState["echoCandidates"];
 		checkedAsk?: SentAsk;
 	} | null>(null);
 	/*
@@ -10349,6 +10350,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			rowEpoch: keepOpeningRow ? previous.rowEpoch : transcript.viewEpoch,
 			openingEcho: null,
 			ids: new Set(rows.map((row) => mountKeyOf(row.record))),
+			echoCandidates: transcript.echoCandidates,
 			feedReady: motionFeedReady,
 			// Only the initial, session-scoped paint may seed geometry. A later
 			// clear or switch invalidates it even if the old prop is still present.
@@ -10385,6 +10387,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			...arrivalLedger.current,
 			stated: foldIdentity.current.session,
 			ids: new Set(rows.map((row) => mountKeyOf(row.record))),
+			echoCandidates: transcript.echoCandidates,
 		};
 	}
 	const ledger = arrivalLedger.current;
@@ -10435,20 +10438,31 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			if (next !== null) arriving = next;
 		}
 	}
-	// The journal can win the race with sessions.answer. Match the newest
-	// painted prompt even when the ledger already knows its id. Never promote
-	// a historical reply over a subsequent user message.
+	// A local press isn't necessarily a new animation: Edit can retract and
+	// resend the same id, a busy echo can precede a known process row, and
+	// message_start can clear `local` before the first commit. appendPendingUser
+	// publishes a fresh list ending in the press id. Seed it with history above
+	// and consume the change once, never the mere presence of a cached id.
+	const pressed =
+		transcript.echoCandidates !== ledger.echoCandidates
+			? transcript.echoCandidates?.at(-1)
+			: undefined;
+	// As for sessions.answer racing the journal, only the newest painted user
+	// can own the room. Do not replay motion or change the reader's scroll mode.
 	if (
-		sentAsk &&
-		(!rowsArePureAssistantDelta || sentAsk !== ledger.checkedAsk)
+		pressed ||
+		(sentAsk && (!rowsArePureAssistantDelta || sentAsk !== ledger.checkedAsk))
 	) {
 		for (let i = rows.length - 1; i > 0; i--) {
 			const { record } = rows[i];
 			if (record.kind !== "user") continue;
 			if (
 				!record.sourcePrecedes &&
-				record.askReply?.askId === sentAsk.askId &&
-				(sentAsk.createdAt === undefined || record.ts >= sentAsk.createdAt)
+				(record.id === pressed ||
+					(sentAsk &&
+						record.askReply?.askId === sentAsk.askId &&
+						(sentAsk.createdAt === undefined ||
+							record.ts >= sentAsk.createdAt)))
 			)
 				sentPrompt = record.id;
 			break;
@@ -10510,6 +10524,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// `status: live`. Seed that commit before allowing another arrival.
 		ledger.feedReady = motionFeedReady;
 		ledger.sentPrompt = sentPrompt;
+		ledger.echoCandidates = transcript.echoCandidates;
 		ledger.checkedAsk = sentAsk;
 		const first = rows[0]?.record;
 		ledger.openingEcho =
@@ -10563,6 +10578,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		ledger,
 		known,
 		sentPrompt,
+		transcript.echoCandidates,
 		sentAsk,
 		pagingNewSession,
 		motionFeedReady,
