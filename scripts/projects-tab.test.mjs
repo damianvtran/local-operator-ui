@@ -324,8 +324,12 @@ test("unknown subagent and todo counts render nothing, never zero", () => {
 /* ------------------------------------------------------------ list meta -- */
 
 test("the list's meta tokens follow the row's own facts", () => {
+	// The year is derived from the reader's clock: formatProjectDay omits the
+	// year only for a date in the CURRENT year, so a hardcoded year breaks the
+	// moment the calendar crosses into the next one.
+	const YEAR = new Date().getFullYear();
 	const base = {
-		target_date: "2026-10-15",
+		target_date: `${YEAR}-10-15`,
 		completed_at: null,
 		estimate: 13,
 		estimate_unit: "points",
@@ -341,7 +345,7 @@ test("the list's meta tokens follow the row's own facts", () => {
 	]);
 	// A completed project dates itself from completion, not the target.
 	assert.deepEqual(
-		listRowMeta({ ...base, completed_at: "2026-10-01" }, "en-US")[0],
+		listRowMeta({ ...base, completed_at: `${YEAR}-10-01` }, "en-US")[0],
 		{ key: "completed", text: "completed Oct 1" },
 	);
 	// Everything absent: no tokens rather than empty ones.
