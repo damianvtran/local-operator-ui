@@ -980,6 +980,236 @@ test("a broken POST reconciles only the exact attempt on reconnect and Check aga
 		});
 });
 
+// Every writable family consumes the reviewed version. Closing the notice
+// must not re-open it, even if the next read echoes that exact old version.
+for (const [action, state, input] of [
+	["deny", "denied", {}],
+	["ask_answer", "answered", { question_index: 0, value: "Table" }],
+	["ask_dismiss", "dismissed", { reason: "moot" }],
+	["ask_decline", "declined", {}],
+	["ask_respond", "answered", { answers: { format: ["List"] } }],
+	["ask_revise", "answered", { answers: { format: ["List"] } }],
+])
+	test(`${action}: settlement retires only its wait across 503, partial, Close and stale echo`, async (t) => {
+		const { current, pushFrame, latest } = await mountRequests(t);
+		const [gate, ask] = liveSet().items;
+		const blocking = action === "deny" || action === "ask_answer";
+		const queued = !blocking && action !== "ask_dismiss";
+		if (action === "ask_answer") {
+			gate.kind = "blocking_ask";
+			gate.gate.kind = "ask";
+			gate.detail_complete = true;
+			gate.actions = [{ action, proof: "none" }];
+		}
+		if (action === "ask_revise") {
+			ask.state = ask.ask.status = "answered";
+			ask.ask.answers = { format: ["Table"] };
+			ask.actions = [{ action, proof: "none" }];
+		}
+		const item = blocking ? gate : ask;
+		const initial = {
+			...liveSet(),
+			items: [item],
+			total: 1,
+			pending_count: Number(blocking),
+			asks_open: Number(item.state === "open"),
+		};
+		await pushFrame(requestFrame(1, initial));
+		const old = current().cards[0];
+		let writes = 0;
+		window.api.desktop.request = async (req) => {
+			if (req.op === "cloud_sessions.requests") return { status: 503 };
+			writes++;
+			return {
+				status: 200,
+				body: {
+					action,
+					state,
+					status: "settled",
+					revision: "resolved",
+					id: item.id,
+					attempt_id: req.body.attempt_id,
+					...(queued
+						? {
+								delivered: true,
+								answer_proof: {
+									counted: false,
+									surface: "remote",
+									reason: "unsigned",
+								},
+							}
+						: {}),
+				},
+			};
+		};
+		const decision = { action, input };
+		await act(async () => current().send(old, decision));
+		const retired = () => {
+			const view = current();
+			assert.equal(view.blocking, null);
+			assert.equal(view.pending + view.open, 0);
+			assert.equal(view.cards.length, queued ? 1 : 0);
+			if (queued) {
+				const [card] = view.cards;
+				assert.equal(card.state, state);
+				assert.equal(card.ask.delivered, true);
+				assert.equal(card.ask.answers, undefined);
+				assert.equal(card.binding, undefined);
+				assert.deepEqual(card.actions, []);
+			}
+			if (blocking)
+				assert.ok(
+					!latest().handle.transcript.records.some((r) => r.kind === "tool"),
+				);
+		};
+		assert.equal(current().result, queued ? "delivered" : "recorded");
+		assert.equal(current().denied, action === "deny");
+		assert.ok(current().stale);
+		retired();
+		const partial = {
+			...initial,
+			complete: false,
+			availability: "unavailable",
+			items: [],
+			total: null,
+			pending_count: null,
+			asks_open: null,
+		};
+		const empty = JSON.parse(requestFrame(2, partial));
+		empty.projection = blocking
+			? { streaming: true, pending: gate.gate, pending_count: 1 }
+			: { streaming: true };
+		await pushFrame(empty);
+		retired();
+		await act(async () => current().clearResult());
+		assert.equal(current().result, null);
+		retired();
+		await pushFrame(requestFrame(3, initial));
+		retired();
+		await act(async () => current().send(old, decision));
+		assert.equal(writes, 1);
+		await pushFrame(requestFrame(4, { ...initial, generation: 4 }));
+		assert.ok(current().cards[0].actions.includes(action));
+	});
+
+for (const order of [
+	"stream before POST",
+	"exact detail",
+	"stream during detail",
+])
+	test(`${order}: current delivered observation outranks historical pending receipt`, async (t) => {
+		const { current, pushFrame } = await mountRequests(t);
+		const data = liveSet();
+		const [gate, ask] = data.items;
+		const observed = {
+			...ask,
+			revision: "current",
+			state: "answered",
+			ask: { ...ask.ask, status: "answered", delivered: true },
+			actions: [],
+		};
+		const pending = {
+			...observed,
+			revision: "historical",
+			ask: { ...observed.ask, delivered: false },
+			actions: [{ action: "ask_revise", proof: "none" }],
+		};
+		await pushFrame(requestFrame(1, data));
+		const old = current().cards[1];
+		const reply = Promise.withResolvers();
+		let receipt;
+		const ops = [];
+		window.api.desktop.request = async (req) => {
+			ops.push(req.op);
+			if (req.op === "cloud_sessions.requests") return { status: 503 };
+			if (req.op === "cloud_sessions.request_answer") {
+				receipt = {
+					id: ask.id,
+					attempt_id: req.body.attempt_id,
+					action: "ask_respond",
+					state: "answered",
+					status: "settled",
+					revision: pending.revision,
+					delivered: false,
+					answer_proof: {
+						counted: false,
+						surface: "remote",
+						reason: "unsigned",
+					},
+				};
+				return order === "stream before POST" ? reply.promise : { status: 504 };
+			}
+			assert.equal(req.attemptId, receipt.attempt_id);
+			return reply.promise;
+		};
+		const decision = {
+			action: "ask_respond",
+			input: { answers: { format: ["List"] } },
+		};
+		let sent;
+		await act(async () => {
+			sent = current().send(old, decision);
+		});
+		if (order !== "exact detail")
+			await pushFrame(
+				requestFrame(2, {
+					...data,
+					items: [gate, observed],
+					asks_open: 0,
+					set_revision: "next",
+				}),
+			);
+		await act(async () => {
+			reply.resolve({
+				status: 200,
+				body:
+					order === "stream before POST"
+						? receipt
+						: {
+								...data,
+								receipt,
+								item: order === "exact detail" ? observed : pending,
+							},
+			});
+			await sent;
+		});
+		assert.equal(current().result, null);
+		assert.equal(current().open, 0);
+		assert.equal(current().pending, 1);
+		assert.equal(current().blocking.request_id, gate.gate.request_id);
+		assert.ok(current().stale);
+		assert.ok(current().cards.every((c) => !c.actions.length));
+		const card = current().cards.find((c) => c.id === ask.id);
+		assert.equal(card.revision, observed.revision);
+		assert.equal(card.ask.delivered, true);
+		assert.equal(card.binding, undefined);
+		// A lagging echo of the historical receipt is not a fresh grant.
+		// The detail-only case has not received a second stream frame yet.
+		await pushFrame(
+			requestFrame(order === "exact detail" ? 2 : 3, {
+				...data,
+				items: [gate, pending],
+				asks_open: 0,
+				set_revision: "lagging",
+			}),
+		);
+		const latest = current().cards.find((c) => c.id === ask.id);
+		assert.equal(latest.revision, observed.revision);
+		assert.equal(latest.ask.delivered, true);
+		assert.deepEqual(latest.actions, []);
+		assert.ok(
+			current().stale && current().cards.every((c) => !c.actions.length),
+		);
+		await act(async () => current().send(old, decision));
+		assert.deepEqual(ops, [
+			"cloud_sessions.request_answer",
+			...(order === "stream before POST"
+				? []
+				: ["cloud_sessions.request_detail"]),
+			"cloud_sessions.requests",
+		]);
+	});
+
 test("a settled revision outranks the retained answer on 503, but not a fresh matching item", async (t) => {
 	const { current, pushFrame } = await mountRequests(t);
 	const data = liveSet();

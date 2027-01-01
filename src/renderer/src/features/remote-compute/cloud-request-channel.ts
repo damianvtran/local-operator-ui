@@ -9,6 +9,7 @@ import {
 	type RequestSet,
 	emptyCards,
 	legacyRequests,
+	projectRequest,
 	projectRequests,
 	requestDetail,
 	requestSet,
@@ -39,7 +40,8 @@ type Result =
 	| "unconfirmed";
 // The only write data allowed to survive a broken stream. In particular,
 // never retain the answer, binding, proof, or a digest of the input.
-type Attempt = Pick<CloudAnswer, "action" | "attempt_id"> & {
+type Attempt = Pick<CloudAnswer, "action" | "attempt_id" | "revision"> & {
+	observation: number;
 	id: string;
 	generation: number;
 };
@@ -100,6 +102,38 @@ function recorded(raw: unknown, body: Attempt): Result {
 	return "recorded";
 }
 
+const noResult = { result: null, resultId: null, denied: false };
+const version = ({ id, revision }: Pick<CloudCard, "id" | "revision">) =>
+	JSON.stringify([id, revision]);
+const gateIdentity = (gate: NonNullable<CloudCard["gate"]>) =>
+	JSON.stringify([gate.kind, gate.request_id, gate.question_index]);
+function contradicts(card: CloudCard, revision: string, result: Result | null) {
+	return (
+		card.revision !== revision ||
+		(result === "pending_delivery" && card.ask?.delivered === true) ||
+		(result === "delivered" && card.ask?.delivered === false)
+	);
+}
+
+// Aggregate counts may include invisible siblings. Adjust only the target's
+// contribution, keeping the blocking gate and visible siblings in sync.
+function replaceRequest(view: CloudCards, card: CloudCard, next?: CloudCard) {
+	const cards = next
+		? view.cards.map((c) => (c === card ? next : c))
+		: view.cards.filter((c) => c !== card);
+	const count = (state: string, total: number) =>
+		Math.max(
+			cards.filter((c) => c.state === state).length,
+			total - Number(card.state === state) + Number(next?.state === state),
+		);
+	return {
+		cards,
+		blocking: cards.find((c) => c.state === "pending" && c.gate)?.gate ?? null,
+		pending: count("pending", view.pending),
+		open: count("open", view.open),
+	};
+}
+
 function validInput(card: CloudCard, d: CloudDecision) {
 	if (!card.actions.includes(d.action)) return false;
 	if (d.action === "ask_answer")
@@ -150,18 +184,29 @@ export function cloudRequestChannel(
 	// A Stop invalidates the reviewed turn even when the runner stays up.
 	// Do not revive an old binding from a lagging owner read after the POST.
 	const interrupted = new Set<string>();
+	const spent = new Set<string>();
+	// Companion frames lack the public revision. Match their exact gate and
+	// question only; an unknown count or a sibling is still evidence of a wait.
+	const retiredGates = new Set<string>();
+	const withoutRetiredGates = (view: CloudCards) => {
+		for (const card of view.cards) {
+			if (card.gate && retiredGates.has(gateIdentity(card.gate)))
+				Object.assign(view, replaceRequest(view, card));
+		}
+		return view;
+	};
 	let attempt: Attempt | null = null;
 	let settledRevision: string | null = null;
 	const clearResult = () => {
 		attempt = null;
 		settledRevision = null;
-		store.setState({ result: null, resultId: null, denied: false });
+		store.setState(noResult);
 	};
 	const invalidate = () => {
 		ticket++;
 		const state = store.getState();
 		store.setState({
-			stale: !!state.cards.length || state.partial,
+			stale: !!state.cards.length || state.partial || !!state.resultId,
 			cards: state.cards.map((card) => ({ ...card, actions: [] })),
 		});
 	};
@@ -180,9 +225,18 @@ export function cloudRequestChannel(
 		const sameGeneration = next.generation === generation;
 		if (!sameGeneration) {
 			generation = next.generation;
+			retiredGates.clear();
+			spent.clear();
 			interrupted.clear();
 			legacy = emptyCards;
 			clearResult();
+		}
+		// Treat an echo of a consumed version like any other conflicting
+		// revision. It cannot withdraw siblings or grant *any* live controls.
+		// Nothing from this frame can overrule a newer owner observation.
+		if (next.items.some((row) => spent.has(version(row)))) {
+			invalidate();
+			return false;
 		}
 		// A partial read cannot withdraw known siblings, but it can never
 		// carry a sibling, a receipt or authority across a generation boundary.
@@ -193,23 +247,23 @@ export function cloudRequestChannel(
 		for (const card of view.cards) {
 			if (card.binding && interrupted.has(card.binding)) card.actions = [];
 		}
+		const observed = new Set(next.items.map((row) => row.id));
 		authoritative = true;
-		// A partial view also contains retained siblings. Only an observation
-		// in this read can supersede a receipt, never a retained pre-write row.
+		// A page prefix can retain pre-write siblings. Only a row actually
+		// observed in this read can supersede a correlated receipt or detail.
+		if (attempt && (next.complete || observed.has(attempt.id)))
+			attempt.observation++;
 		if (
 			settledRevision &&
 			previous.resultId &&
-			next.items.some((row) => row.id === previous.resultId)
+			observed.has(previous.resultId)
 		) {
 			const card = view.cards.find((c) => c.id === previous.resultId);
-			if (
-				card &&
-				(card.revision !== settledRevision ||
-					(previous.result === "pending_delivery" &&
-						card.ask?.delivered === true) ||
-					(previous.result === "delivered" && card.ask?.delivered === false))
-			)
+			if (card && contradicts(card, settledRevision, previous.result)) {
+				if (card.revision !== settledRevision)
+					spent.add(version({ id: card.id, revision: settledRevision }));
 				clearResult();
+			}
 		}
 		store.setState({
 			...view,
@@ -240,7 +294,11 @@ export function cloudRequestChannel(
 				page.pending_count === null &&
 				!page.items.some((row) => row.state === "pending")
 			) {
-				const evidence = legacyRequests(projection);
+				const companion = legacyRequests(projection);
+				const evidence =
+					page.generation === generation
+						? withoutRetiredGates(companion)
+						: companion;
 				if (evidence.pending > 0 && !page.next_cursor)
 					page = { ...page, pending_count: evidence.pending };
 			}
@@ -316,7 +374,7 @@ export function cloudRequestChannel(
 			raw === undefined &&
 			(!projection.session_id || projection.session_id === sessionId)
 		) {
-			legacy = legacyRequests(projection, legacy);
+			legacy = withoutRetiredGates(legacyRequests(projection, legacy));
 			if (!authoritative) store.setState({ ...legacy, stale: false });
 		}
 		if (gap) {
@@ -338,55 +396,93 @@ export function cloudRequestChannel(
 			if (!publish(set)) invalidate();
 		}
 	};
-	// An outcome belongs to a precise gesture, never to whichever card is
-	// now visible. A later authoritative read may have advanced its revision.
-	const report = (a: Attempt, result: Result, raw?: unknown) => {
+	// Receipts describe a gesture, not necessarily the latest version of its
+	// target. Only replace the reviewed version; a newer stream observation
+	// or the current item alongside a historical receipt takes precedence.
+	const report = (
+		a: Attempt,
+		result: Result,
+		raw?: unknown,
+		detail?: CloudCard,
+	) => {
 		const unsettled = result === "unconfirmed" || result === "accepted";
 		if (!unsettled) attempt = null;
-		settledRevision =
+		const proof =
 			!unsettled && result !== "refused"
-				? (receipt.safeParse(raw).data?.revision ?? null)
-				: null;
-		// A validated reply is newer than the retained ask even when the next
-		// list read fails. Project only its public outcome, never the submitted
-		// text, the previous answer or a new grant to revise it.
-		const revision = settledRevision;
-		const state = store.getState();
-		const card = state.cards.find((c) => c.id === a.id);
-		const status = a.action === "ask_decline" ? "declined" : "answered";
-		const settledAsk =
-			revision &&
-			card?.ask &&
-			(result === "delivered" || result === "pending_delivery")
-				? {
-						...card,
-						revision,
-						state: status,
-						binding: undefined,
-						actions: [],
-						ask: {
-							...card.ask,
-							status,
-							answers: undefined,
-							delivered: result === "delivered",
-						},
-					}
-				: null;
-		store.setState({
+				? receipt.safeParse(raw).data
+				: undefined;
+		settledRevision = proof?.revision ?? null;
+		const outcome = {
 			result,
 			resultId: a.id,
 			denied: a.action === "deny" && result === "recorded",
-			...(settledAsk
-				? {
-						cards: state.cards.map((c) => (c === card ? settledAsk : c)),
-						open:
-							card?.state === "open" ? Math.max(0, state.open - 1) : state.open,
-					}
-				: {}),
+		};
+		if (!proof) {
+			store.setState(outcome);
+			return;
+		}
+		// Closing a notice must not make a spent control actionable again.
+		// Revisions are opaque: compare for equality, never order their text.
+		spent.add(version(a));
+		const state = store.getState();
+		const card = state.cards.find((c) => c.id === a.id);
+		if (!card) {
+			// A full replacement or zero count already withdrew the target.
+			store.setState(outcome);
+			return;
+		}
+		// A detail reply may itself still describe the receipt version when
+		// the stream already moved on. Never go back to either known old version.
+		const streamed = card.revision !== a.revision ? card : undefined;
+		const current =
+			detail &&
+			!spent.has(version(detail)) &&
+			(!streamed || detail.revision !== proof.revision)
+				? detail
+				: streamed;
+		const superseded = current && contradicts(current, proof.revision, result);
+		if (current && superseded) {
+			settledRevision = null;
+			if (current.revision !== proof.revision) spent.add(version(proof));
+		}
+		if (!superseded && card.gate) {
+			retiredGates.add(gateIdentity(card.gate));
+			withoutRetiredGates(legacy);
+		}
+		let replacement: CloudCard | undefined;
+		if (current && (superseded || current.ask?.delivered !== undefined)) {
+			// Never upgrade an observation into a grant, even on exact-detail recovery.
+			replacement = { ...current, binding: undefined, actions: [] };
+		} else if (
+			card.ask &&
+			(result === "delivered" || result === "pending_delivery")
+		) {
+			// An exact queued answer can project its outcome, never the previous
+			// answer, submitted text or authorization to change it.
+			replacement = {
+				...card,
+				revision: proof.revision,
+				state: proof.state,
+				binding: undefined,
+				actions: [],
+				ask: {
+					...card.ask,
+					status: proof.state,
+					answers: undefined,
+					delivered: result === "delivered",
+				},
+			};
+		}
+		// Denials, blocking answers and dismissals retire the row. Recompute
+		// attention in the same notification; retain unrelated/unknown waits.
+		store.setState({
+			...replaceRequest(state, card, replacement),
+			...(superseded ? noResult : outcome),
 		});
 	};
 	const reconcile = async (a: Attempt) => {
 		const same = connection;
+		const observed = a.observation;
 		const valid = () =>
 			same === connection &&
 			owned() &&
@@ -417,7 +513,14 @@ export function cloudRequestChannel(
 			) {
 				const result = recorded(detail.receipt, a);
 				if (result !== "accepted" && result !== "unconfirmed") {
-					report(a, result, detail.receipt);
+					report(
+						a,
+						result,
+						detail.receipt,
+						observed === a.observation
+							? projectRequest(detail.item)
+							: undefined,
+					);
 					store.setState({ busy: false });
 					return;
 				}
@@ -462,6 +565,8 @@ export function cloudRequestChannel(
 		const same = connection;
 		const a: Attempt = {
 			id: card.id,
+			revision: card.revision,
+			observation: 0,
 			generation,
 			action: body.action,
 			attempt_id: body.attempt_id,
@@ -541,6 +646,8 @@ export function cloudRequestChannel(
 			settledRevision = null;
 			legacy = emptyCards;
 			generation = 0;
+			retiredGates.clear();
+			spent.clear();
 			interrupted.clear();
 			authoritative = false;
 			store.setState(initial, true);

@@ -136,14 +136,19 @@ export const emptyCards: CloudCards = {
 	availability: "unavailable",
 };
 
-function project(row: RequestSet["items"][number], set: RequestSet): CloudCard {
+// A detail lookup is a current observation but never a capability set.
+// Only complete owner lists can furnish a binding and enable a control.
+export function projectRequest(
+	row: RequestSet["items"][number],
+	set?: RequestSet,
+): CloudCard {
 	const { id, kind, state, revision, binding, reason } = row;
 	const card: CloudCard = {
 		id,
 		kind,
 		state,
 		revision,
-		binding,
+		binding: set ? binding : undefined,
 		reason,
 		actions: [],
 		incomplete: !row.detail_complete,
@@ -153,7 +158,7 @@ function project(row: RequestSet["items"][number], set: RequestSet): CloudCard {
 	)
 		return card;
 	const writable =
-		set.availability === "live" &&
+		set?.availability === "live" &&
 		set.complete &&
 		set.capabilities.includes("read") &&
 		binding &&
@@ -165,7 +170,7 @@ function project(row: RequestSet["items"][number], set: RequestSet): CloudCard {
 		const offers = row.actions.filter((a) => a.action === action);
 		if (
 			writable &&
-			set.capabilities.includes(action) &&
+			set?.capabilities.includes(action) &&
 			offers.length === 1 &&
 			offers[0].proof === "none"
 		)
@@ -257,7 +262,7 @@ export function projectRequests(
 	set: RequestSet,
 	previous = emptyCards,
 ): CloudCards {
-	const cards = set.items.map((row) => project(row, set));
+	const cards = set.items.map((row) => projectRequest(row, set));
 	if (!set.complete) {
 		const seen = new Set(cards.map((card) => card.id));
 		for (const card of previous.cards) {
