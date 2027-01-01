@@ -315,8 +315,36 @@ const BARE_LIST_DIGITS = /(\n[ \t]*\n)[ ]{0,3}\d{1,9}[ \t]*$/;
  * `[label`, `![alt](src`. The target is unknown until `)` arrives, so the label
  * paints as plain text (and an image paints nothing) rather than the raw
  * `](...)` syntax; the link appears the instant it is complete.
+ *
+ * The first `)` may close a directory name, not the image. Only inspect the
+ * last candidate on the open line; a finished image never takes later prose
+ * (or its neighbour) back off screen. Escaped markers stay ordinary text.
  */
-const DANGLING_IMAGE = /!\[[^\]\n]*(?:\]\([^)\n]*)?$/;
+function danglingImageStart(line: string): number {
+	const start = line.lastIndexOf("![");
+	if (start < 0) return -1;
+	let before = start;
+	while (line[before - 1] === "\\") before--;
+	if ((start - before) % 2) return -1;
+	let i = start + 2;
+	while (i < line.length && line[i] !== "]") i += line[i] === "\\" ? 2 : 1;
+	if (++i >= line.length) return start;
+	if (line[i] !== "(") return -1;
+	let depth = 1;
+	let quote = "";
+	for (i++; i < line.length; i++) {
+		const char = line[i];
+		if (char === "\\") i++;
+		else if (quote) {
+			if (char === quote) quote = "";
+		} else if (char === "<" && line[i - 1] === "(") quote = ">";
+		else if ((char === '"' || char === "'") && isWhitespace(line[i - 1]))
+			quote = char;
+		else if (char === "(") depth++;
+		else if (char === ")" && --depth === 0) return -1;
+	}
+	return start;
+}
 const DANGLING_LINK = /\[([^\]\n]*)(?:\]\([^)\n]*)?$/;
 
 function withoutDanglingTail(text: string): string {
@@ -328,9 +356,9 @@ function withoutDanglingTail(text: string): string {
 	const line = out.slice(lineStart);
 	const ticks = line.match(BACKTICK)?.length ?? 0;
 	if (ticks % 2 === 0) {
-		const image = DANGLING_IMAGE.exec(line);
-		if (image) {
-			out = out.slice(0, lineStart + image.index);
+		const image = danglingImageStart(line);
+		if (image !== -1) {
+			out = out.slice(0, lineStart + image);
 		} else {
 			// A `[` is a link label's start only where one can start: at the line
 			// start or after a space/punctuation, never glued to a word (`arr[0`,
@@ -338,7 +366,7 @@ function withoutDanglingTail(text: string): string {
 			// rewrote painted text (review R1-m2). What it keeps costs a visible `[`
 			// on a real label until `](` arrives, which the strip then drops.
 			const link = DANGLING_LINK.exec(line);
-			if (link) {
+			if (link && line[link.index - 1] !== "!") {
 				const glued = isWordChar(line[link.index - 1]);
 				const bareNumber = !link[0].includes("](") && DIGITS_ONLY.test(link[1]);
 				if (!glued && !bareNumber)

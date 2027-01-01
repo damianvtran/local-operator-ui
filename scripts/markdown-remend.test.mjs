@@ -116,6 +116,21 @@ test("an unfinished link paints its label, an unfinished image nothing", () => {
 	assert.equal(closed("a [b] c"), "a [b] c");
 });
 
+test("streaming holds the image through inner parentheses without withdrawing its neighbour", () => {
+	const escaped = "see \\![literal](/tmp/My Shots";
+	assert.equal(closed(escaped), escaped);
+	const left = "see ![first](/tmp/first shot.png)";
+	for (const image of [
+		"![next](/tmp/My Shots (day (1))/Detail (2).png)",
+		'![next](</tmp/Shot (2.png> "Caption ) here")',
+	]) {
+		for (let i = 2; i < image.length; i++) {
+			assert.equal(closed(left + image.slice(0, i)), left);
+		}
+		assert.equal(closed(`${left}${image} after`), `${left}${image} after`);
+	}
+});
+
 test("only the last inline unit closes: earlier paragraphs, items and table rows stay as written", () => {
 	assert.equal(closed("a **b\n\nc `d"), "a **b\n\nc `d`");
 	assert.equal(closed("- a **b\n- c"), "- a **b\n- c");

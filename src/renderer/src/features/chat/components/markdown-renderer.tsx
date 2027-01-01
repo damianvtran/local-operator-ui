@@ -34,7 +34,6 @@ import ReactMarkdown, {
 import rehypeKatex from "rehype-katex";
 import type { remark } from "remark";
 import { type CanvasPane, useCanvasPane } from "../utils/canvas-pane";
-import { fileKind } from "../utils/file-kind";
 import {
 	LINK_TARGET_ATTR,
 	LINK_TARGET_PATH_ATTR,
@@ -60,6 +59,10 @@ import { opensInCanvas } from "../utils/open-in-canvas";
 import { rehypeBlockDirection } from "../utils/rehype-block-direction";
 import { remarkGfm } from "../utils/remark-gfm";
 import { remarkLinkifyTargets } from "../utils/remark-linkify-targets";
+import {
+	isLocalImagePath,
+	remarkReplyImages,
+} from "../utils/remark-reply-images";
 import { remarkSkillInk } from "../utils/remark-skill-ink";
 import { remarkSoftBreaks } from "../utils/remark-soft-breaks";
 import { remarkStreamingProse } from "../utils/remark-streaming-prose";
@@ -567,12 +570,7 @@ function replyUrlTransform(local: boolean): UrlTransform {
 			key === "src" && node.tagName === "img" ? classifyHref(url) : null;
 		if (link?.kind !== "file") return LINK_URL_TRANSFORM(url, key, node);
 		const path = link.target;
-		if (
-			local &&
-			!path.startsWith("//") &&
-			!path.includes("\\") &&
-			fileKind(path) === "image"
-		) {
+		if (local && isLocalImagePath(path)) {
 			rememberLocalImagePath(node, path);
 		}
 		return "";
@@ -962,6 +960,13 @@ const REMARK_PIPELINES: Record<string, typeof GFM_MATH_LINKIFY_AND_CITATIONS> =
 		"110": GFM_MATH_LINKIFY,
 		"111": GFM_MATH_LINKIFY_AND_CITATIONS,
 	};
+// Keep the extra image syntax out of user turns and unrelated Markdown surfaces.
+const REPLY_PIPELINES = Object.fromEntries(
+	Object.entries(REMARK_PIPELINES).map(([key, plugins]) => [
+		key,
+		[remarkReplyImages, ...plugins],
+	]),
+);
 /*
  * THE SKILL INK IS THE ONE PLUGIN THAT NEEDS PER-MESSAGE OPTIONS, which the eight
  * hoisted arrays above cannot carry: `[remarkSkillInk, { names }]` is a different
@@ -1068,6 +1073,7 @@ const useMathPipeline = (
 	content: string,
 	linkify: boolean,
 	citations: boolean,
+	reply: boolean,
 	skillNames?: readonly string[],
 	inlineQuotes?: readonly InlineQuoteEntry[],
 	inlineQuoteSentinel?: string,
@@ -1100,9 +1106,9 @@ const useMathPipeline = (
 	}, [hasLatex, katexReady]);
 
 	// Keyed by the three decisions in their own order - math, linkify, citations
-	// - so the answer is one of the eight hoisted arrays and never a fresh one.
+	// - within the surface's hoisted pipelines, never a fresh array.
 	const baseKey = `${mathEnabled ? 1 : 0}${linkify ? 1 : 0}${citations ? 1 : 0}`;
-	const base = REMARK_PIPELINES[baseKey];
+	const base = (reply ? REPLY_PIPELINES : REMARK_PIPELINES)[baseKey];
 	/*
 	 * The key is the names' CONTENT, not the array's identity: the caller derives
 	 * the list per record and a re-render must not rebuild the pipeline for the same
@@ -1672,6 +1678,7 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 			trimmed,
 			linkify,
 			credentialCitations,
+			localImages !== undefined,
 			skillNames,
 			inlineQuotes,
 			inlineQuoteSentinel,
@@ -1974,7 +1981,7 @@ function blockTaskLines(
 }
 
 // Only the growing, unlinked, non-math pipeline can use the prose shortcut.
-const OPEN_PROSE_PLUGINS = [...GFM_ONLY, remarkStreamingProse];
+const OPEN_PROSE_PLUGINS = [...REPLY_PIPELINES["000"], remarkStreamingProse];
 
 const StreamingBlockBody = memo(
 	function StreamingBlockBody({
@@ -2002,6 +2009,7 @@ const StreamingBlockBody = memo(
 			display,
 			closed,
 			false,
+			true,
 		);
 		// The evidence callback must rerender this parse, not its memoized parent.
 		const evidenceKey = useLinkEvidenceKey(source, closed);
@@ -2022,11 +2030,12 @@ const StreamingBlockBody = memo(
 			return (
 				<TaskLines.Provider value={tasks}>
 					{renderCachedMarkdown(
-						`${pipelineKey}\u000010\u0000${evidenceKey}\u0000${display}`,
+						`${pipelineKey}\u0000stream\u0000${evidenceKey}\u0000${display}`,
 						display,
 						{
 							remarkPlugins,
 							rehypePlugins,
+							urlTransform: OTHER_REPLY_URL_TRANSFORM,
 							components: MARKDOWN_COMPONENTS,
 						},
 					)}
@@ -2039,12 +2048,12 @@ const StreamingBlockBody = memo(
 					remarkPlugins={
 						pendingUi
 							? [...remarkPlugins, remarkPendingInlineUi]
-							: !closed && remarkPlugins === GFM_ONLY
+							: !closed && remarkPlugins === REPLY_PIPELINES["000"]
 								? OPEN_PROSE_PLUGINS
 								: remarkPlugins
 					}
 					rehypePlugins={plugins}
-					urlTransform={LINK_URL_TRANSFORM}
+					urlTransform={OTHER_REPLY_URL_TRANSFORM}
 					components={
 						ink === undefined
 							? closed
