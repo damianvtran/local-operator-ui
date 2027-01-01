@@ -8,11 +8,9 @@
  * ISOLATION. Everything here runs in jsdom against bundled source with React
  * kept external. Local file reads are served by a synthetic `window.api.readFileBytes`
  * stub (never touching disk or a backend), and `URL.createObjectURL` returns
- * deterministic in-memory URLs without a browser decoder. As
- * `chat-image-expand.test.mjs` documents, jsdom never dispatches `<img>` decode
- * `error` events (they leak after `window.close()`): unreadable images are
- * induced through real `readFileBytes` failures and the `localImages: false`
- * non-local branch instead.
+ * deterministic in-memory URLs without a browser decoder. A tile's decode
+ * failure is dispatched explicitly; read failures come from the stub and
+ * remote and pending placements must never invoke that stub.
  */
 
 import assert from "node:assert/strict";
@@ -1318,6 +1316,133 @@ test("InlineImageGrid 1-image lightbox omits position caption card and columns s
 		assert.ok(!dialog.textContent.includes("Image 1 of 1"));
 		assert.equal(dialog.querySelectorAll("[data-image-slot]").length, 0);
 		assert.ok(dialog.textContent.includes("Only capture"));
+	} finally {
+		await api.close();
+	}
+});
+
+test("an unresolved placement stops pulsing without a read and still accepts late local proof", async (t) => {
+	const api = await mountDom();
+	const value = gridPayload({ columns: 1 });
+	const before = totalReads;
+	const render = (localImages) =>
+		api.render(React.createElement(InlineUiHost, { value, localImages }));
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		await render(null);
+		assert.ok(
+			api.document.querySelector('[data-state="loading"] button:disabled'),
+		);
+		await act(async () => t.mock.timers.tick(60_000));
+		assert.ok(api.document.querySelector("[data-image-unavailable]"));
+		assert.equal(totalReads, before);
+		await render(true);
+		assert.ok(api.document.querySelector("[data-grid-tile] img"));
+		assert.equal(totalReads, before + 1);
+	} finally {
+		t.mock.timers.reset();
+		await api.close();
+	}
+});
+
+test("a grid retries interrupted IPC once, but not refusals or a departed local placement", async () => {
+	const api = await mountDom();
+	const reads = new Map();
+	const frames = new Map();
+	const request = globalThis.requestAnimationFrame;
+	const cancel = globalThis.cancelAnimationFrame;
+	let seq = 0;
+	globalThis.requestAnimationFrame = (callback) => {
+		frames.set(++seq, callback);
+		return seq;
+	};
+	globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+	try {
+		const paths = ["/good.png", "/offline.png", "/denied.png", "/missing.png"];
+		api.window.api.readFileBytes = async (path) => {
+			reads.set(path, (reads.get(path) ?? 0) + 1);
+			if (path === paths[2] || path === paths[3]) {
+				return {
+					success: false,
+					code: path === paths[2] ? "unreadable" : "not-found",
+					error: "refused",
+				};
+			}
+			if (path !== paths[0] || reads.get(path) === 1)
+				throw new Error("interrupted");
+			return { success: true, data: new Uint8Array([1]) };
+		};
+		const value = gridPayload({
+			columns: 2,
+			images: paths.map((src) => ({ src })),
+		});
+		const render = (localImages) =>
+			api.render(React.createElement(InlineUiHost, { value, localImages }));
+		const states = () =>
+			Array.from(
+				api.document.querySelectorAll("[data-grid-tile]"),
+				(node) => node.dataset.state,
+			);
+		await render(true);
+		assert.deepEqual(states(), [
+			"loading",
+			"loading",
+			"unavailable",
+			"unavailable",
+		]);
+		await act(async () => {
+			for (const callback of frames.values()) callback();
+			frames.clear();
+		});
+		assert.deepEqual(states(), [
+			"image",
+			"unavailable",
+			"unavailable",
+			"unavailable",
+		]);
+		assert.deepEqual(
+			paths.map((p) => reads.get(p)),
+			[2, 2, 1, 1],
+		);
+		await render(null);
+		await render(true);
+		assert.ok(frames.size > 0);
+		await render(false);
+		assert.equal(frames.size, 0, "losing placement cancels the retry");
+	} finally {
+		globalThis.requestAnimationFrame = request;
+		globalThis.cancelAnimationFrame = cancel;
+		await api.close();
+	}
+});
+
+test("a lost decode gets a fresh URL without rereading its sibling, then stops", async () => {
+	const api = await mountDom();
+	const before = totalReads;
+	const value = gridPayload({
+		columns: 2,
+		images: [{ src: "/a.png" }, { src: "/b.png" }],
+	});
+	try {
+		await api.render(React.createElement(InlineImageGrid, { value }));
+		const first = () => api.document.querySelector('[data-grid-tile="0"] img');
+		const second = () => api.document.querySelector('[data-grid-tile="1"] img');
+		const original = first().src;
+		const sibling = second();
+		const lose = () =>
+			act(async () => {
+				first().dispatchEvent(new api.window.Event("error"));
+			});
+		await lose();
+		assert.equal(api.document.querySelector("[data-image-unavailable]"), null);
+		await act(async () => {
+			await new Promise((resolve) => api.window.requestAnimationFrame(resolve));
+		});
+		assert.notEqual(first().src, original);
+		await lose();
+		assert.ok(api.document.querySelector("[data-image-unavailable]"));
+		assert.equal(second(), sibling);
+		assert.equal(totalReads - before, 3);
 	} finally {
 		await api.close();
 	}

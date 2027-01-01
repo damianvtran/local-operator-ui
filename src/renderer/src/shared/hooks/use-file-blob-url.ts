@@ -93,6 +93,8 @@ export type FileBlobState =
 			code: ReadFileBytesFailure | "no-bridge" | "owner-unreachable";
 			message: string;
 			sizeBytes?: number;
+			/** A rejected IPC invocation, distinct from any refusal answered by main. */
+			interrupted?: boolean;
 	  };
 
 type FileBlobOptions = {
@@ -395,6 +397,7 @@ export function useFileBlobUrl(
 		}
 
 		void (async () => {
+			let answered = false;
 			try {
 				// `cap` rides along so main refuses an over-ceiling file by `stat`
 				// even when the caller had no size to refuse it with.
@@ -402,6 +405,7 @@ export function useFileBlobUrl(
 					preview && window.api.readHeifPreview
 						? await window.api.readHeifPreview(filePath, preview, cap)
 						: await bridge(filePath, cap);
+				answered = true;
 				if (!live) return;
 				if (!result.success) {
 					setState({
@@ -438,6 +442,7 @@ export function useFileBlobUrl(
 					status: "unavailable",
 					url: null,
 					code: "unreadable",
+					interrupted: !answered,
 					message: error instanceof Error ? error.message : String(error),
 				});
 			}

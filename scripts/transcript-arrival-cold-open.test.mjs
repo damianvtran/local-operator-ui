@@ -2651,6 +2651,74 @@ test("an existing conversation paints a sent row before and through the owner's 
 	);
 });
 
+test("a history grid waits for local placement without a false error or a transcript remount", async (t) => {
+	const saved = useCanonicalSessionsStore.getState();
+	const api = window.api;
+	const reads = [];
+	const sessionId = FRONTEND.session_id;
+	const src = "/shots/retained.png";
+	const placement = (locality) =>
+		useCanonicalSessionsStore.setState({
+			sessions: locality ? [{ session_id: sessionId, locality }] : [],
+			placementFacts: {},
+		});
+	placement(null);
+	window.api = {
+		...api,
+		readFileBytes: async (path) => {
+			reads.push(path);
+			return { success: true, data: new Uint8Array([1]) };
+		},
+	};
+	t.after(() => {
+		window.api = api;
+		useCanonicalSessionsStore.setState(saved, true);
+	});
+	const { container, render } = await mount(t);
+	const fallback = `![Still](${src})`;
+	const text = `${fallback}\n\nFollowing paragraph.`;
+	const message = answer(text);
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [message],
+		has_more: false,
+		cursor_missing: false,
+		inline_ui: {
+			version: 1,
+			messages: {
+				[message.id]: {
+					version: 1,
+					text,
+					widgets: [
+						{
+							offset: 0,
+							span: fallback.length,
+							payload: {
+								type: "image_grid",
+								title: "Retained",
+								images: [{ src }],
+							},
+						},
+					],
+				},
+			},
+		},
+	});
+	await render({ ...props(FRONTEND, page.records), conversationId: sessionId });
+	const grid = container.querySelector("[data-lo-inline-ui='image_grid']");
+	assert.ok(grid);
+	assert.ok(container.textContent.includes("Following paragraph."));
+	assert.ok(grid.querySelector('[data-state="loading"]'));
+	assert.equal(grid.querySelector("[data-image-unavailable]"), null);
+	assert.deepEqual(reads, []);
+	await act(async () => placement("local"));
+	assert.deepEqual(reads, [src]);
+	assert.ok(grid.isConnected && grid.querySelector("img"));
+	await act(async () => placement("remote"));
+	assert.ok(grid.querySelector("[data-image-unavailable]"));
+	assert.equal(grid.querySelector("img"), null);
+	assert.deepEqual(reads, [src]);
+});
+
 test("a cold-opened mid-turn conversation's history does not arrive when its id lands with it", async (t) => {
 	const { container, render } = await mount(t);
 	// The stream before its first snapshot: no id, no rows.
