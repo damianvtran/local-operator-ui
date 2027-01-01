@@ -2396,7 +2396,9 @@ test("growth alone cannot keep a motionless key active or starve near-edge deman
 });
 
 test("clamped and motionless PageUp presses cannot strand a suspended hold", (t) => {
-	t.mock.timers.enable({ apis: ["setTimeout"] });
+	// The shared timer checks the latest key's deadline against performance.now().
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 9000 });
+	t.mock.method(performance, "now", () => Date.now());
 	// 200px above the tail of a 200px range: on the history wall.
 	const hook = mountHook({ ...START_OPTIONS, fromTail: 200 });
 	try {
@@ -2404,9 +2406,12 @@ test("clamped and motionless PageUp presses cannot strand a suspended hold", (t)
 		hook.keyDown("PageUp");
 		hook.growAboveAnchor();
 		assert.equal(hook.scrollTop, 24, "clamped reader held immediately");
+		t.mock.timers.tick(1);
 		hook.keyDown("PageUp");
-		// No native scroll or scrollend. The input's own settle must release it.
-		t.mock.timers.tick(SETTLE_MS);
+		// No native scroll or scrollend. Only the second key's deadline may release it.
+		t.mock.timers.tick(SETTLE_MS - 1);
+		assert.equal(hook.layout.heldId(), null, "first deadline is too early");
+		t.mock.timers.tick(1);
 		hook.growAboveAnchor();
 		assert.equal(hook.scrollTop, 48, "motionless key released at settle");
 	} finally {
