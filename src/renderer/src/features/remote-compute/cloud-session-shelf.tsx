@@ -6,7 +6,11 @@
  */
 
 import { navigateOrOpenSettings } from "@features/settings/settings-dialog-store";
-import { cloudUpstreamSessionId, isCloudSessionRow } from "@shared/cloud-types";
+import {
+	type CloudComputeMode,
+	cloudUpstreamSessionId,
+	isCloudSessionRow,
+} from "@shared/cloud-types";
 import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -23,6 +27,7 @@ import { type FC, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
 	cloudModeRateLabel,
+	cloudRecoveryAction,
 	cloudRefusalView,
 	cloudSessionBannerModel,
 	cloudTargetIsCloud,
@@ -116,15 +121,21 @@ export const CloudSessionShelf: FC<{
 
 	const status =
 		storeSummary?.status ?? detail?.status ?? row?.cloud_status ?? undefined;
+	const draftMode = !isLiveCloud ? draft?.computeTarget?.mode : undefined;
 	const capacityQuery = useCloudCapacity(
-		active && status === "capacity_unavailable",
+		Boolean(draftMode) || (active && status === "capacity_unavailable"),
 	);
-	const computeMode =
-		detail?.computeMode ??
-		storeSummary?.computeMode ??
-		row?.cloud_compute_mode ??
-		draft?.computeTarget?.mode ??
-		useCanonicalSessionsStore.getState().preferredCloudMode;
+	const draftRate = draftMode
+		? cloudModeRateLabel(draftMode, capacityQuery.quote, locale)
+		: null;
+	// Recovery starts a separate draft in the rejected placement's tier, not
+	// today's default. Never infer a missing live tier from another draft.
+	const recoveryMode = isLiveCloud
+		? (storeSummary?.computeMode ??
+			detail?.computeMode ??
+			row?.cloud_compute_mode)
+		: draftMode;
+	const computeMode = recoveryMode ?? "cheap";
 
 	const summaryForBanner = useMemo(() => {
 		if (!active || (!status && !detail && !storeSummary)) return null;
@@ -181,15 +192,22 @@ export const CloudSessionShelf: FC<{
 	const [nextWakeHint, setNextWakeHint] = useState(false);
 
 	const banner = cloudSessionBannerModel(summaryForBanner, {
-		capacity: capacityQuery.data ?? null,
+		capacity: capacityQuery.quote,
 		locale,
 		lastSnapshotAt: summaryForBanner?.verifiedSnapshotAt ?? null,
 	});
-	const refusalView = actionRefusal ?? storeRefusal ?? null;
+	const refusal = actionRefusal ?? storeRefusal ?? null;
+	const refusalView =
+		refusal?.slug === "session-terminal"
+			? {
+					...refusal,
+					actions: recoveryMode ? [cloudRecoveryAction(recoveryMode)] : [],
+				}
+			: refusal;
 
 	const showCapacityRate =
 		banner.kind !== "none" && banner.showSwitchFaster
-			? cloudModeRateLabel("fast", capacityQuery.data ?? null, locale)
+			? cloudModeRateLabel("fast", capacityQuery.quote, locale)
 			: null;
 
 	const clearActionErrors = () => {
@@ -212,7 +230,7 @@ export const CloudSessionShelf: FC<{
 	};
 
 	const doSwitchFast = () => {
-		if (!upstreamId) return;
+		if (!upstreamId || !showCapacityRate) return;
 		clearActionErrors();
 		switchMode.mutate(
 			{
@@ -235,7 +253,7 @@ export const CloudSessionShelf: FC<{
 		);
 	};
 
-	const openNewDraftWithMode = (mode: "cheap" | "fast") => {
+	const openNewDraftWithMode = (mode: CloudComputeMode) => {
 		const st = useCanonicalSessionsStore.getState();
 		const key = st.stageDraft(draft?.target ?? undefined, true);
 		st.setDraftComputeTarget(key, { kind: "cloud", mode });
@@ -280,10 +298,7 @@ export const CloudSessionShelf: FC<{
 				doSwitchFast();
 				break;
 			case "new-chat":
-				openNewDraftWithMode(
-					draft?.computeTarget?.mode ??
-						useCanonicalSessionsStore.getState().preferredCloudMode,
-				);
+				if (recoveryMode) openNewDraftWithMode(recoveryMode);
 				break;
 			case "sign-in":
 				// Settings is a dialog, not a route element: route the builder's
@@ -337,9 +352,30 @@ export const CloudSessionShelf: FC<{
 				}
 			: null;
 
-	if (banner.kind === "none" && !shownRefusal && !nextWakeHint) return null;
+	if (banner.kind === "none" && !shownRefusal && !nextWakeHint && !draftMode)
+		return null;
 	return (
 		<div data-cloud-session-shelf="" className="flex flex-col gap-2 px-3 pb-2">
+			{draftMode ? (
+				<output
+					data-cloud-draft-rate=""
+					className="flex flex-wrap items-center gap-2 text-meta text-ink-muted"
+				>
+					{draftRate ??
+						(capacityQuery.isFetching || capacityQuery.isPending
+							? t("ui.chat.cloud_session.row.checking")
+							: t("ui.chat.cloud_session.row.capacity"))}
+					{!draftRate && !capacityQuery.isFetching ? (
+						<Button
+							size="sm"
+							variant="ghost"
+							onClick={() => void capacityQuery.refetch()}
+						>
+							{t("ui.chat.cloud_session.row.retry")}
+						</Button>
+					) : null}
+				</output>
+			) : null}
 			{banner.kind !== "none" && banner.kind !== "capacity" ? (
 				<output
 					aria-live="polite"
@@ -409,7 +445,7 @@ export const CloudSessionShelf: FC<{
 						<Button
 							variant="ghost"
 							size="sm"
-							disabled={switchMode.isPending}
+							disabled={switchMode.isPending || !showCapacityRate}
 							data-cloud-switch-faster=""
 							onClick={doSwitchFast}
 						>

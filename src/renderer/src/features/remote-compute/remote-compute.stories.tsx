@@ -763,7 +763,22 @@ const cloudRowState = (input: Parameters<typeof radientCloudRowView>[0]) =>
 	radientCloudRowView(input);
 
 export const CloudRowReadyCheaper: Story = {
-	name: "Radient Cloud row — ready (Cheaper default $0.04/hr)",
+	name: "Radient Cloud row — ready (Cheaper $0.04/hr)",
+	render: () => (
+		<CloudRowFrame
+			view={cloudRowState({
+				signedIn: true,
+				capacity: STORY_CAP,
+				pending: false,
+				placementKind: "cloud-draft",
+				preferredMode: "cheap",
+			})}
+		/>
+	),
+};
+
+export const CloudRowReadyFaster: Story = {
+	name: "Radient Cloud row — ready (Faster default $0.13/hr)",
 	render: () => (
 		<CloudRowFrame
 			view={cloudRowState({
@@ -777,23 +792,8 @@ export const CloudRowReadyCheaper: Story = {
 	),
 };
 
-export const CloudRowReadyFaster: Story = {
-	name: "Radient Cloud row — ready Faster $0.13/hr",
-	render: () => (
-		<CloudRowFrame
-			view={cloudRowState({
-				signedIn: true,
-				capacity: STORY_CAP,
-				pending: false,
-				placementKind: "cloud-draft",
-				preferredMode: "fast",
-			})}
-		/>
-	),
-};
-
 export const CloudRowChecking: Story = {
-	name: "Radient Cloud row — Checking… (optimistic pickable)",
+	name: "Radient Cloud row — Checking… (awaiting price)",
 	render: () => (
 		<CloudRowFrame
 			view={cloudRowState({
@@ -892,7 +892,7 @@ const CloudSpeedFrame = ({ mode }: { mode: "cheap" | "fast" }) => (
 );
 
 export const CloudSpeedSelectorCheaper: Story = {
-	name: "Compute speed radio — Cheaper (Recommended badge, $0.04)",
+	name: "Compute speed radio — Cheaper ($0.04)",
 	render: () => <CloudSpeedFrame mode="cheap" />,
 };
 

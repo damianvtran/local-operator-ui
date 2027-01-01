@@ -90,6 +90,7 @@ export type BackendSettingRowProps = {
 	saving: boolean;
 	/** The sentence from the last failed save, shown beside the row it is about. */
 	error: string | null;
+	retryReset?: boolean;
 	onDraftChange: (draft: SettingDraft) => void;
 	onSave: () => void;
 	onReset: () => void;
@@ -102,6 +103,7 @@ export const BackendSettingRow: FC<BackendSettingRowProps> = ({
 	gate,
 	saving,
 	error,
+	retryReset,
 	onDraftChange,
 	onSave,
 	onReset,
@@ -402,13 +404,12 @@ export const BackendSettingRow: FC<BackendSettingRowProps> = ({
 					<Alert variant="danger" role="alert" className="w-full">
 						<div className="flex items-center justify-between gap-3">
 							<span>{error}</span>
-							{/* Retry re-submits the RETAINED draft; it never re-reads the
-						    field, so what a reader retries is what they typed. */}
+							{/* Retry the rejected operation, not a stale draft after a reset. */}
 							<Button
 								variant="secondary"
 								size="sm"
 								disabled={saving}
-								onClick={onSave}
+								onClick={retryReset ? onReset : onSave}
 							>
 								<RotateCcw aria-hidden="true" />
 								{t("ui.settings.configuration.backend_setting_row.retry")}

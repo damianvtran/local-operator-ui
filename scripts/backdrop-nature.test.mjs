@@ -29,12 +29,16 @@ const scenes = {
 	localOperatorDark: "contours",
 	localOperatorLight: "contours",
 	radient: "hexagons",
+	outrun: "outrun",
+	tron: "tron",
 };
 
 // Each Radient lane can show at most six cropped edges, two reflections
 // and one moving flare. Ten lanes plus the cached mesh cap total blits at 91.
 const light = { textures: 3, cache: 500_000, pixels: 900_000, blits: 22 };
 const bounds = {
+	outrun: { textures: 1, cache: 1_020_000, pixels: 1_600_000, blits: 1 },
+	tron: { textures: 1, cache: 920_000, pixels: 1_600_000, blits: 2 },
 	leaves: { textures: 1, cache: 500_000, pixels: 2_100_000, blits: 72 },
 	ocean: light,
 	forest: light,
@@ -120,6 +124,8 @@ test("theme animation moves cached sprites under bounded pixel, frame and draw b
 					},
 					scale() {},
 					rotate() {},
+					arc() {},
+					clip() {},
 					fill() {},
 					stroke() {},
 					beginPath() {},
@@ -205,10 +211,13 @@ test("theme animation moves cached sprites under bounded pixel, frame and draw b
 		const budget = bounds[type];
 		const contours = type === "contours";
 		const grid = type === "hexagons";
+		const arcade = type === "outrun" || type === "tron";
 		const headings = new Set();
 		const recipe = resolveBackdrop({}, "newChat", theme).source.effect;
-		// The visible canvas can blit and draw dust. Texture setup operations
-		// like gradients and vector strokes are absent from its frame API.
+		// Arcade scenes project vector geometry on top of a cached sky.
+		// Keep that API out of the sprite-only tests.
+		let roll = 0;
+		let strokes = 0;
 		let transforms;
 		let blits;
 		let positions;
@@ -219,6 +228,7 @@ test("theme animation moves cached sprites under bounded pixel, frame and draw b
 				blits = 0;
 				motes = 0;
 				positions = [];
+				strokes = 0;
 			},
 			setTransform(...matrix) {
 				transforms?.push(matrix);
@@ -243,6 +253,20 @@ test("theme animation moves cached sprites under bounded pixel, frame and draw b
 			beginPath() {},
 			moveTo() {},
 			fill() {},
+			...(arcade && {
+				translate() {},
+				rotate(angle) {
+					roll = angle;
+				},
+				lineTo(x, y) {
+					positions.push(x, y);
+				},
+				stroke() {
+					strokes++;
+				},
+				closePath() {},
+				createLinearGradient: () => ({ addColorStop() {} }),
+			}),
 		};
 		const canvas = {
 			clientWidth: 6016,
@@ -280,7 +304,21 @@ test("theme animation moves cached sprites under bounded pixel, frame and draw b
 		advance(200);
 		const after = sample();
 		assert.notDeepEqual(start, after, "the frame must move");
-		if (!contours && !grid) {
+		if (arcade) {
+			const banks = new Set();
+			// Exercise a whole course including both turns, near-plane
+			// clipping and the wrap, or several grid rows passing the rider.
+			for (let i = 2; i <= 80; i++) {
+				t.mock.timers.tick(100);
+				advance(100 + i * 100);
+				assert.ok(positions.every(Number.isFinite));
+				// Floor plus at most eight walls (joints, glow and core).
+				assert.ok(strokes > 0 && strokes <= 42);
+				assert.ok(blits <= budget.blits);
+				banks.add(Math.sign(roll));
+			}
+			if (type === "tron") assert.ok(banks.has(-1) && banks.has(1));
+		} else if (!contours && !grid) {
 			assert.notDeepEqual(
 				transforms[0].slice(4),
 				initialTransform.slice(4),

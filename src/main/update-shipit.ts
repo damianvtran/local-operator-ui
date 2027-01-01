@@ -199,16 +199,24 @@ export function updateStagingDir(input: {
 }
 
 /**
- * The state plist handed to ShipIt, under the staging directory it describes.
+ * The state plist handed to ShipIt, stored as a sibling beside the per-attempt
+ * staging directory (`<userData>/update-staging/<version>-<nonce>.shipit-state.plist`).
  *
- * Under the staging root rather than in Squirrel's cache, because the whole
- * point of this path is that the tree ShipIt is pointed at is the app's own: the
- * plist names it, the spawner passes its path as `argv[2]`, and the liveness
- * check reads that same argument back to tell this install's installer from any
- * other process that happens to be running.
+ * WHY BESIDE `stagingRoot` RATHER THAN INSIDE IT:
+ * - It STILL lives under `<userData>/update-staging/` (`updateStagingRoot`), so
+ *   `installerIsAlive` / `installerElsewhere` still recognise this install's
+ *   ShipIt by its `argv[2]` path under the app's staging root, and start-up
+ *   `reapStagedUpdateTrees()` cleans both the directory and the sibling plist.
+ * - Keeping the plist OUTSIDE `stagingRoot` means that once ShipIt renames
+ *   `<stagingRoot>/Local Operator.app` into `/Applications/`, `stagingRoot` is
+ *   immediately empty and ShipIt's post-swap `rmdir` succeeds on the first try
+ *   instead of hitting `ENOTEMPTY` and burning 4-8 s retrying cleanup.
  */
+const TRAILING_PATH_SEPARATORS = /[\\/]+$/;
+
 export function stagingStatePath(stagingRoot: string): string {
-	return join(stagingRoot, "state.plist");
+	const trimmed = stagingRoot.replace(TRAILING_PATH_SEPARATORS, "");
+	return `${trimmed}.shipit-state.plist`;
 }
 
 /**

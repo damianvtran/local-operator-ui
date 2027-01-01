@@ -56,6 +56,8 @@ function importBundle(source, name) {
 const bundle = await build({
 	stdin: {
 		contents: `
+			export { canvasSupportedExtensions } from "./src/renderer/src/features/chat/config/canvas-supported-extensions";
+			export { languageNames, languageOverrideMap } from "./src/renderer/src/shared/utils/language-extension-metadata";
 			export {
 				classifyHref,
 				clickDecision,
@@ -95,6 +97,9 @@ const bundle = await build({
 globalThis.Node = { ELEMENT_NODE: 1 };
 
 const {
+	canvasSupportedExtensions,
+	languageNames,
+	languageOverrideMap,
 	claimFirstScan,
 	classifyHref,
 	clickDecision,
@@ -113,6 +118,17 @@ const {
 	subscribeProbes,
 	LINK_TARGET_ATTR,
 } = await importBundle(bundle.outputFiles[0].text, "link-actions.mjs");
+
+test("lightweight routing metadata matches every editor language and alias", async () => {
+	// The package computes langNames by loading every parser. Only the test
+	// and real syntax-highlighting surfaces should need that runtime cost.
+	const { langs } = await import("@uiw/codemirror-extensions-langs");
+	assert.deepEqual(languageNames, Object.keys(langs));
+	assert.deepEqual(
+		canvasSupportedExtensions,
+		new Set([...Object.keys(langs), ...Object.keys(languageOverrideMap)]),
+	);
+});
 
 /* ------------------------------------------------------------- classifyHref */
 

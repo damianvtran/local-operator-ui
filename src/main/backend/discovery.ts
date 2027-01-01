@@ -131,6 +131,8 @@ export interface ServeRecord {
 	heartbeat_at: number;
 	retiring_from?: string | null;
 	retiring_to?: string | null;
+	/** Whether the serving process supports in-place rolling reload (`registry.py`). */
+	reloadable?: boolean;
 }
 
 /** One file in the record directory: parsed, or named as a problem. */
@@ -308,6 +310,9 @@ export function parseRecord(data: unknown, file: string): RecordFile {
 		retiring_from:
 			typeof raw.retiring_from === "string" ? raw.retiring_from : null,
 		retiring_to: typeof raw.retiring_to === "string" ? raw.retiring_to : null,
+		...(typeof raw.reloadable === "boolean"
+			? { reloadable: raw.reloadable }
+			: {}),
 	};
 	return { file, record };
 }

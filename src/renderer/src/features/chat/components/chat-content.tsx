@@ -3790,6 +3790,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											workingLineClaimed(
 												workingLineInputFor({
 													waiting: canonical.turnAlive,
+													foldedPhase: canonical.view.frontend?.activity_phase,
+													foldedPhaseStartedAt:
+														canonical.view.frontend?.activity_phase_started_at,
 													// The compacting pass is claimed from the same transcript the line
 													// below reads, so the hint and the rung cannot disagree.
 													compacting:

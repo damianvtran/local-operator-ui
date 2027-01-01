@@ -21,7 +21,7 @@ import {
 } from "../../shared/cloud-types";
 import type { CloudUploadItem } from "./cloud-upload-queue";
 
-export const DESKTOP_CLOUD_DEFAULT_MODE: CloudComputeMode = "cheap";
+export { DESKTOP_CLOUD_DEFAULT_MODE } from "../../shared/cloud-types";
 
 export function cloudModeLabel(mode: CloudComputeMode): string {
 	return mode === "cheap"
@@ -153,7 +153,7 @@ export function radientCloudRowView(input: {
 	/** Non-zero/HTTP status of failed capacity read when no data has landed. */
 	errorStatus?: number | null;
 	placementKind: string;
-	preferredMode: CloudComputeMode;
+	preferredMode: CloudComputeMode | null;
 	locale?: string;
 }): CloudRowView {
 	const locale = input.locale ?? "en";
@@ -208,7 +208,7 @@ export function radientCloudRowView(input: {
 			kind: "ready",
 			visible: true,
 			current: true,
-			rateText: cloudCompactRate(mode, cap, locale),
+			rateText: mode ? cloudCompactRate(mode, cap, locale) : null,
 			status: t("ui.chat.sidebar_notes.remote_on_device", { device: label }),
 			sentence: t("ui.chat.cloud_session.row.sentence_ready"),
 			action: "none",
@@ -264,22 +264,49 @@ export function radientCloudRowView(input: {
 			visible: true,
 			ariaBusy: true,
 			current: isCloudDraft,
-			status: isDraft
-				? t("ui.chat.cloud_session.row.checking")
-				: t("ui.chat.cloud_session.row.new_chat_subtitle"),
+			status: t("ui.chat.cloud_session.row.checking"),
 			sentence: t("ui.chat.cloud_session.row.sentence_checking"),
-			action: isDraft ? "pick-draft" : "new-draft",
+			action: "none",
 			showSpeedSubmenu: true,
 		};
 	}
 
+	if (
+		!input.preferredMode &&
+		(cloudModeDisplayRate("fast", cap) || cloudModeDisplayRate("cheap", cap))
+	) {
+		const prompt = t("ui.chat.cloud_session.settings.compute_label");
+		return {
+			...base,
+			kind: "ready",
+			visible: true,
+			status: prompt,
+			sentence: `${label}, ${prompt}`,
+			action: "none",
+			showSpeedSubmenu: true,
+		};
+	}
+	const rateText =
+		input.preferredMode && cloudCompactRate(input.preferredMode, cap, locale);
+	if (!input.preferredMode || !rateText) {
+		return {
+			...base,
+			kind: "error",
+			visible: true,
+			current: isCloudDraft,
+			status: t("ui.chat.cloud_session.row.capacity"),
+			sentence: t("ui.chat.cloud_session.row.sentence_capacity"),
+			action: "retry",
+			showSpeedSubmenu: !!input.preferredMode,
+		};
+	}
 	if (cap && !cap.funded) {
 		return {
 			...base,
 			kind: "low-balance",
 			visible: true,
 			current: isCloudDraft,
-			rateText: cloudCompactRate(input.preferredMode, cap, locale),
+			rateText,
 			status: t("ui.chat.cloud_session.row.balance_low"),
 			sentence: t("ui.chat.cloud_session.row.sentence_balance_low"),
 			action: isDraft ? "pick-draft" : "new-draft",
@@ -292,7 +319,7 @@ export function radientCloudRowView(input: {
 		kind: "ready",
 		visible: true,
 		current: isCloudDraft,
-		rateText: cloudCompactRate(input.preferredMode, cap, locale),
+		rateText,
 		status: isDraft
 			? `${t("ui.chat.cloud_session.row.ready")} · ${cloudModeLabel(input.preferredMode)}`
 			: t("ui.chat.cloud_session.row.new_chat_subtitle"),
@@ -349,6 +376,18 @@ function extractRefusalFacts(err: unknown): {
 		retryAfterMs: facts.retryAfterMs,
 		limit: facts.limit,
 		silent: facts.silent,
+	};
+}
+
+export function cloudRecoveryAction(
+	mode: CloudComputeMode,
+): CloudRefusalAction {
+	return {
+		id: "new-chat",
+		label: t("ui.chat.cloud_session.compute.new_chat", {
+			speed: cloudModeLabel(mode),
+		}),
+		primary: true,
 	};
 }
 
@@ -587,17 +626,9 @@ export function cloudRefusalView(
 			slug: "session-terminal",
 			ariaLabel: body,
 			body,
-			// Terminal `failed`/`deleting` rows can never be woken (`/wake` 409s); offer
-			// the RFC §5 L282 real path: open a new chat draft on the chosen speed.
-			actions: [
-				{
-					id: "new-chat",
-					label: t("ui.chat.cloud_session.compute.new_chat", {
-						speed: cloudModeLabel(opts.computeMode ?? "cheap"),
-					}),
-					primary: true,
-				},
-			],
+			// The shelf supplies the resolved session mode when rendering a live
+			// refusal. Never guess a tier before the corresponding summary arrives.
+			actions: opts.computeMode ? [cloudRecoveryAction(opts.computeMode)] : [],
 			retryAfterMs: null,
 		};
 	}
@@ -744,7 +775,7 @@ export function cloudSessionBannerModel(
 				text: t("ui.chat.cloud_session.refusal.capacity_unavailable"),
 				tone: "warning",
 				showTryAgain: true,
-				showSwitchFaster: true,
+				showSwitchFaster: fastRate !== null,
 			};
 		case "failed": {
 			// P3 `IsCloudTerminalStatus` = {failed, deleting}: `failed` never wakes or

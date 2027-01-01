@@ -24,6 +24,9 @@
 
 export type CloudComputeMode = "cheap" | "fast";
 
+/** New desktop choices only. Never reinterpret an existing session's wire mode. */
+export const DESKTOP_CLOUD_DEFAULT_MODE: CloudComputeMode = "fast";
+
 export type CloudComputeTarget = {
 	kind: "cloud";
 	mode: CloudComputeMode;
@@ -32,15 +35,6 @@ export type CloudComputeTarget = {
 export const CLOUD_SESSION_PREFIX = "cloud:";
 export const CLOUD_HOST_KIND = "radient_cloud";
 export const PREFERRED_CLOUD_MODE_STORAGE_KEY = "lop.preferredCloudMode";
-
-/** Canonical D2 prices ($0.03981717 cheap, $0.13029 fast), used only when the
- * server answer omits rate fields altogether. */
-export const CANONICAL_CLOUD_PRICE_USD_PER_HOUR: Readonly<
-	Record<CloudComputeMode, string>
-> = {
-	cheap: "0.03981717",
-	fast: "0.13029",
-};
 
 export type CloudModeCapacity = {
 	id: CloudComputeMode;
@@ -462,6 +456,8 @@ export function normalizeCloudCapacity(raw: unknown): CloudCapacity {
 	let cheap: CloudModeCapacity | null = null;
 	let fast: CloudModeCapacity | null = null;
 	for (const entry of modesRaw) {
+		// Never attribute an unrecognized tier's rate to the cheaper pool.
+		if (!isCloudComputeMode(asRecord(entry)?.id)) continue;
 		const m = normalizeCloudModeCapacity(entry, "cheap");
 		if (!m) continue;
 		if (m.id === "fast") fast = m;
@@ -759,37 +755,20 @@ export function formatCloudExactRate(
 	return `$${t}`;
 }
 
-/**
- * The display rate for a compute mode (`$0.04` / `$0.13`), reading server rate
- * fields first (`display_price`, then `price_usd_per_hour`) and falling back to
- * canonical §7.4/D2 values only when the server omitted rate fields. Returns
- * `null` (caller omits the rate line) only when the server explicitly sent `null`.
- */
+// Never synthesize a price from the desktop build: the vendor can reprice or
+// withdraw either tier independently. A missing tier is not a quote for zero.
+const cloudDisplayPrice = /^\$\d+(?:\.\d+)?$/;
+const cloudDecimalPrice = /^\d+(?:\.\d+)?$/;
 export function cloudModeDisplayRate(
 	mode: CloudComputeMode,
 	capacity: CloudCapacity | null | undefined,
 	locale = "en",
 ): string | null {
-	const modeCap = capacity?.modes?.[mode] ?? null;
-	if (modeCap) {
-		if (modeCap.displayPrice) return modeCap.displayPrice;
-		if (modeCap.priceUsdPerHour) {
-			const formatted = formatCloudHourlyRate(modeCap.priceUsdPerHour, locale);
-			if (formatted !== null) return formatted;
-		}
-		// Mode entry explicitly answered with no rate: omit rather than invent.
-		if (
-			capacity?.modes &&
-			modeCap.priceUsdPerHour === null &&
-			modeCap.displayPrice === null
-		)
-			return null;
-	}
-	if (capacity && !modeCap && (capacity.modes.cheap || capacity.modes.fast))
+	const quote = capacity?.modes[mode];
+	if (!quote || quote.id !== mode) return null;
+	if (quote.displayPrice && cloudDisplayPrice.test(quote.displayPrice))
+		return quote.displayPrice;
+	if (!quote.priceUsdPerHour || !cloudDecimalPrice.test(quote.priceUsdPerHour))
 		return null;
-	const fallback = formatCloudHourlyRate(
-		CANONICAL_CLOUD_PRICE_USD_PER_HOUR[mode],
-		locale,
-	);
-	return fallback;
+	return formatCloudHourlyRate(quote.priceUsdPerHour, locale);
 }

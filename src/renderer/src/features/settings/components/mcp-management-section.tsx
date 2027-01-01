@@ -54,7 +54,6 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  *   still borrows the newest roster row and says which.
  */
 
-import { openLocalTarget, openUrlTarget } from "@features/chat/utils/link-open";
 import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { Spinner } from "@shared/components/common/spinner";
 import { Alert, Button } from "@shared/components/ui";
@@ -210,6 +209,14 @@ export const McpManagementSection: FC<ManagementProps> = ({
 		/>
 	);
 };
+
+// The chat link helpers also import the canvas viewer registry (including
+// editor languages). Resolve them only for an actual link action, never for
+// opening Settings. The same helpers still own routing and refusal feedback.
+const openLocalTarget = async (path: string) =>
+	(await import("@features/chat/utils/link-open")).openLocalTarget(path);
+const openUrlTarget = async (url: string) =>
+	(await import("@features/chat/utils/link-open")).openUrlTarget(url);
 
 const NO_SERVERS: readonly IntegrationRowData[] = [];
 

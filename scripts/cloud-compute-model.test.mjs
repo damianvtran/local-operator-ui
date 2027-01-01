@@ -112,8 +112,43 @@ const CAP = m.normalizeCloudCapacity({
 	},
 });
 
-test("desktop default mode is cheap and labels are Cheaper / Faster", () => {
-	assert.equal(m.DESKTOP_CLOUD_DEFAULT_MODE, "cheap");
+test("desktop first-use mode is fast and labels are Cheaper / Faster", () => {
+	assert.equal(m.DESKTOP_CLOUD_DEFAULT_MODE, "fast");
+	const row = (capacity) =>
+		m.radientCloudRowView({
+			signedIn: true,
+			placementKind: "draft",
+			preferredMode: m.DESKTOP_CLOUD_DEFAULT_MODE,
+			capacity,
+		});
+	assert.equal(row(CAP).rateText, "$0.13/hr");
+	assert.equal(
+		row({
+			...CAP,
+			modes: {
+				...CAP.modes,
+				fast: {
+					...CAP.modes.fast,
+					displayPrice: "$0.19",
+				},
+			},
+		}).rateText,
+		"$0.19/hr",
+	);
+	assert.equal(
+		row({
+			...CAP,
+			modes: {
+				...CAP.modes,
+				fast: {
+					...CAP.modes.fast,
+					displayPrice: null,
+					priceUsdPerHour: null,
+				},
+			},
+		}).rateText,
+		null,
+	);
 	assert.equal(m.cloudModeLabel("cheap"), "Cheaper");
 	assert.equal(m.cloudModeLabel("fast"), "Faster");
 });
@@ -140,6 +175,69 @@ test("exact decimal prices never float-round to $0.00 and prefer server display_
 		},
 	};
 	assert.equal(m.cloudModeDisplayRate("cheap", explicitNull), null);
+});
+
+test("live and draft rows do not invent a price when a selected tier has no quote", () => {
+	for (const capacity of [
+		null,
+		{ ...CAP, modes: { ...CAP.modes, fast: null } },
+		{
+			...CAP,
+			modes: {
+				...CAP.modes,
+				fast: {
+					...CAP.modes.fast,
+					priceUsdPerHour: "invalid",
+					displayPrice: null,
+				},
+			},
+		},
+	]) {
+		for (const placementKind of ["cloud", "draft", "local"]) {
+			const view = m.radientCloudRowView({
+				signedIn: true,
+				capacity,
+				placementKind,
+				preferredMode: "fast",
+				errorStatus: capacity ? null : 503,
+			});
+			assert.equal(view.rateText, null);
+			assert.ok(["none", "retry"].includes(view.action));
+		}
+	}
+	const live = m.radientCloudRowView({
+		signedIn: true,
+		capacity: {
+			...CAP,
+			modes: {
+				...CAP.modes,
+				fast: { ...CAP.modes.fast, displayPrice: "$0.19" },
+			},
+		},
+		placementKind: "cloud",
+		preferredMode: "fast",
+	});
+	assert.equal(live.rateText, "$0.19/hr");
+	assert.equal(
+		m.cloudSessionBannerModel({ status: "capacity_unavailable" })
+			.showSwitchFaster,
+		false,
+	);
+});
+
+test("terminal recovery never guesses the new chat speed", () => {
+	for (const computeMode of ["cheap", "fast", undefined]) {
+		const view = m.cloudRefusalView(
+			{ status: 409, code: "session_terminal" },
+			{ computeMode, phase: "steer" },
+		);
+		assert.equal(view.actions.length, computeMode ? 1 : 0);
+		if (computeMode)
+			assert.equal(
+				view.actions[0].label,
+				`Start new chat with ${m.cloudModeLabel(computeMode)}`,
+			);
+	}
 });
 
 test("radientCloudRowView signed-out offers sign-in and never draft placement", () => {
@@ -214,6 +312,7 @@ test("radientCloudRowView loading, error, low balance and ready states", () => {
 	});
 	assert.equal(loading.kind, "loading");
 	assert.equal(loading.ariaBusy, true);
+	assert.equal(loading.action, "none");
 	assert.equal(loading.status, "Checking…");
 
 	const err = m.radientCloudRowView({

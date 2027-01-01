@@ -32,7 +32,10 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 
 import { pairingCardCopy } from "@shared/api/local-operator/backend-error";
 import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
-import type { BackendSetting } from "@shared/api/local-operator/desktop-api";
+import type {
+	BackendSetting,
+	BackendSettings,
+} from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
@@ -226,8 +229,10 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 	const [modifiedOnly, setModifiedOnly] = useState(false);
 	const [drafts, setDrafts] = useState<Record<string, SettingDraft>>({});
 	const [savingKeys, setSavingKeys] = useState<Record<string, boolean>>({});
-	const [errors, setErrors] = useState<Record<string, string | null>>({});
-	const [savingAll, setSavingAll] = useState(false);
+	const [errors, setErrors] = useState<
+		Record<string, { message: string; reset: boolean } | null>
+	>({});
+	const savingAll = Object.values(savingKeys).some(Boolean);
 	/** Sections the reader opened or closed themselves, over the arrival layout. */
 	const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
 	const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
@@ -316,40 +321,19 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 
 	const settings = settingsQuery.data;
 
-	/**
-	 * Seed drafts from the server, and re-seed a draft that is no longer dirty.
-	 *
-	 * The asymmetry is the whole contract: a refetch must never overwrite what
-	 * the reader typed (which is what makes a draft survive a failed save and a
-	 * background refetch), but a draft that already equals the server's value is
-	 * not an edit and has to follow the server — otherwise a successful save
-	 * would leave the row reading as unsaved forever.
-	 */
-	useEffect(() => {
-		if (!settings) return;
+	// Only user edits belong in `drafts`. Untouched rows read the live query
+	// directly, so a background refresh cannot turn an old server value into
+	// a phantom edit (or require a second render to seed every field).
+	const changeDraft = (setting: BackendSetting, draft: SettingDraft) => {
+		if (errors[setting.key])
+			setErrors((current) => ({ ...current, [setting.key]: null }));
 		setDrafts((current) => {
-			let changed = false;
 			const next = { ...current };
-			for (const setting of settings.settings) {
-				const existing = current[setting.key];
-				if (!existing) {
-					next[setting.key] = draftFromSetting(setting);
-					changed = true;
-					continue;
-				}
-				if (isDraftDirty(setting, existing)) continue;
-				const seeded = draftFromSetting(setting);
-				if (
-					seeded.value !== existing.value ||
-					seeded.cascadeBase !== existing.cascadeBase
-				) {
-					next[setting.key] = seeded;
-					changed = true;
-				}
-			}
-			return changed ? next : current;
+			if (isDraftDirty(setting, draft)) next[setting.key] = draft;
+			else delete next[setting.key];
+			return next;
 		});
-	}, [settings]);
+	};
 
 	const isModified = useCallback(
 		(setting: BackendSetting) =>
@@ -575,151 +559,101 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 		[settings],
 	);
 
-	const markSaving = useCallback(
-		(key: string, value: boolean) =>
-			setSavingKeys((current) => ({ ...current, [key]: value })),
-		[],
-	);
-	const setError = useCallback(
-		(key: string, message: string | null) =>
-			setErrors((current) => ({ ...current, [key]: message })),
-		[],
-	);
-
 	/**
-	 * Write one row's draft, and re-seed it from the server that has just accepted it.
-	 *
-	 * The re-seed is the save path's half of a contract `resetRow` already keeps,
-	 * and without it the row LIES about a write that landed: `isDraftDirty`
-	 * returns true unconditionally while `cascadeBase !== null` (a chain edit has
-	 * no comparable server value until it is submitted), so a cascade draft stayed
-	 * dirty forever — the row kept its `Save`, `Use default` and changed dot, the
-	 * page kept saying "1 unsaved change", `Save all` re-submitted the same write,
-	 * and the only way to clear the false state was `Use default`, which discards
-	 * the edit that had already been saved (review round 1, M1; QA round 1, Q3,
-	 * reproduced end to end against a real backend).
-	 *
-	 * The refetch stays the authority for the VALUE; this only puts the draft back
-	 * in agreement with it. A draft the reader changed while the write was in
-	 * flight is left alone — the row is disabled while `saving`, but the refetch
-	 * outlives that flag, so the comparison is what makes this safe rather than
-	 * the timing.
+	 * Reserve the submitted rows together. The daemon writes one YAML file, so
+	 * keep PATCHes sequential, but don't fetch the entire registry between them.
+	 * PATCH and reset return the normalized row (including cascades/defaults).
+	 * Commit only acknowledged rows, never inferred values or failed drafts.
 	 */
-	const saveRow = useCallback(
-		async (setting: BackendSetting) => {
-			const draft = drafts[setting.key];
-			if (!draft) return false;
-			const outcome = editOutcome(setting, draft);
+	const writeRows = async (rows: BackendSetting[], reset = false) => {
+		const pending = rows.filter((row) => !savingKeys[row.key]);
+		if (!pending.length) return;
+		const busy = Object.fromEntries(pending.map(({ key }) => [key, true]));
+		setSavingKeys((current) => ({ ...current, ...busy }));
+		const saved = new Map<string, BackendSetting>();
+		const results: typeof errors = {};
+		for (const setting of pending) {
+			const { key } = setting;
+			if (!reset && !drafts[key]) continue;
+			const outcome = reset
+				? ({ ok: true, request: { op: "settings.reset", key } } as const)
+				: editOutcome(setting, drafts[key]);
 			if (!outcome.ok) {
-				setError(setting.key, outcome.error);
-				return false;
+				results[key] = { message: outcome.error, reset };
+				continue;
 			}
-			markSaving(setting.key, true);
-			setError(setting.key, null);
 			try {
-				await desktopResult(outcome.request);
-				markSaving(setting.key, false);
-				renegotiateIfLanguage(setting.key);
-				const refreshed = await settingsQuery.refetch();
-				const fresh = refreshed.data?.settings.find(
-					(candidate) => candidate.key === setting.key,
-				);
-				if (fresh) {
-					setDrafts((current) => {
-						const live = current[setting.key];
-						const untouched =
-							live &&
-							live.value === draft.value &&
-							live.cascadeBase === draft.cascadeBase;
-						if (!untouched) return current;
-						return { ...current, [setting.key]: draftFromSetting(fresh) };
-					});
+				const fresh = await desktopResult<BackendSetting>(outcome.request);
+				if (
+					fresh?.key !== key ||
+					fresh.kind !== setting.kind ||
+					!("value" in fresh)
+				) {
+					throw new Error(
+						t(
+							"ui.settings.configuration.backend_settings_section.the_setting_could_not_be_saved",
+						),
+					);
 				}
-				return true;
+				saved.set(key, fresh);
+				results[key] = null;
+				renegotiateIfLanguage(key);
 			} catch (error) {
-				markSaving(setting.key, false);
-				setError(
-					setting.key,
+				const message =
 					error instanceof Error
 						? error.message
-						: t(
-								"ui.settings.configuration.backend_settings_section.the_setting_could_not_be_saved",
-							),
-				);
-				return false;
+						: reset
+							? t(
+									"ui.settings.configuration.backend_settings_section.the_setting_could_not_be_reset",
+								)
+							: t(
+									"ui.settings.configuration.backend_settings_section.the_setting_could_not_be_saved",
+								);
+				results[key] = { message, reset };
 			}
-		},
-		[drafts, settingsQuery, markSaving, setError, renegotiateIfLanguage],
-	);
-
-	/**
-	 * Put a row back to the registry's default.
-	 *
-	 * The draft is re-seeded from the default as part of the same interaction:
-	 * `Use default` used to write immediately while the row kept showing the
-	 * reader's draft, so the row and the server disagreed on screen with nothing
-	 * admitting it.
-	 */
-	const resetRow = useCallback(
-		async (setting: BackendSetting) => {
-			markSaving(setting.key, true);
-			setError(setting.key, null);
-			try {
-				await desktopResult({ op: "settings.reset", key: setting.key });
-				renegotiateIfLanguage(setting.key);
-				setDrafts((current) => ({
-					...current,
-					[setting.key]: draftFromSetting({
-						...setting,
-						value: setting.default,
-						is_default: true,
-					}),
-				}));
-				markSaving(setting.key, false);
-				await settingsQuery.refetch();
-			} catch (error) {
-				markSaving(setting.key, false);
-				setError(
-					setting.key,
-					error instanceof Error
-						? error.message
-						: t(
-								"ui.settings.configuration.backend_settings_section.the_setting_could_not_be_reset",
-							),
-				);
-			}
-		},
-		[settingsQuery, markSaving, setError, renegotiateIfLanguage],
-	);
+		}
+		if (saved.size) {
+			// Fence reads started before these writes. Revalidate dependent keys
+			// once in the background, even if Settings closed during the batch.
+			const queryKey = backendSettingsKeys.all;
+			await queryClient.cancelQueries({ queryKey });
+			queryClient.setQueryData<BackendSettings>(
+				queryKey,
+				(old) =>
+					old && {
+						...old,
+						settings: old.settings.map((row) => saved.get(row.key) ?? row),
+					},
+			);
+			setDrafts((current) => {
+				const next = { ...current };
+				for (const key of saved.keys()) {
+					if (current[key] === drafts[key]) delete next[key];
+				}
+				return next;
+			});
+			void queryClient.invalidateQueries({ queryKey });
+		}
+		setErrors((current) => ({ ...current, ...results }));
+		setSavingKeys((current) => {
+			const next = { ...current };
+			for (const { key } of pending) delete next[key];
+			return next;
+		});
+	};
 
 	const dirtySettings = useMemo(
 		() =>
-			(settings?.settings ?? []).filter((setting) =>
-				isDraftDirty(setting, drafts[setting.key] ?? draftFromSetting(setting)),
+			(settings?.settings ?? []).filter(
+				(setting) =>
+					Boolean(drafts[setting.key]) &&
+					isDraftDirty(setting, drafts[setting.key]),
 			),
 		[settings, drafts],
 	);
 
-	const saveAll = async () => {
-		setSavingAll(true);
-		for (const setting of dirtySettings) {
-			// Sequential on purpose: these are writes to one YAML file behind one
-			// lock, and firing 14 of them at once is how a merge conflict becomes
-			// an intermittent failure instead of a slow success.
-			await saveRow(setting);
-		}
-		setSavingAll(false);
-	};
-
 	const discardAll = () => {
-		if (!settings) return;
-		setDrafts((current) => {
-			const next = { ...current };
-			for (const setting of settings.settings) {
-				next[setting.key] = draftFromSetting(setting);
-			}
-			return next;
-		});
+		setDrafts({});
 		setErrors({});
 	};
 
@@ -1047,7 +981,7 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 				onCollapseAll={() => setAllOpen(false)}
 				unsavedCount={dirtySettings.length}
 				savingAll={savingAll}
-				onSaveAll={() => void saveAll()}
+				onSaveAll={() => void writeRows(dirtySettings)}
 				onDiscardAll={discardAll}
 			/>
 
@@ -1188,15 +1122,11 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 											gate={gateFor(setting)}
 											effectiveHosting={effectiveHosting}
 											saving={Boolean(savingKeys[setting.key])}
-											error={errors[setting.key] ?? null}
-											onDraftChange={(draft) =>
-												setDrafts((current) => ({
-													...current,
-													[setting.key]: draft,
-												}))
-											}
-											onSave={() => void saveRow(setting)}
-											onReset={() => void resetRow(setting)}
+											error={errors[setting.key]?.message ?? null}
+											retryReset={errors[setting.key]?.reset}
+											onDraftChange={(draft) => changeDraft(setting, draft)}
+											onSave={() => void writeRows([setting])}
+											onReset={() => void writeRows([setting], true)}
 										/>
 									))
 								)}

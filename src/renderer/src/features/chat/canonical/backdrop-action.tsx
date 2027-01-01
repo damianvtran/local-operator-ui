@@ -6,6 +6,7 @@ import {
 	BACKDROP_MIME,
 	type BackdropDestination,
 	MAX_BACKDROP_BYTES,
+	type VisibilityProposal,
 } from "@shared/store/backdrops";
 import { Wallpaper } from "lucide-react";
 import { Suspense, useContext, useState } from "react";
@@ -49,12 +50,14 @@ export async function mediaForBackdrop(
 }
 
 export function BackdropAction({
+	visibility,
 	image,
 	scope,
 	target,
 	opacity,
 }: {
-	image: TranscriptImage;
+	image?: TranscriptImage;
+	visibility?: VisibilityProposal;
 	scope: AttachmentScope | null;
 	target?: BackdropDestination;
 	opacity?: number;
@@ -66,6 +69,12 @@ export function BackdropAction({
 	const [result, setResult] = useState<"failed" | "applied">();
 	if (!Editor) return null;
 	const open = async () => {
+		if (visibility) {
+			setResult(undefined);
+			setProposal(visibility);
+			return;
+		}
+		if (!image) return;
 		setLoading(true);
 		setResult(undefined);
 		try {
@@ -82,15 +91,17 @@ export function BackdropAction({
 			<Button
 				type="button"
 				size="sm"
-				variant={target ? "outline" : "secondary"}
-				data-backdrop-action={target ? "review" : "use"}
+				variant={target || visibility ? "outline" : "secondary"}
+				data-backdrop-action={target || visibility ? "review" : "use"}
 				aria-haspopup="dialog"
 				aria-busy={loading}
-				disabled={loading || (!image.data && !scope)}
+				disabled={loading || (!visibility && !image?.data && !scope)}
 				onClick={() => void open()}
 			>
 				<Wallpaper aria-hidden="true" />
-				{target ? t("ui.backdrops.review") : t("ui.backdrops.use_media")}
+				{target || visibility
+					? t("ui.backdrops.review")
+					: t("ui.backdrops.use_media")}
 			</Button>
 			{result && (
 				<output

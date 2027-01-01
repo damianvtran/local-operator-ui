@@ -167,12 +167,15 @@ import {
 import {
 	CLOUD_HOST_KIND,
 	CLOUD_SESSION_PREFIX,
+	type CloudCapacity,
 	type CloudComputeMode,
 	type CloudComputeTarget,
 	CloudRefusal,
 	type CloudSessionSummary,
+	DESKTOP_CLOUD_DEFAULT_MODE,
 	PREFERRED_CLOUD_MODE_STORAGE_KEY,
 	cloudCanonicalSessionId,
+	cloudModeDisplayRate,
 	cloudUpstreamSessionId,
 	isCloudSessionRow,
 	normalizeCloudSession,
@@ -4181,6 +4184,18 @@ export async function admitChatDraft(
 			store.cloudAccessGeneration !==
 				useCanonicalSessionsStore.getState().cloudAccessGeneration);
 	if (staleCloudSend()) return null;
+	// A price check isn't a send. Leave the editor and its attachments intact,
+	// without a pending echo, request id or retry that could run when rates land.
+	// The draft shelf owns both the current rate and its read-only retry.
+	if (
+		!target &&
+		previous?.computeTarget?.kind === "cloud" &&
+		!cloudModeDisplayRate(
+			previous.computeTarget.mode,
+			store.cloudCreateCapacity,
+		)
+	)
+		return null;
 	// Normalized once, here, and used for the guard, the stored claim and the
 	// wire alike - see `normalizeSendText`. Comparing or sending `input.text`
 	// anywhere below would reopen the gap between what the guard enforces and
@@ -4974,11 +4989,15 @@ export async function admitChatDraft(
 			const liveBoundId =
 				id ?? useCanonicalSessionsStore.getState().drafts[key]?.sessionId;
 			const identity = liveBoundId ?? paintIdentity;
+			const failed = useCanonicalSessionsStore.getState();
 			const view = cloudRefusalView(error, {
 				phase,
+				computeMode: liveBoundId
+					? (failed.cloudSummaries[liveBoundId]?.computeMode ??
+						failed.sessionsById[liveBoundId]?.cloud_compute_mode)
+					: failed.drafts[key]?.computeTarget?.mode,
 				sessionStatus: liveBoundId
-					? (useCanonicalSessionsStore.getState().cloudSummaries[liveBoundId]
-							?.status ?? null)
+					? (failed.cloudSummaries[liveBoundId]?.status ?? null)
 					: null,
 			});
 			// `session_deleting` (and other silent outcomes) paint NO banner/body and
@@ -6852,7 +6871,10 @@ export type CanonicalSessionsState = {
 		key: string,
 		target: CloudComputeTarget | null,
 	) => void;
-	preferredCloudMode: CloudComputeMode;
+	cloudPreferenceAccountId: string | null;
+	preferredCloudMode: CloudComputeMode | null;
+	/** Current account's capacity answer, never persisted with drafts. */
+	cloudCreateCapacity: CloudCapacity | null;
 	setPreferredCloudMode: (mode: CloudComputeMode) => void;
 	cloudCatalogueEnabled: boolean;
 	/** Observed account + credential epoch; never a credential or a persisted preference. */
@@ -7580,22 +7602,32 @@ function restoreRetiredDraftPayload(
 		});
 }
 
-function readPreferredCloudMode(): CloudComputeMode {
-	try {
-		const raw = globalThis.localStorage?.getItem(
-			PREFERRED_CLOUD_MODE_STORAGE_KEY,
-		);
-		return raw === "fast" ? "fast" : "cheap";
-	} catch {
-		return "cheap";
-	}
+// The catalogue token includes a credential epoch; preferences must survive both
+// reauthentication and desktop upgrades, so only the verified account id belongs
+// in the key. Never read or adopt a preference while identity is unresolved.
+function cloudModeKey(accountId: string): string {
+	return `${PREFERRED_CLOUD_MODE_STORAGE_KEY}:${accountId}`;
 }
 
-function persistPreferredCloudMode(mode: CloudComputeMode): void {
+function readPreferredCloudMode(
+	accountId: string | null,
+): CloudComputeMode | null {
+	if (!accountId) return null;
 	try {
-		globalThis.localStorage?.setItem(PREFERRED_CLOUD_MODE_STORAGE_KEY, mode);
+		const storage = globalThis.localStorage;
+		const saved = storage?.getItem(cloudModeKey(accountId));
+		if (saved === "cheap" || saved === "fast") return saved;
+
+		// The old device key has no owner. The first person back after an
+		// update may be someone else. Keep the marker for every unconfirmed
+		// account; only an explicit, scoped choice can disambiguate it.
+		const legacy = storage?.getItem(PREFERRED_CLOUD_MODE_STORAGE_KEY);
+		return legacy === "cheap" || legacy === "fast"
+			? null
+			: DESKTOP_CLOUD_DEFAULT_MODE;
 	} catch {
-		// Non-fatal: private-mode storage refusal leaves in-memory preference working.
+		// A blocked read is not evidence this is a first-use profile.
+		return null;
 	}
 }
 
@@ -7743,7 +7775,11 @@ export function mergeCloudCatalogueRows(
 
 /** Invalidate private state synchronously, before the next profile or stream can
  * render. A refusal also changes generation, even when the credential did not. */
-export function resetCloudAccess(owner: string | null, enabled: boolean): void {
+export function resetCloudAccess(
+	owner: string | null,
+	enabled: boolean,
+	accountId: string | null = null,
+): void {
 	const state = useCanonicalSessionsStore.getState();
 	if (
 		state.cloudCatalogueOwner === owner &&
@@ -7774,6 +7810,12 @@ export function resetCloudAccess(owner: string | null, enabled: boolean): void {
 	useCanonicalSessionsStore.setState({
 		...mergeCloudCatalogueRows(state.sessions, [], { capacityEnabled: false }),
 		cloudCatalogueOwner: owner,
+		cloudCreateCapacity: null,
+		// A capacity refusal can fence the same session without changing account.
+		...(state.cloudCatalogueOwner !== owner && {
+			cloudPreferenceAccountId: accountId,
+			preferredCloudMode: readPreferredCloudMode(accountId),
+		}),
 		cloudCatalogueEnabled: enabled,
 		cloudCatalogueDedicated: false,
 		cloudAccessGeneration: state.cloudAccessGeneration + 1,
@@ -7982,12 +8024,14 @@ async function createCloudSessionForDraft(
 	text: string,
 	initialCommandId?: string,
 ): Promise<string | undefined> {
-	const mode =
-		draft.computeTarget?.kind === "cloud"
-			? draft.computeTarget.mode
-			: useCanonicalSessionsStore.getState().preferredCloudMode;
+	const mode = draft.computeTarget?.mode;
+	const { cloudAccessGeneration: generation, cloudCreateCapacity } =
+		useCanonicalSessionsStore.getState();
+	// Recheck after optimistic store notifications, including upload-first starts.
+	if (!mode || !cloudModeDisplayRate(mode, cloudCreateCapacity)) {
+		throw new CloudRefusal({ status: 503 });
+	}
 	const branch = draft.cloudRepoBranch?.trim();
-	const generation = useCanonicalSessionsStore.getState().cloudAccessGeneration;
 	const createRes = await cloudBffEnvelope({
 		op: "cloud_sessions.create",
 		computeMode: mode,
@@ -9237,7 +9281,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			statusUnavailable: [],
 			archiveFacts: {},
 			placementFacts: {},
-			preferredCloudMode: readPreferredCloudMode(),
+			cloudPreferenceAccountId: null,
+			preferredCloudMode: null,
+			cloudCreateCapacity: null,
 			cloudCatalogueEnabled: true,
 			cloudCatalogueOwner: null,
 			cloudAccessGeneration: 0,
@@ -11663,11 +11709,17 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						? {}
 						: { createRequestId: crypto.randomUUID() }),
 				});
-				if (nextTarget?.kind === "cloud")
-					get().setPreferredCloudMode(nextTarget.mode);
 			},
+			// Binding a draft (including a one-off or a retry) is not a preference
+			// edit. Only Settings and explicit Compute choices call this action.
 			setPreferredCloudMode: (mode) => {
-				persistPreferredCloudMode(mode);
+				const accountId = get().cloudPreferenceAccountId;
+				if (!accountId) return;
+				try {
+					globalThis.localStorage?.setItem(cloudModeKey(accountId), mode);
+				} catch {
+					// Keep the current choice usable even if persistence is blocked.
+				}
 				set({ preferredCloudMode: mode });
 			},
 			settleCloudCatalogue: (summaries, options) => {

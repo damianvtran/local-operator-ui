@@ -49,7 +49,7 @@ const content = [
 	},
 ];
 const tool = { tool_name: "setting", tool_call_id: "propose1" };
-const live = () =>
+const live = (receipt = details) =>
 	applyEvent(
 		applyEvent(
 			EMPTY_TRANSCRIPT,
@@ -63,12 +63,12 @@ const live = () =>
 		{
 			type: "tool_execution_end",
 			...tool,
-			result: { content, details },
+			result: { content: receipt === details ? content : [], details: receipt },
 			is_error: false,
 		},
 		2,
 	).records.find((r) => r.kind === "tool");
-const replay = () =>
+const replay = (receipt = details) =>
 	applyHistoryPage(EMPTY_TRANSCRIPT, {
 		entries: [
 			{
@@ -78,9 +78,9 @@ const replay = () =>
 				payload: {
 					role: "tool",
 					...tool,
-					content,
+					content: receipt === details ? content : [],
 					is_error: false,
-					provider_payload: { details },
+					provider_payload: { details: receipt },
 				},
 			},
 		],
@@ -140,6 +140,42 @@ test("A live or replayed proposal is a review action even when the surrounding w
 				.includes(record.id),
 		);
 	}
+});
+
+test("visibility proposals require a settled setting receipt, never an image or raw arguments", () => {
+	const base = { mode: "visibility", target: "both" };
+	for (const change of [{ delta: -12 }, { opacity: 0 }, { reset: true }]) {
+		const visibility = { ...base, ...change };
+		const receipt = { key: details.key, background: visibility };
+		for (const record of [live(receipt), replay(receipt)]) {
+			assert.deepEqual(backgroundProposal(record), { visibility });
+			assert.equal(isTraceFoldable(record), false);
+			assert.equal(staysVisibleWhileCollapsed(record), true);
+			for (const invalid of [
+				{ toolName: "read" },
+				{ phase: "running" },
+				{ isError: true },
+				{ stopped: true },
+				{ details: null },
+			])
+				assert.equal(backgroundProposal({ ...record, ...invalid }), null);
+		}
+	}
+	for (const change of [
+		{},
+		{ reset: false },
+		{ delta: -101 },
+		{ delta: 1.2 },
+		{ opacity: 101 },
+		{ delta: 12, opacity: 1 },
+		{ reset: true, attachment },
+		{ target: "everything", opacity: 22 },
+		{ mode: "image", opacity: 3 },
+	])
+		assert.equal(
+			backdropReceipt({ key: details.key, background: { ...base, ...change } }),
+			null,
+		);
 });
 
 test("A failed call, other tools, pasted text, forged digests and unrelated attachments cannot become review actions", () => {

@@ -140,6 +140,7 @@ import {
 import { notificationSoundOptions } from "./notification-sound";
 import {
 	ensureVenvBytecodeGuard,
+	hasInBundlePythonRuntime,
 	withPythonBytecodeCache,
 } from "./python-bytecode-cache";
 import {
@@ -2451,6 +2452,15 @@ type StagedQuitApp = {
 	incumbentVersion: string;
 };
 
+type StagedManualApp = {
+	targetVersion: string;
+	artifactPath: string;
+	artifactStatKey: string;
+	incumbentBundlePath: string;
+	incumbentVersion: string;
+	handoff: InstallerHandoff;
+};
+
 // The native handoff belongs to the updater singleton, not to the window that
 // started it. Recovering windows preserve its early marker; only a prepared,
 // live handoff can let an explicit Quit cooperate with the existing lease.
@@ -2490,7 +2500,9 @@ export class UpdateService {
 		currentEntry: string;
 		previousInstance: string;
 		startedId: number;
+		owned: boolean;
 		timer: ReturnType<typeof setTimeout>;
+		pollTimer: ReturnType<typeof setInterval> | null;
 	} | null = null;
 
 	// Three promotions (2026-11-25 update-service logs) first verified equality
@@ -2498,6 +2510,8 @@ export class UpdateService {
 	// bounds, not handoff times. 150 s covers the largest plus two 10 s attachment
 	// probe cycles. This is a UI deadline, NEVER a daemon or installer deadline.
 	private readonly attachedPromotionGraceMs = 150_000;
+	/** Poll cadence for owned background rollover convergence tracking. */
+	private readonly ownedPromotionPollMs = 2_000;
 
 	/**
 	 * What the updater is doing right now.
@@ -2831,7 +2845,31 @@ export class UpdateService {
 	private overnightQuitBegan = false;
 	private overnightDownload: CancellationToken | null = null;
 	private stagedQuitApp: StagedQuitApp | null = null;
+	private stagedManualApp: StagedManualApp | null = null;
+	private manualPrestageInFlight: {
+		version: string;
+		artifactPath: string;
+		artifactStatKey: string;
+		abort: AbortController;
+		promise: Promise<InstallerHandoff | null>;
+	} | null = null;
+	private verifiedArtifactCache: {
+		artifactPath: string;
+		statKey: string;
+		version: string | null;
+		expectedSha512: string | null;
+		expectedSize: number | null;
+		installedBundlePath: string | null;
+		installedBundleSize: number | null;
+		requiredFreeBytes: number;
+	} | null = null;
+	private installedBundleSealCache: {
+		bundlePath: string;
+		fingerprint: string;
+	} | null = null;
+	private disposed = false;
 	private backgroundPrestageInFlight = false;
+	private backgroundPrestageTargetVersion: string | null = null;
 	private backgroundPrestageAbort: AbortController | null = null;
 	private backgroundPrestagePromise: Promise<void> | null = null;
 	private backgroundPrestageDelayTimer: NodeJS.Timeout | null = null;
@@ -3041,6 +3079,8 @@ export class UpdateService {
 	public stopOvernightChecks(): void {
 		this.overnightQuitBegan = true;
 		this.backgroundPrestageAbort?.abort();
+		this.manualPrestageInFlight?.abort.abort();
+		this.discardStagedManualApp();
 		this.overnightDownload?.cancel();
 		if (this.postWakeCheckTimer) {
 			clearTimeout(this.postWakeCheckTimer);
@@ -3095,6 +3135,271 @@ export class UpdateService {
 		if (staged) this.discardPreparedApp(staged.handoff);
 	}
 
+	private artifactStatFingerprint(artifactPath: string): string | null {
+		try {
+			const stat = statSync(artifactPath);
+			return `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.ino}`;
+		} catch {
+			return null;
+		}
+	}
+
+	private isStagedManualAppIntact(
+		staged: StagedManualApp | null,
+		version: string | null,
+		artifactPath: string | null,
+	): boolean {
+		if (!staged || !version || !artifactPath) return false;
+		const bundlePath = this.runningBundlePath();
+		const statKey = this.artifactStatFingerprint(artifactPath);
+		return (
+			bundlePath !== null &&
+			statKey !== null &&
+			staged.targetVersion === version &&
+			staged.artifactPath === artifactPath &&
+			staged.artifactStatKey === statKey &&
+			staged.incumbentBundlePath === bundlePath &&
+			staged.incumbentVersion === app.getVersion() &&
+			this.isNewerVersion(staged.targetVersion, app.getVersion()) &&
+			existsSync(staged.handoff.stagedAppPath) &&
+			existsSync(staged.handoff.statePath) &&
+			isExecutableFile(staged.handoff.shipItPath)
+		);
+	}
+
+	private discardStagedManualApp(): void {
+		const staged = this.stagedManualApp;
+		this.stagedManualApp = null;
+		if (staged) this.discardPreparedApp(staged.handoff);
+	}
+
+	private takeIntactManualStagedApp(
+		info: UpdateInfo | null,
+		artifactPath: string | null,
+	): InstallerHandoff | null {
+		const staged = this.stagedManualApp;
+		if (!staged) return null;
+		if (
+			this.isStagedManualAppIntact(staged, info?.version ?? null, artifactPath)
+		) {
+			this.stagedManualApp = null;
+			return staged.handoff;
+		}
+		this.discardStagedManualApp();
+		return null;
+	}
+
+	private async cancelManualBackgroundPrestage(): Promise<void> {
+		const inFlight = this.manualPrestageInFlight;
+		if (!inFlight) return;
+		inFlight.abort.abort();
+		try {
+			await inFlight.promise;
+		} catch {
+			// Best-effort abort; pre-stage handles and logs its own errors.
+		}
+	}
+
+	private adoptStagedQuitAppForManual(
+		info: UpdateInfo | null,
+		artifactPath: string | null,
+	): InstallerHandoff | null {
+		const staged = this.stagedQuitApp;
+		if (!staged) return null;
+		const version = info?.version ?? null;
+		if (
+			!version ||
+			staged.targetVersion !== version ||
+			(artifactPath !== null && staged.artifactPath !== artifactPath) ||
+			!this.isStagedQuitAppIntact(staged)
+		) {
+			this.discardStagedQuitApp();
+			return null;
+		}
+		const bundleId = this.bundleIdentifier(staged.incumbentBundlePath);
+		if (!bundleId) {
+			this.discardStagedQuitApp();
+			return null;
+		}
+		// Consume immediately before switching the plist to relaunch mode.
+		this.stagedQuitApp = null;
+		try {
+			writeFileSync(
+				staged.handoff.statePath,
+				JSON.stringify(
+					shipItStatePlist({
+						bundleIdentifier: bundleId,
+						targetBundlePath: staged.incumbentBundlePath,
+						updateBundlePath: staged.handoff.stagedAppPath,
+						launchAfterInstallation: true,
+					}),
+				),
+			);
+			return staged.handoff;
+		} catch (error) {
+			logger.warn(
+				`Could not switch pre-staged stay-closed plist to manual relaunch: ${String(error)}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			this.discardPreparedApp(staged.handoff);
+			return null;
+		}
+	}
+
+	private shouldUseAutomaticPrestage(info: UpdateInfo): boolean {
+		return (
+			currentUpdateOperation() === null &&
+			this.canScheduleOvernight() &&
+			this.automaticPreference() === true &&
+			process.versions.electron === STAY_CLOSED_SHIPIT_ELECTRON_VERSION &&
+			app.isInApplicationsFolder() &&
+			!this.failedPrestageVersions.has(info.version)
+		);
+	}
+
+	/**
+	 * Coordinate background pre-staging after a verified download so at most ONE
+	 * extraction (`ditto` + `codesign`) runs for a release:
+	 * - When automatic stay-closed pre-staging is eligible, run only that lane
+	 *   (manual "Install now" adopts its extracted `.app` and flips only the
+	 *   sibling state plist to `launchAfterInstallation: true`).
+	 * - Otherwise run only the lock-free manual background pre-stage lane.
+	 */
+	private prestageDownloadedUpdate(info: UpdateInfo): void {
+		if (this.shouldUseAutomaticPrestage(info)) {
+			this.scheduleBackgroundPrestage(info);
+		} else {
+			this.startManualBackgroundPrestage(info);
+		}
+	}
+
+	/**
+	 * Quietly extract and seal-verify a downloaded manual desktop update in the
+	 * background right after `update-downloaded` verifies the zip, so clicking
+	 * "Install now" reuses the staged `.app` immediately instead of blocking
+	 * 50+ s on `ditto` + `codesign`.
+	 *
+	 * Never acquires the app update lock, never disables UI buttons, and uses a
+	 * single-flight promise + AbortController so an "Install now" click mid-stage
+	 * joins the SAME extraction rather than spawning a duplicate.
+	 */
+	private startManualBackgroundPrestage(info: UpdateInfo): void {
+		if (
+			process.platform !== "darwin" ||
+			!app.isPackaged ||
+			this.quietReason ||
+			this.overnightQuitBegan ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight
+		)
+			return;
+		const version = info.version;
+		if (
+			!isReadableVersion(version) ||
+			!this.isNewerVersion(version, app.getVersion()) ||
+			this.failedVerificationVersions.has(version)
+		)
+			return;
+		if (
+			this.stagedQuitApp?.targetVersion === version &&
+			this.isStagedQuitAppIntact(this.stagedQuitApp)
+		) {
+			return;
+		}
+		const zipPath = this.verifiedArtifactPath;
+		if (!zipPath) return;
+		const artifactStatKey = this.artifactStatFingerprint(zipPath);
+		if (!artifactStatKey) return;
+		const bundlePath = this.runningBundlePath();
+		if (!bundlePath || this.runningFromDiskImage() !== null) return;
+		const shipItPath = shipItPathInBundle(bundlePath);
+		if (!shipItPath || !isExecutableFile(shipItPath)) return;
+		const userDataDir = app.getPath("userData");
+		if (!sameVolume(deviceId(userDataDir), deviceId(bundlePath))) return;
+
+		if (this.isStagedManualAppIntact(this.stagedManualApp, version, zipPath)) {
+			return;
+		}
+		if (
+			this.manualPrestageInFlight &&
+			this.manualPrestageInFlight.version === version &&
+			this.manualPrestageInFlight.artifactPath === zipPath &&
+			this.manualPrestageInFlight.artifactStatKey === artifactStatKey
+		) {
+			return;
+		}
+		// Supersede any stale manual prestage for an older version or artifact.
+		this.manualPrestageInFlight?.abort.abort();
+		this.discardStagedManualApp();
+
+		const abort = new AbortController();
+		const promise = (async (): Promise<InstallerHandoff | null> => {
+			let stagedHandoff: InstallerHandoff | null = null;
+			let committed = false;
+			try {
+				const outcome = await this.stageInstallerHandoff(info, "manual", {
+					signal: abort.signal,
+					zipPath,
+				});
+				if (outcome.kind !== "staged") return null;
+				stagedHandoff = outcome.handoff;
+				const currentStatKey = this.artifactStatFingerprint(zipPath);
+				if (
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.lastUpdateInfo?.version !== version ||
+					this.verifiedArtifactPath !== zipPath ||
+					currentStatKey !== artifactStatKey
+				) {
+					return null;
+				}
+				const previous = this.stagedManualApp;
+				this.stagedManualApp = {
+					targetVersion: version,
+					artifactPath: zipPath,
+					artifactStatKey,
+					incumbentBundlePath: bundlePath,
+					incumbentVersion: app.getVersion(),
+					handoff: stagedHandoff,
+				};
+				committed = true;
+				if (
+					previous &&
+					previous.handoff.stagingRoot !== stagedHandoff.stagingRoot
+				) {
+					this.discardPreparedAppAsync(previous.handoff);
+				}
+				logger.info(
+					`Pre-staged manual app update for version ${version} at ${stagedHandoff.stagingRoot}.`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				return stagedHandoff;
+			} catch (error) {
+				if (!abort.signal.aborted) {
+					logger.warn(
+						`Background manual pre-staging deferred for ${version}: ${String(error)}`,
+						LogFileType.UPDATE_SERVICE,
+					);
+				}
+				return null;
+			} finally {
+				if (stagedHandoff && !committed) {
+					this.discardPreparedApp(stagedHandoff);
+				}
+				if (this.manualPrestageInFlight?.abort === abort) {
+					this.manualPrestageInFlight = null;
+				}
+			}
+		})();
+		this.manualPrestageInFlight = {
+			version,
+			artifactPath: zipPath,
+			artifactStatKey,
+			abort,
+			promise,
+		};
+	}
+
 	private scheduleBackgroundPrestage(info: UpdateInfo): void {
 		if (
 			!this.canScheduleOvernight() ||
@@ -3125,6 +3430,7 @@ export class UpdateService {
 			this.appFeedAbandonedFetches.size > 0 ||
 			this.appFeedFetchInFlight !== null ||
 			this.serverUpdateInFlight ||
+			this.manualPrestageInFlight !== null ||
 			this.updateStage !== "idle" ||
 			this.backendService?.checkIsAutoUpdating() === true
 		);
@@ -3195,6 +3501,15 @@ export class UpdateService {
 			this.isStagedQuitAppIntact(this.stagedQuitApp)
 		)
 			return;
+		if (
+			this.stagedManualApp?.targetVersion === info.version &&
+			this.isStagedManualAppIntact(
+				this.stagedManualApp,
+				info.version,
+				this.verifiedArtifactPath,
+			)
+		)
+			return;
 		if (!this.noOvernightInstallMarker()) return;
 		if (
 			currentUpdateOperation() !== null ||
@@ -3245,6 +3560,7 @@ export class UpdateService {
 		const abort = new AbortController();
 		this.backgroundPrestageAbort = abort;
 		this.backgroundPrestageInFlight = true;
+		this.backgroundPrestageTargetVersion = info.version;
 
 		const run = (async () => {
 			const previousDownloaded = this.downloadedArtifactPath;
@@ -3395,6 +3711,7 @@ export class UpdateService {
 				this.updateStage = savedStage;
 				this.backgroundPrestageAbort = null;
 				this.backgroundPrestageInFlight = false;
+				this.backgroundPrestageTargetVersion = null;
 				this.backgroundPrestagePromise = null;
 				release();
 			}
@@ -3750,6 +4067,16 @@ export class UpdateService {
 				LogFileType.UPDATE_SERVICE,
 			);
 		}
+		if (handoff.statePath) {
+			try {
+				rmSync(handoff.statePath, { force: true });
+			} catch (error) {
+				logger.warn(
+					`Could not remove unused staged state plist: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			}
+		}
 	}
 
 	private discardPreparedAppAsync(handoff: InstallerHandoff | null): void {
@@ -3762,6 +4089,14 @@ export class UpdateService {
 				);
 			},
 		);
+		if (handoff.statePath) {
+			void rm(handoff.statePath, { force: true }).catch((error) => {
+				logger.warn(
+					`Could not remove replaced staged state plist: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			});
+		}
 	}
 
 	// -----------------------------------------------------------------------
@@ -3790,8 +4125,14 @@ export class UpdateService {
 	 * userData is the location for the same reason the pending marker uses it: it
 	 * is never inside the bundle being swapped.
 	 */
-	private pythonSpawnEnv(): Record<string, string | undefined> {
-		return withPythonBytecodeCache(process.env, this.markerDir());
+	private pythonSpawnEnv(
+		executablePath?: string | null,
+	): Record<string, string | undefined> {
+		return withPythonBytecodeCache(
+			process.env,
+			this.markerDir(),
+			executablePath,
+		);
 	}
 
 	private sendBackendUpdateCompletion(
@@ -3965,6 +4306,8 @@ export class UpdateService {
 					existsSync(stagingRoot) &&
 					!this.stagedQuitApp &&
 					!this.backgroundPrestageInFlight &&
+					!this.stagedManualApp &&
+					!this.manualPrestageInFlight &&
 					liveness.jobState !== "running" &&
 					!this.isDirectInstallerRunningElsewhere()
 				) {
@@ -4651,11 +4994,43 @@ export class UpdateService {
 	 * policy on top of them (an unanswerable probe proceeds, an unhealable bundle
 	 * refuses the install), and it must not grow a second copy of either.
 	 */
+	private installedBundleSealFingerprint(bundlePath: string): string | null {
+		// Bypass incumbent seal caching on legacy bundles carrying an in-bundle
+		// Python runtime, where external processes can still add `.pyc` files under
+		// `Contents/Resources/python*` without touching `Info.plist`/`CodeResources`.
+		if (hasInBundlePythonRuntime(join(bundlePath, "Contents", "Resources"))) {
+			return null;
+		}
+		try {
+			const infoStat = statSync(join(bundlePath, "Contents", "Info.plist"));
+			const codeResourcesStat = statSync(
+				join(bundlePath, "Contents", "_CodeSignature", "CodeResources"),
+			);
+			return `${infoStat.mtimeMs}:${infoStat.ctimeMs}:${infoStat.size}:${infoStat.ino}\u0000${codeResourcesStat.mtimeMs}:${codeResourcesStat.ctimeMs}:${codeResourcesStat.size}:${codeResourcesStat.ino}`;
+		} catch {
+			return null;
+		}
+	}
+
 	private async probeInstalledBundleSeal(
 		version?: string | null,
 	): Promise<InstallBlock | null> {
 		const bundlePath = this.runningBundlePath();
 		if (!bundlePath) return null;
+
+		const fingerprint = this.installedBundleSealFingerprint(bundlePath);
+		if (
+			fingerprint !== null &&
+			this.installedBundleSealCache !== null &&
+			this.installedBundleSealCache.bundlePath === bundlePath &&
+			this.installedBundleSealCache.fingerprint === fingerprint
+		) {
+			logger.info(
+				`Installed bundle seal check reused from cache: ${bundlePath}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return null;
+		}
 
 		const { seal, heal, block } = await this.repairBundleSeal(
 			bundlePath,
@@ -4805,7 +5180,18 @@ export class UpdateService {
 		block: InstallBlock | null;
 	}> {
 		const { seal, probe } = await this.readBundleSeal(bundlePath);
-		if (seal.kind !== "unsealed") return { seal, heal: null, block: null };
+		if (seal.kind !== "unsealed") {
+			if (seal.kind === "sealed") {
+				const fingerprint = this.installedBundleSealFingerprint(bundlePath);
+				this.installedBundleSealCache = fingerprint
+					? { bundlePath, fingerprint }
+					: null;
+			} else {
+				this.installedBundleSealCache = null;
+			}
+			return { seal, heal: null, block: null };
+		}
+		this.installedBundleSealCache = null;
 
 		logger.error(
 			`Installed bundle failed its seal check: ${seal.detail}`,
@@ -4851,8 +5237,13 @@ export class UpdateService {
 		const { probe: healedProbe } = await this.readBundleSeal(bundlePath);
 		const healed = evaluateBundleSeal(healedProbe);
 		if (healed.kind === "sealed") {
+			const fingerprint = this.installedBundleSealFingerprint(bundlePath);
+			this.installedBundleSealCache = fingerprint
+				? { bundlePath, fingerprint }
+				: null;
 			return { seal: healed, heal, block: null };
 		}
+		this.installedBundleSealCache = null;
 
 		logger.error(
 			`Installed bundle still fails its seal check after healing: ${healed.detail}`,
@@ -5104,10 +5495,79 @@ export class UpdateService {
 			info?.path ?? null,
 		);
 
-		let actualSize: number;
+		/*
+		 * A launch from the installer disk image is refused BEFORE the space check
+		 * (the 0.53.2 -> 0.63.0 report: the image's true 0.0 GiB free produced a
+		 * "free up 1.6 GiB" refusal on a Mac with 13.4 GiB free). Never fail open
+		 * here: the install would have to write into a read-only image.
+		 */
+		const diskImageBundle = this.runningFromDiskImage();
+		if (diskImageBundle) {
+			this.verifiedArtifactCache = null;
+			return {
+				ok: false,
+				block: diskImageLaunchBlock(diskImageBundle, info?.version ?? null),
+			};
+		}
+
+		let artifactStat: ReturnType<typeof statSync>;
+		try {
+			artifactStat = statSync(artifactPath);
+		} catch (error) {
+			this.verifiedArtifactCache = null;
+			return {
+				ok: false,
+				block: {
+					code: "download-verification-failed",
+					message: info?.version
+						? t("ui.updates.panel.artifact.unreadable.message_version", {
+								version: info.version,
+							})
+						: t("ui.updates.panel.artifact.unreadable.message"),
+					remedy: {
+						text: t("ui.updates.panel.artifact.remedy"),
+					},
+					detail: `${artifactPath}: ${String(error)}`,
+				},
+			};
+		}
+
+		const bundlePath = appBundleFromExecutable(process.execPath);
+		const freeCandidates = [
+			bundlePath ? this.freeBytesAt(path.dirname(bundlePath)) : null,
+			this.freeBytesAt(path.dirname(artifactPath)),
+		].filter((value): value is number => value != null);
+		const freeBytes =
+			freeCandidates.length > 0
+				? Math.min(...freeCandidates)
+				: Number.MAX_SAFE_INTEGER;
+
+		const statKey = `${artifactStat.mtimeMs}:${artifactStat.ctimeMs}:${artifactStat.size}:${artifactStat.ino}`;
+		const cachedArtifact = this.verifiedArtifactCache;
+		if (
+			cachedArtifact &&
+			cachedArtifact.artifactPath === artifactPath &&
+			cachedArtifact.statKey === statKey &&
+			cachedArtifact.version === (info?.version ?? null) &&
+			cachedArtifact.expectedSha512 === (metadata?.sha512 ?? null) &&
+			cachedArtifact.expectedSize === (metadata?.size ?? null) &&
+			cachedArtifact.installedBundlePath === bundlePath &&
+			freeBytes >= cachedArtifact.requiredFreeBytes
+		) {
+			if (options?.mutateVerifiedState !== false) {
+				this.verifiedArtifactPath = artifactPath;
+			}
+			logger.info(
+				`Staged artifact verification reused from cache: ${artifactPath} (${artifactStat.size} bytes, stat unchanged).`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return { ok: true, artifactPath };
+		}
+		this.verifiedArtifactCache = null;
+
+		const actualSize = artifactStat.size;
 		let actualSha512: string;
 		try {
-			actualSize = statSync(artifactPath).size;
 			actualSha512 = await UpdateService.sha512Base64(artifactPath);
 		} catch (error) {
 			return {
@@ -5128,20 +5588,6 @@ export class UpdateService {
 		}
 
 		/*
-		 * A launch from the installer disk image is refused BEFORE the space check
-		 * (the 0.53.2 -> 0.63.0 report: the image's true 0.0 GiB free produced a
-		 * "free up 1.6 GiB" refusal on a Mac with 13.4 GiB free). Never fail open
-		 * here: the install would have to write into a read-only image.
-		 */
-		const diskImageBundle = this.runningFromDiskImage();
-		if (diskImageBundle) {
-			return {
-				ok: false,
-				block: diskImageLaunchBlock(diskImageBundle, info?.version ?? null),
-			};
-		}
-
-		/*
 		 * The volume that has to hold the install is the one the APP lives on: that
 		 * is where Squirrel unpacks the new bundle and swaps it in. The artifact's
 		 * own volume matters too, because the download is re-read from it, and the
@@ -5149,7 +5595,6 @@ export class UpdateService {
 		 * (temp is a different volume on any machine with a separate scratch disk).
 		 * The smaller of the two is the honest answer.
 		 */
-		const bundlePath = appBundleFromExecutable(process.execPath);
 		const installedBundleSize = bundlePath
 			? measureDirectoryBytes(bundlePath)
 			: null;
@@ -5159,14 +5604,6 @@ export class UpdateService {
 				LogFileType.UPDATE_SERVICE,
 			);
 		}
-		const freeCandidates = [
-			bundlePath ? this.freeBytesAt(path.dirname(bundlePath)) : null,
-			this.freeBytesAt(path.dirname(artifactPath)),
-		].filter((value): value is number => value != null);
-		const freeBytes =
-			freeCandidates.length > 0
-				? Math.min(...freeCandidates)
-				: Number.MAX_SAFE_INTEGER;
 
 		const verdict = verifyStagedArtifact({
 			filePath: artifactPath,
@@ -5206,6 +5643,16 @@ export class UpdateService {
 				info,
 			);
 			if (signatureBlock) return { ok: false, block: signatureBlock };
+			this.verifiedArtifactCache = {
+				artifactPath,
+				statKey,
+				version: info?.version ?? null,
+				expectedSha512: metadata?.sha512 ?? null,
+				expectedSize: metadata?.size ?? null,
+				installedBundlePath: bundlePath,
+				installedBundleSize,
+				requiredFreeBytes: required,
+			};
 			return { ok: true, artifactPath };
 		}
 		return { ok: false, block: verdict.block };
@@ -5374,16 +5821,23 @@ export class UpdateService {
 		 * So each one is logged with the reason rather than thrown, and the caller
 		 * cannot tell a refusal from an absent precondition - which is the intent.
 		 */
-		// A strict attempt never passes an unverified tree to another installer.
-		// Discard only the scratch path this staging call created.
+		// Discard only the scratch path (and sibling state plist) this staging call created.
 		let ownedStagingRoot: string | null = null;
 		const discardRefusedStage = () => {
-			if (allowNativeFallback || !ownedStagingRoot) return;
+			if (!ownedStagingRoot) return;
 			try {
 				rmSync(ownedStagingRoot, { recursive: true, force: true });
 			} catch (error) {
 				logger.warn(
 					`Could not discard refused update staging: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			}
+			try {
+				rmSync(stagingStatePath(ownedStagingRoot), { force: true });
+			} catch (error) {
+				logger.warn(
+					`Could not discard refused staging state plist: ${String(error)}`,
 					LogFileType.UPDATE_SERVICE,
 				);
 			}
@@ -6030,6 +6484,7 @@ export class UpdateService {
 	 * Clean up resources, event listeners, and IPC handlers when the service is no longer needed
 	 */
 	public dispose(): void {
+		this.disposed = true;
 		// Capture before stopOvernightChecks() sets overnightQuitBegan = true:
 		// a window closing during an explicit Quit must preserve stagedQuitApp
 		// so will-quit can hand it off, while a non-quit dispose cleans it up.
@@ -6038,6 +6493,7 @@ export class UpdateService {
 		if (!preserveStagedForQuit) {
 			this.discardStagedQuitApp();
 		}
+		this.discardStagedManualApp();
 		if (typeof powerMonitor.removeListener === "function") {
 			powerMonitor.removeListener("resume", this.onPowerResume);
 			powerMonitor.removeListener("suspend", this.onPowerSuspend);
@@ -6379,6 +6835,18 @@ export class UpdateService {
 			}
 
 			this.combinedAppOfferVersion = info.version;
+			if (
+				this.stagedManualApp &&
+				this.stagedManualApp.targetVersion !== info.version
+			) {
+				this.discardStagedManualApp();
+			}
+			if (
+				this.manualPrestageInFlight &&
+				this.manualPrestageInFlight.version !== info.version
+			) {
+				this.manualPrestageInFlight.abort.abort();
+			}
 			this.sendToRenderer("update-available", info);
 		});
 
@@ -6386,6 +6854,8 @@ export class UpdateService {
 		on("update-not-available", (info) => {
 			logger.info("No update available:", LogFileType.UPDATE_SERVICE, info);
 			this.combinedAppOfferVersion = null;
+			this.manualPrestageInFlight?.abort.abort();
+			this.discardStagedManualApp();
 			this.sendToRenderer("update-not-available", info);
 		});
 
@@ -6409,9 +6879,7 @@ export class UpdateService {
 			}
 
 			this.sendToRenderer("update-downloaded", info);
-			if (currentUpdateOperation() === null) {
-				this.scheduleBackgroundPrestage(info);
-			}
+			this.prestageDownloadedUpdate(info);
 		});
 
 		// When there's an error with the update
@@ -6696,7 +7164,11 @@ export class UpdateService {
 		) {
 			await this.cancelBackgroundPrestage();
 		}
+		if (this.manualPrestageInFlight) {
+			await this.cancelManualBackgroundPrestage();
+		}
 		this.discardStagedQuitApp();
+		this.discardStagedManualApp();
 		if (
 			currentUpdateOperation() !== null ||
 			this.appFeedFetchInFlight !== null ||
@@ -6975,12 +7447,53 @@ export class UpdateService {
 			 */
 			if (!block) {
 				if (!stayClosed) this.reportInstallProgress("staging");
-				const staged = await this.stageInstallerHandoff(info, intent, {
-					signal: options?.signal,
-					zipPath: stayClosed ? verifiedPath : undefined,
-				});
-				if (staged.kind === "staged") handoff = staged.handoff;
-				if (staged.kind === "blocked") block = staged.block;
+				if (
+					intent === "manual" &&
+					(this.stagedManualApp ||
+						this.manualPrestageInFlight ||
+						this.stagedQuitApp)
+				) {
+					const manualZip = this.verifiedArtifactPath;
+					let reused = this.takeIntactManualStagedApp(info, manualZip);
+					if (!reused && this.manualPrestageInFlight) {
+						const expectedStat = manualZip
+							? this.artifactStatFingerprint(manualZip)
+							: null;
+						const matchesInFlight =
+							this.manualPrestageInFlight.version === (info?.version ?? null) &&
+							this.manualPrestageInFlight.artifactPath === manualZip &&
+							expectedStat !== null &&
+							this.manualPrestageInFlight.artifactStatKey === expectedStat;
+						if (matchesInFlight) {
+							logger.info(
+								`Joining in-flight background pre-stage for version ${info?.version ?? "unknown"}.`,
+								LogFileType.UPDATE_SERVICE,
+							);
+							await this.manualPrestageInFlight.promise;
+							reused = this.takeIntactManualStagedApp(info, manualZip);
+						} else {
+							await this.cancelManualBackgroundPrestage();
+						}
+					}
+					if (!reused && this.stagedQuitApp) {
+						reused = this.adoptStagedQuitAppForManual(info, manualZip);
+					}
+					if (reused) {
+						logger.info(
+							`Reusing pre-staged manual update bundle at ${reused.stagingRoot}.`,
+							LogFileType.UPDATE_SERVICE,
+						);
+						handoff = reused;
+					}
+				}
+				if (!handoff) {
+					const staged = await this.stageInstallerHandoff(info, intent, {
+						signal: options?.signal,
+						zipPath: stayClosed ? verifiedPath : undefined,
+					});
+					if (staged.kind === "staged") handoff = staged.handoff;
+					if (staged.kind === "blocked") block = staged.block;
+				}
 			}
 		} catch (error) {
 			this.updateStage = "idle";
@@ -7408,12 +7921,36 @@ export class UpdateService {
 	): void {
 		ipcMain.handle(channel, async () => {
 			if (
+				channel === "quit-and-install" &&
+				this.backgroundPrestageInFlight &&
+				this.backgroundPrestagePromise &&
+				this.backgroundPrestageTargetVersion !== null &&
+				this.backgroundPrestageTargetVersion === this.lastUpdateInfo?.version
+			) {
+				// Join the in-flight stay-closed extraction for this exact version so
+				// clicking "Install now" adopts it instead of aborting and re-running ditto.
+				try {
+					await this.backgroundPrestagePromise;
+				} catch {
+					// Pre-stage logs its own errors and releases its lease in finally.
+				}
+			} else if (
 				this.backgroundPrestageInFlight ||
 				this.backgroundPrestageDelayTimer !== null
 			) {
 				await this.cancelBackgroundPrestage();
 			}
-			if (channel === "quit-and-install") {
+			if (channel === "download-update") {
+				if (this.manualPrestageInFlight) {
+					await this.cancelManualBackgroundPrestage();
+				}
+				this.discardStagedManualApp();
+			}
+			if (
+				channel === "quit-and-install" &&
+				this.stagedQuitApp &&
+				this.stagedQuitApp.targetVersion !== this.lastUpdateInfo?.version
+			) {
 				this.discardStagedQuitApp();
 			}
 			const release = acquireUpdateOperation("app");
@@ -7688,7 +8225,7 @@ export class UpdateService {
 					this.verifiedArtifactPath &&
 					!this.failedVerificationVersions.has(this.lastUpdateInfo.version)
 				) {
-					this.scheduleBackgroundPrestage(this.lastUpdateInfo);
+					this.prestageDownloadedUpdate(this.lastUpdateInfo);
 				}
 			},
 		);
@@ -9049,7 +9586,7 @@ export class UpdateService {
 	): Promise<string | null> {
 		const result = await runCommand(command, args, {
 			timeoutMs: INSTALLER_PROBE_TIMEOUT_MS,
-			env: this.pythonSpawnEnv(),
+			env: this.pythonSpawnEnv(command),
 		});
 		if (!result.ran) return null;
 		const output = result.stdout.trim();
@@ -9706,7 +10243,7 @@ export class UpdateService {
 		const probe = await runCommand(
 			pythonPath,
 			["-m", "pip", "show", "local-operator"],
-			{ timeoutMs: 120000, env: this.pythonSpawnEnv() },
+			{ timeoutMs: 120000, env: this.pythonSpawnEnv(pythonPath) },
 		);
 		if (probe.exitCode !== 0) {
 			logger.warn(
@@ -10436,6 +10973,9 @@ export class UpdateService {
 	private clearAttachedPromotion(): void {
 		if (!this.attachedPromotion) return;
 		clearTimeout(this.attachedPromotion.timer);
+		if (this.attachedPromotion.pollTimer) {
+			clearInterval(this.attachedPromotion.pollTimer);
+		}
 		this.attachedPromotion = null;
 	}
 
@@ -10457,18 +10997,13 @@ export class UpdateService {
 		);
 	}
 
-	/** Observes the existing attachment probe; this never starts, restarts or probes a daemon. */
-	observeAttachedPromotion(expired = false): void {
-		const promotion = this.attachedPromotion;
-		if (!promotion) return;
-		const record = this.servingRecordReadings();
-		const current = readInstallIdentity(promotion.currentEntry);
-		const settled = this.isAttachedPromotionSettled(promotion, current, record);
-		if (!settled && !expired) return;
+	private isAttachedPromotionStillBehind(
+		promotion: NonNullable<UpdateService["attachedPromotion"]>,
+		current: ReturnType<typeof readInstallIdentity>,
+		record: ReturnType<UpdateService["servingRecordReadings"]>,
+	): boolean {
 		const currentVersion = current.version ?? null;
-		// Another promotion can move the same pointer before this deadline. Report
-		// the current comparison, but only for a boot we can place in this install.
-		const stillBehind =
+		return (
 			!!current.venvPrefix &&
 			installPointerPath(current.realPath ?? null) === promotion.currentEntry &&
 			this.backendService?.getStatusSnapshot().state === "attached" &&
@@ -10479,7 +11014,137 @@ export class UpdateService {
 			!!record.instanceId &&
 			record.bootVersion !== null &&
 			currentVersion !== null &&
-			compareVersions(record.bootVersion, currentVersion) === -1;
+			compareVersions(record.bootVersion, currentVersion) === -1
+		);
+	}
+
+	/**
+	 * When an owned server's background rollover grace expires without proving a
+	 * new instance_id, verify `/health` before deciding what to do:
+	 * - If the server converged right as the deadline fired, report settled.
+	 * - If the server is STILL healthy (`/health` 200), never kill live sessions;
+	 *   end convergence and let the honest skew notice offer a user-triggered restart.
+	 * - Only if the server is dead/unreachable, fall back to `backend.restart()`.
+	 */
+	private async handleOwnedPromotionTimeout(
+		promotion: NonNullable<UpdateService["attachedPromotion"]>,
+	): Promise<void> {
+		const stopped = () => this.disposed || this.overnightQuitBegan;
+		if (stopped()) return;
+		const emitConvergenceEnded = (
+			current: ReturnType<typeof readInstallIdentity>,
+			record: ReturnType<UpdateService["servingRecordReadings"]>,
+			settled: boolean,
+		) => {
+			if (stopped()) return;
+			const stillBehind = this.isAttachedPromotionStillBehind(
+				promotion,
+				current,
+				record,
+			);
+			this.sendToRenderer("backend-update-not-available", {
+				version: current.version ?? null,
+				installScope: promotion.currentEntry,
+				runningVersion: settled || stillBehind ? record.bootVersion : null,
+				bootVersionVerified: settled,
+				observationId: ++this.backendObservationId,
+				observationOnly: true,
+				convergenceEnded: true,
+				restartable: this.backendIsAppOwned(),
+				appOwnedEnvironment: false,
+			});
+		};
+
+		const latestRecord = this.servingRecordReadings();
+		const latestCurrent = readInstallIdentity(promotion.currentEntry);
+		const settledNow = this.isAttachedPromotionSettled(
+			promotion,
+			latestCurrent,
+			latestRecord,
+		);
+		if (settledNow) {
+			emitConvergenceEnded(latestCurrent, latestRecord, true);
+			return;
+		}
+		let healthy = false;
+		let healthCheckFailed = false;
+		try {
+			healthy = await this.checkBackendHealth();
+		} catch (error) {
+			healthCheckFailed = true;
+			logger.warn(
+				`Owned server background rollover health check failed: ${String(error)}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+		}
+		if (stopped()) return;
+
+		const backend = this.backendService;
+		if (
+			!healthCheckFailed &&
+			!healthy &&
+			backend &&
+			!backend.isUsingExternalBackend() &&
+			!this.serverUpdateInFlight
+		) {
+			logger.warn(
+				`Owned server background rollover to ${promotion.version} timed out and /health is unreachable; falling back to restart.`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			try {
+				await backend.restart({ stopGraceMs: UPDATE_RESTART_STOP_GRACE_MS });
+			} catch (error) {
+				logger.warn(
+					`Owned server background rollover fallback restart failed: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			}
+			if (stopped()) return;
+			const postRecord = this.servingRecordReadings();
+			const postCurrent = readInstallIdentity(promotion.currentEntry);
+			const postSettled = this.isAttachedPromotionSettled(
+				promotion,
+				postCurrent,
+				postRecord,
+			);
+			emitConvergenceEnded(postCurrent, postRecord, postSettled);
+			return;
+		}
+		if (healthy) {
+			logger.info(
+				"Owned server background rollover grace elapsed while /health still answers 200; keeping the live server running without restarting it.",
+				LogFileType.UPDATE_SERVICE,
+			);
+		}
+		emitConvergenceEnded(latestCurrent, latestRecord, false);
+	}
+
+	/** Observes the existing attachment probe; this never starts, restarts or probes a daemon. */
+	observeAttachedPromotion(expired = false): void {
+		const promotion = this.attachedPromotion;
+		if (!promotion) return;
+		const record = this.servingRecordReadings();
+		const current = readInstallIdentity(promotion.currentEntry);
+		const settled = this.isAttachedPromotionSettled(promotion, current, record);
+		if (!settled && !expired) return;
+		if (!settled && expired && promotion.owned) {
+			this.clearAttachedPromotion();
+			void this.handleOwnedPromotionTimeout(promotion).catch((error) => {
+				logger.warn(
+					`Owned background rollover timeout handling failed: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			});
+			return;
+		}
+		const currentVersion = current.version ?? null;
+		// Another promotion can move the same pointer before this deadline. Report
+		// the current comparison, but only for a boot we can place in this install.
+		const stillBehind = this.isAttachedPromotionStillBehind(
+			promotion,
+			current,
+			record,
+		);
 		this.clearAttachedPromotion();
 		const payload: BackendUpdateStatus = {
 			version: currentVersion,
@@ -10489,7 +11154,7 @@ export class UpdateService {
 			observationId: ++this.backendObservationId,
 			observationOnly: true,
 			convergenceEnded: true,
-			restartable: false,
+			restartable: promotion.owned ? this.backendIsAppOwned() : false,
 			appOwnedEnvironment: false,
 		};
 		this.sendToRenderer("backend-update-not-available", payload);
@@ -10502,9 +11167,11 @@ export class UpdateService {
 		currentEntry: string | null;
 		record: ReturnType<UpdateService["servingRecordReadings"]>;
 		previousInstance: string | null;
+		owned?: boolean;
 	}): boolean {
 		const { report, before, after, currentEntry, record, previousInstance } =
 			input;
+		const owned = input.owned === true;
 		const retry = report?.serveRetries;
 		if (
 			!after ||
@@ -10519,6 +11186,7 @@ export class UpdateService {
 			record.bootVersion !== before ||
 			!record.instanceId ||
 			record.instanceId !== previousInstance ||
+			(owned && record.reloadable === false) ||
 			!retry.serving.some(
 				(row) =>
 					row.instanceId === record.instanceId &&
@@ -10542,6 +11210,14 @@ export class UpdateService {
 			this.attachedPromotionGraceMs,
 		);
 		timer.unref();
+		let pollTimer: ReturnType<typeof setInterval> | null = null;
+		if (owned) {
+			pollTimer = setInterval(
+				() => this.observeAttachedPromotion(false),
+				this.ownedPromotionPollMs,
+			);
+			pollTimer.unref();
+		}
 		this.attachedPromotion = {
 			version: after,
 			previousPrefix: record.prefix,
@@ -10549,7 +11225,9 @@ export class UpdateService {
 			currentEntry,
 			previousInstance: record.instanceId,
 			startedId: this.backendObservationId + 1,
+			owned,
 			timer,
+			pollTimer,
 		};
 		return true;
 	}
@@ -11138,7 +11816,7 @@ export class UpdateService {
 			// that resolves a relative path from where it stands cannot land inside the
 			// sealed bundle.
 			cwd: homedir(),
-			env: { ...this.pythonSpawnEnv(), PATH: updatePath },
+			env: { ...this.pythonSpawnEnv(command.path), PATH: updatePath },
 			onSpawn,
 			log: (line, level) => {
 				if (level === "error") logger.error(line, LogFileType.UPDATE_SERVICE);
@@ -11679,6 +12357,10 @@ export class UpdateService {
 			backend.isUsingExternalBackend()
 				? installPointerPath(installPath)
 				: null;
+		const ownedCurrentEntry =
+			generationInstall && !backend.isUsingExternalBackend()
+				? installPointerPath(installPath)
+				: null;
 		const fleetBeforeUpdate = generationInstall
 			? await this.readFleetSnapshot(backend)
 			: null;
@@ -11944,10 +12626,8 @@ export class UpdateService {
 		const updateReport = generationInstall
 			? parseUpdateReport(run.stdout)
 			: null;
-		let serveRecordAfter: {
-			bootVersion: string | null;
-			instanceId: string | null;
-		} = { bootVersion: null, instanceId: null };
+		let serveRecordAfter: ReturnType<UpdateService["servingRecordReadings"]> =
+			servingInstallReadings(null);
 		let serveHealthOk: boolean | null = null;
 		let serveMovedWithoutRestart = false;
 		if (generationInstall) {
@@ -12079,6 +12759,54 @@ export class UpdateService {
 			return true;
 		}
 		if (generationInstall) {
+			/*
+			 * ZERO-DOWNTIME OWNED ROLLOVER: when `lop update` exited `ok: true` and
+			 * reported a background serve retry in flight (`move pending, retrying in
+			 * the background`) AND our live owned server still answers `/health` 200
+			 * (and has not explicitly declared `reloadable: false`), track
+			 * convergence until the background move finishes instead of killing a
+			 * live healthy server and causing a multi-minute outage under load.
+			 */
+			if (serveHealthOk === true && serveRecordAfter.reloadable !== false) {
+				const converging = this.beginAttachedPromotion({
+					report: updateReport,
+					before,
+					after,
+					currentEntry: ownedCurrentEntry,
+					record: serveRecordAfter,
+					previousInstance: serveInstanceBefore,
+					owned: true,
+				});
+				if (converging) {
+					// Emit `converging: true` synchronously right after arming
+					// `attachedPromotion` (no `await` gap in between) so an early
+					// `observeAttachedPromotion` can never emit `convergenceEnded` first.
+					// `beginAttachedPromotion` already proved `serveRecordAfter.bootVersion`
+					// is non-null (`=== before`).
+					logger.info(
+						`Install moved to ${after ?? "unknown"}; the owned server is rolling over in the background (instance ${serveRecordAfter.instanceId ?? "no reading"}, /health answered 200); tracking convergence without restarting it`,
+						LogFileType.UPDATE_SERVICE,
+					);
+					this.sendBackendUpdateCompletion({
+						installVersion: after,
+						runningVersion: serveRecordAfter.bootVersion,
+						converging: true,
+						...(serveRecordAfter.prefix && installPath
+							? {
+									installScope:
+										ownedCurrentEntry ??
+										installPointerPath(installPath) ??
+										undefined,
+								}
+							: {}),
+						restarted: false,
+						moved: false,
+						restartable: this.backendIsAppOwned(),
+						appOwnedEnvironment: false,
+					});
+					return true;
+				}
+			}
 			logger.info(
 				`Install moved to ${after ?? "unknown"}; the serving process's own record does not prove it moved onto the new build (instance ${serveInstanceBefore ?? "no reading"} -> ${serveRecordAfter.instanceId ?? "no reading"}, boot ${serveRecordAfter.bootVersion ?? "no reading"}, /health ${serveHealthOk ? "answered" : "did not answer"}); restarting the daemon this app owns onto it`,
 				LogFileType.UPDATE_SERVICE,
@@ -13434,7 +14162,7 @@ asyncio.run(check_health())`;
 		logger.info(`${label}: ${pip.display}`, LogFileType.UPDATE_SERVICE);
 		const run = await runCommand(pip.command, pip.args, {
 			timeoutMs: 15 * 60 * 1000,
-			env: this.pythonSpawnEnv(),
+			env: this.pythonSpawnEnv(pip.command),
 		});
 		logger.info(
 			`${label} stdout:\n${run.stdout.trim()}`,
@@ -13456,7 +14184,7 @@ asyncio.run(check_health())`;
 	): Promise<boolean> {
 		const created = await runCommand(python, ["-m", "venv", venv], {
 			timeoutMs: 10 * 60 * 1000,
-			env: this.pythonSpawnEnv(),
+			env: this.pythonSpawnEnv(python),
 		});
 		if (created.exitCode !== 0) {
 			const output = installerOutputOf(created);

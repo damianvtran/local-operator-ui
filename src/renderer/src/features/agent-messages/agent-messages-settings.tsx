@@ -1313,7 +1313,21 @@ const SessionDesignation: FC<{
 	disabled: boolean;
 	onSave: (value: string) => Promise<void>;
 }> = ({ value, sessions, pending, disabled, onSave }) => {
-	const known = sessions.some((session) => session.session_id === value);
+	// Radix mounts its collection even with a closed trigger. The selected
+	// title is all that is needed until the first focus (closed typeahead)
+	// or pointer open. Keep the complete collection then, including off-page
+	// pinned chats, and reuse it when other Settings panels re-render.
+	const [engaged, setEngaged] = useState(false);
+	const selected = sessions.find((session) => session.session_id === value);
+	const known = selected !== undefined;
+	const options = useMemo(() => {
+		const choices = engaged ? sessions : selected ? [selected] : [];
+		return choices.map((session) => (
+			<SelectItem key={session.session_id} value={session.session_id}>
+				{session.title?.trim() || session.session_id}
+			</SelectItem>
+		));
+	}, [engaged, sessions, selected]);
 	return (
 		<div
 			data-search-row="agent-messages.session"
@@ -1335,12 +1349,16 @@ const SessionDesignation: FC<{
 			</p>
 			<Select
 				value={value === "" ? NO_SESSION : value}
+				onOpenChange={(open) => {
+					if (open) setEngaged(true);
+				}}
 				disabled={disabled}
 				onValueChange={(next) => void onSave(next === NO_SESSION ? "" : next)}
 			>
 				<SelectTrigger
 					className="w-full max-w-md"
 					aria-label={t("ui.agentMessages.settings.session.title")}
+					onFocus={() => setEngaged(true)}
 				>
 					<SelectValue />
 				</SelectTrigger>
@@ -1348,11 +1366,7 @@ const SessionDesignation: FC<{
 					<SelectItem value={NO_SESSION}>
 						{t("ui.agentMessages.settings.session.none")}
 					</SelectItem>
-					{sessions.map((session) => (
-						<SelectItem key={session.session_id} value={session.session_id}>
-							{session.title?.trim() || session.session_id}
-						</SelectItem>
-					))}
+					{options}
 					{value !== "" && !known && (
 						<SelectItem value={value}>{value}</SelectItem>
 					)}
