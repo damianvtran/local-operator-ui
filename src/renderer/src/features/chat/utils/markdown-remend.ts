@@ -56,7 +56,6 @@ const TRAILING_BLANK = /\s*$/;
 const TRAILING_WHITESPACE = /\s+$/;
 const BLANK_LINE_RUN = /\n[ \t]*\n/g;
 const TABLE_ROW = /^[ ]{0,3}\|/;
-const BACKTICK = /`/g;
 const DIGITS_ONLY = /^\d+$/;
 
 const isWhitespace = (char: string | undefined): boolean =>
@@ -275,7 +274,7 @@ const BLOCK_LINE_START = /^[ ]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]|^[ ]{0,3}>/;
  * text would bold the wrong span. A table row is not an inline unit this module
  * guesses at (its cells close at the pipes), so it is left exactly as written.
  */
-function closeLastUnit(text: string): string {
+function lastUnitStart(text: string): number {
 	let start = 0;
 	const blank = new RegExp(BLANK_LINE_RUN.source, "g");
 	for (let m = blank.exec(text); m !== null; m = blank.exec(text))
@@ -285,6 +284,11 @@ function closeLastUnit(text: string): string {
 		if (BLOCK_LINE_START.test(line)) start = offset;
 		offset += line.length + 1;
 	}
+	return start;
+}
+
+function closeLastUnit(text: string): string {
+	const start = lastUnitStart(text);
 	if (TABLE_ROW.test(text.slice(start))) return text;
 	// An indented code block (no list item above it) is code: its backticks and
 	// asterisks are not inline syntax, and a "closer" would be a stray literal.
@@ -315,35 +319,95 @@ const BARE_LIST_DIGITS = /(\n[ \t]*\n)[ ]{0,3}\d{1,9}[ \t]*$/;
  * `[label`, `![alt](src`. The target is unknown until `)` arrives, so the label
  * paints as plain text (and an image paints nothing) rather than the raw
  * `](...)` syntax; the link appears the instant it is complete.
+ *
+ * The first `)` may close a directory name, not the image. Only inspect the
+ * last candidate on the open line; a finished image never takes later prose
+ * (or its neighbour) back off screen. Escaped markers stay ordinary text.
  */
-const DANGLING_IMAGE = /!\[[^\]\n]*(?:\]\([^)\n]*)?$/;
+function danglingImageStart(line: string): number {
+	const start = line.lastIndexOf("![");
+	if (start < 0) return -1;
+	let before = start;
+	while (line[before - 1] === "\\") before--;
+	if ((start - before) % 2) return -1;
+	let i = start + 2;
+	while (i < line.length && line[i] !== "]") {
+		// A `]` inside a code span need not end the label.
+		if (line[i] === "`") return -1;
+		i += line[i] === "\\" ? 2 : 1;
+	}
+	if (++i >= line.length) return start;
+	if (line[i] !== "(") return -1;
+	let depth = 1;
+	// Optional padding belongs to the resource, not its destination.
+	while (i + 1 < line.length && isWhitespace(line[i + 1])) i++;
+	let quote = line[i + 1] === "<" ? ">" : "";
+	if (quote) i++;
+	for (i++; i < line.length; i++) {
+		const char = line[i];
+		if (char === "\\") i++;
+		else if (quote) {
+			if (char === quote) quote = "";
+		} else if (
+			depth === 1 &&
+			(char === '"' || char === "'") &&
+			isWhitespace(line[i - 1])
+		)
+			quote = char;
+		else if (char === "(") depth++;
+		else if (char === ")" && --depth === 0) return -1;
+	}
+	return start;
+}
 const DANGLING_LINK = /\[([^\]\n]*)(?:\]\([^)\n]*)?$/;
+
+// Test at the candidate, not at end of line: the code span may start on
+// the previous line or end after a literal image example. Match runs as
+// closeInline does, without crossing into earlier inline units.
+function inCodeSpan(text: string, at: number): boolean {
+	if (text.lastIndexOf("`", at - 1) === -1) return false;
+	let open = 0;
+	for (let i = lastUnitStart(text); i < at; i++) {
+		if (!open && text[i] === "\\") i++;
+		else if (text[i] === "`") {
+			const run = backtickRun(text, i);
+			if (!open) open = run;
+			else if (open === run) open = 0;
+			i += run - 1;
+		}
+	}
+	return open !== 0;
+}
+
+function backtickRun(text: string, at: number): number {
+	let run = 1;
+	while (text[at + run] === "`") run++;
+	return run;
+}
 
 function withoutDanglingTail(text: string): string {
 	let out = text;
-	// Not inside a code span: a lone backtick run anywhere before decides that,
-	// and a `[` in code is not a link. `closeInline` owns code spans, so only
-	// strip when the unterminated line holds an even number of backticks.
 	const lineStart = out.lastIndexOf("\n") + 1;
 	const line = out.slice(lineStart);
-	const ticks = line.match(BACKTICK)?.length ?? 0;
-	if (ticks % 2 === 0) {
-		const image = DANGLING_IMAGE.exec(line);
-		if (image) {
-			out = out.slice(0, lineStart + image.index);
-		} else {
-			// A `[` is a link label's start only where one can start: at the line
-			// start or after a space/punctuation, never glued to a word (`arr[0`,
-			// `arrj`) and never a bare number (`[1`, a citation). Stripping those
-			// rewrote painted text (review R1-m2). What it keeps costs a visible `[`
-			// on a real label until `](` arrives, which the strip then drops.
-			const link = DANGLING_LINK.exec(line);
-			if (link) {
-				const glued = isWordChar(line[link.index - 1]);
-				const bareNumber = !link[0].includes("](") && DIGITS_ONLY.test(link[1]);
-				if (!glued && !bareNumber)
-					out = out.slice(0, lineStart + link.index) + link[1];
-			}
+	const image = danglingImageStart(line);
+	if (image !== -1 && !inCodeSpan(text, lineStart + image)) {
+		out = out.slice(0, lineStart + image);
+	} else {
+		// A `[` is a link label's start only where one can start: at the line
+		// start or after a space/punctuation, never glued to a word (`arr[0`,
+		// `arrj`) and never a bare number (`[1`, a citation). Stripping those
+		// rewrote painted text (review R1-m2). What it keeps costs a visible `[`
+		// on a real label until `](` arrives, which the strip then drops.
+		const link = DANGLING_LINK.exec(line);
+		if (
+			link &&
+			line[link.index - 1] !== "!" &&
+			!inCodeSpan(text, lineStart + link.index)
+		) {
+			const glued = isWordChar(line[link.index - 1]);
+			const bareNumber = !link[0].includes("](") && DIGITS_ONLY.test(link[1]);
+			if (!glued && !bareNumber)
+				out = out.slice(0, lineStart + link.index) + link[1];
 		}
 	}
 	return out.replace(BARE_MARKER_LINE, "$1").replace(BARE_LIST_DIGITS, "$1");
@@ -361,8 +425,7 @@ function closeInline(text: string): string {
 			continue;
 		}
 		if (char === "`") {
-			let run = 1;
-			while (text[i + run] === "`") run += 1;
+			const run = backtickRun(text, i);
 			if (code === null) code = { length: run, at: i };
 			else if (code.length === run) code = null;
 			i += run - 1;

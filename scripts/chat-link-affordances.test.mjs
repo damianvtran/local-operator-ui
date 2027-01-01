@@ -1346,6 +1346,153 @@ test("only a settled local reply can preview a file URL, even across cached iden
 	}
 });
 
+test("spaced reply images stay in order, become readable only on local settlement and survive a refresh", async () => {
+	const reads = [];
+	frame.window.api = {
+		readFileBytes: async (path) => {
+			reads.push(path);
+			return { success: true, data: new Uint8Array([1]) };
+		},
+	};
+	const a = "/Library/Application Support/Studio Preview/run (2)/Clouds.png";
+	const b = "~/My Pictures/cloud detail [2x].JPG";
+	const content = `Before ![Clouds](${a})![**Detail**](${b}) after`;
+	const reply = () =>
+		frame.document.querySelector('[data-record-id="a1"] .lo-markdown');
+	const render = (streaming = false) =>
+		mountTranscript({
+			transcript: {
+				...TRANSCRIPT,
+				records: [
+					TRANSCRIPT.records[0],
+					{
+						...record("a1", "assistant", content),
+						streaming,
+						complete: !streaming,
+					},
+				],
+			},
+		});
+	const place = (locality) =>
+		act(async () => {
+			useCanonicalSessionsStore.setState({
+				placementFacts: locality ? { "links-test": { locality } } : {},
+			});
+		});
+	const fallback = () => {
+		assert.equal(reply().textContent, "Before CloudsDetail after");
+		assert.equal(reply().querySelector("img, [data-markdown-image]"), null);
+	};
+	try {
+		await render();
+		fallback();
+		await place("remote");
+		fallback();
+		await render(true);
+		await place("local");
+		fallback();
+		assert.deepEqual(reads, []);
+		await render();
+		const images = [...reply().querySelectorAll("img")];
+		assert.deepEqual(
+			images.map((img) => img.alt),
+			["Clouds", "Detail"],
+		);
+		for (const image of images) {
+			assert.ok(image.src.startsWith("blob:"));
+			await frame.dispatch(image, "load");
+		}
+		await render();
+		assert.equal(reply().textContent, "Before  after");
+		assert.equal(reply().querySelector("img"), images[0]);
+		assert.equal(reply().querySelectorAll("[data-markdown-image]").length, 2);
+		await place("remote");
+		fallback();
+		assert.deepEqual(reads, [a, b]);
+	} finally {
+		await place(null);
+	}
+});
+
+test("spaced image syntax leaves literals, links and standard destinations to CommonMark", async () => {
+	const reads = [];
+	frame.window.api = {
+		readFileBytes: async (path) => {
+			reads.push(path);
+			return { success: true, data: new Uint8Array([1]) };
+		},
+	};
+	const literal = "![keep](/tmp/a b.png)";
+	const content = [
+		`\`${literal}\``,
+		`\`\`\`\n${literal}\n\`\`\``,
+		`\\${literal}`,
+		"[ordinary](/tmp/a b.png) [valid](https://example.test/)",
+		"![web](https://example.test/a b.png) ![relative](images/a b.png)",
+		"![host](file://other-host/a b.png) ![share](//host/a b.png)",
+		"![slash](/tmp/a%5Cb c.png) ![doc](/tmp/a b.pdf) ![vector](/tmp/a b.svg)",
+		'![angle](</tmp/a b.jpg> "Title") ![encoded](/tmp/a%20b.png)',
+		'![named](/tmp/ordinary.png "See b.png) here") ![file](file:///tmp/a b.webp)',
+	].join("\n\n");
+	await frame.render(
+		React.createElement(MarkdownRenderer, {
+			content,
+			localImages: true,
+			linkify: false,
+		}),
+	);
+	const body = frame.document.querySelector(".lo-markdown");
+	assert.deepEqual(reads, [
+		"/tmp/a b.jpg",
+		"/tmp/a b.png",
+		"/tmp/ordinary.png",
+		"/tmp/a b.webp",
+	]);
+	assert.deepEqual(
+		[...body.querySelectorAll("img")].map((img) => [img.alt, img.title]),
+		[
+			["angle", "Title"],
+			["encoded", ""],
+			["named", "See b.png) here"],
+			["file", ""],
+		],
+	);
+	assert.equal(body.textContent.split(literal).length, 4);
+	assert.ok(body.textContent.includes("[ordinary](/tmp/a b.png)"));
+	assert.equal(body.querySelector("a").href, "https://example.test/");
+});
+
+test("a destination inside code in an image label never selects a local file", async () => {
+	const reads = [];
+	frame.window.api = {
+		readFileBytes: async (path) => {
+			reads.push(path);
+			return { success: true, data: new Uint8Array([1]) };
+		},
+	};
+	const content = [
+		"![`x](/tmp/My File.png)`](/tmp/ok.png) end",
+		"![Example ``x ` ](/tmp/Other File.png)``](https://example.test/ok.png) after",
+	].join("\n\n");
+	await frame.render(
+		React.createElement(MarkdownRenderer, { content, localImages: true }),
+	);
+	const body = frame.document.querySelector(".lo-markdown");
+	const images = [...body.querySelectorAll("img")];
+	assert.deepEqual(reads, ["/tmp/ok.png"]);
+	assert.deepEqual(
+		images.map((img) => img.alt),
+		["x](/tmp/My File.png)", "Example x ` ](/tmp/Other File.png)"],
+	);
+	assert.ok(images[0].src.startsWith("blob:"));
+	assert.equal(images[1].src, "https://example.test/ok.png");
+	await frame.dispatch(images[0], "load");
+	assert.deepEqual(
+		[...body.querySelectorAll("p")].map((p) => p.textContent),
+		[" end", " after"],
+	);
+});
+
 test("reply images read only local image paths, decode once and fall back on refusal or bad bytes", async () => {
 	const reads = [];
 	frame.window.api = {

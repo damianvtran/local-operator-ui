@@ -116,6 +116,40 @@ test("an unfinished link paints its label, an unfinished image nothing", () => {
 	assert.equal(closed("a [b] c"), "a [b] c");
 });
 
+test("streaming holds the image through inner parentheses without withdrawing its neighbour", () => {
+	const escaped = "see \\![literal](/tmp/My Shots";
+	assert.equal(closed(escaped), escaped);
+	const left = "see ![first](/tmp/first shot.png)";
+	for (const image of [
+		"![next](/tmp/My Shots (day (1))/Detail (2).png)",
+		'![next](</tmp/Shot (2.png> "Caption ) here")',
+	]) {
+		for (let i = 2; i < image.length; i++) {
+			assert.equal(closed(left + image.slice(0, i)), left);
+		}
+		assert.equal(closed(`${left}${image} after`), `${left}${image} after`);
+	}
+});
+
+test("completed images and inline examples never withdraw the following prose", () => {
+	for (const text of [
+		"Before ![photo](/tmp/ok.png (Class of '26)) after.",
+		"Before ![shot]( </tmp/a (b.png> ) after.",
+		'Try ![shot](  </tmp/a (b.png> "See (here" ) after.',
+		"Try `![preview](/tmp/Day (2)` then close it.",
+		"Try `something\n![preview](/tmp/Day (2)` then close it.",
+		"Try ``a ` ![preview](/tmp/Day (2)`` then close it.",
+		"Try `![preview](/tmp/Day (2)` then `.png)`.",
+		"![`x](/tmp/My File.png)`](/tmp/ok.png) end",
+	]) {
+		assert.equal(closed(text), text);
+	}
+	assert.equal(closed("`code` ![photo](/tmp/Day (2)"), "`code` ");
+	assert.equal(closed("`earlier\n\n![photo](/tmp/Day (2)"), "`earlier\n\n");
+	const example = "Try `![x](/tmp/Day (2)` then read ";
+	assert.equal(closed(`${example}[docs](https://exa`), `${example}docs`);
+});
+
 test("only the last inline unit closes: earlier paragraphs, items and table rows stay as written", () => {
 	assert.equal(closed("a **b\n\nc `d"), "a **b\n\nc `d`");
 	assert.equal(closed("- a **b\n- c"), "- a **b\n- c");
