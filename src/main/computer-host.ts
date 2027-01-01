@@ -2522,13 +2522,13 @@ function liveTrace(
 		record,
 		status: (stage: "speech" | "verifying", episode?: number | null) =>
 			record(stage, utterance(episode)),
-		// Don't attribute a separate pre-gate verdict to the numbered check
-		// still in flight or split that check across two attempt IDs.
-		passiveFilter: (episode?: number | null) =>
+		// Don't attribute an unrelated filter to the numbered check still in
+		// flight or split that check across two attempt IDs.
+		passiveFilter: (reason: LiveFilteredReason, episode?: number | null) =>
 			record(
 				"filtered",
 				{ attempt: ++seq, since: performance.now(), episode: counter(episode) },
-				"filtered_bystander",
+				reason,
 			),
 		finish: (
 			stage: "filtered" | "refused" | "admitted",
@@ -7159,16 +7159,15 @@ export class ComputerHostManager {
 					if (filterReason === "filtered_bystander")
 						this.voiceLockStats.filteredCount += 1;
 					else this.voiceLockStats.insufficientAudioCount += 1;
-					// A pre-gate or older bystander verdict still scrubs retained PCM
-					// in the bridge. It cannot settle a different numbered check or
-					// release that check's hold on a running turn.
+					// Both filters scrub retained PCM in the bridge. Only a matching
+					// verdict can settle a numbered check or release its hold; a short
+					// command may still be awaiting its own fallback admission.
 					if (
-						filterReason === "filtered_bystander" &&
 						checking &&
 						checkingEpisode !== null &&
 						ev.episode_id !== checkingEpisode
 					) {
-						trace.passiveFilter(ev.episode_id);
+						trace.passiveFilter(filterReason, ev.episode_id);
 						return;
 					}
 					trace.finish("filtered", ev.episode_id, undefined, filterReason);

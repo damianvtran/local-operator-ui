@@ -42,7 +42,7 @@ struct LastMileDispatchTests {
 
     // Synthetic, never-presented window. The two rows differ only at the far end
     // of their label; one uniform pixel under the hotspot cannot distinguish them.
-    private func window(changed: Bool, unrelated: Bool, hover: Bool = false,
+    private func window(label: String = "Row 123", unrelated: Bool, hover: Bool = false,
                         selected: Bool = false, shifted: Bool = false) throws -> CGImage {
         let ctx = try #require(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -52,13 +52,44 @@ struct LastMileDispatchTests {
             kCTFontAttributeName: CTFontCreateWithName("Helvetica" as CFString, 14, nil),
             kCTForegroundColorAttributeName: CGColor(gray: selected ? 1 : 0, alpha: 1),
         ]
-        let text = try #require(CFAttributedStringCreate(nil, (changed ? "Row 129" : "Row 123") as CFString,
+        let text = try #require(CFAttributedStringCreate(nil, label as CFString,
                                                        attributes as CFDictionary))
         ctx.textPosition = CGPoint(x: 20, y: shifted ? 65 : 70)
         CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
         ctx.setFillColor(gray: 0, alpha: 1)
-        if unrelated { ctx.fill(CGRect(x: 20, y: 10, width: 58, height: 10)) }
+        if unrelated {
+            ctx.fill(CGRect(x: 20, y: 10, width: 58, height: 10))
+            ctx.fill(CGRect(x: 120, y: 70, width: 30, height: 10)) // Independent same-row control.
+        }
         return try #require(ctx.makeImage())
+    }
+
+    @Test("OCR on a display never pins the policy target; window captures without OCR need no provider read")
+    func otherCaptureModes() async throws {
+        let capture = ScreenCaptureEngine(policy: PolicyEngine(), focusEpoch: FocusEpochTracker())
+        let target = Target(appId: "com.example.rows", windowId: "42")
+        let bounds = Rect(x: 100, y: 50, width: 200, height: 100)
+        let geometry = try FrameGeometry(native: FrameSize(width: 400, height: 200),
+            modelVisible: FrameSize(width: 200, height: 100), captureBounds: bounds)
+        let image = try window(unrelated: false)
+        for mode in [ObserveMode.screenshot, .ocr, .windowScreenshot] {
+            let display = mode != .windowScreenshot
+            let id = mode.rawValue
+            let params = ObserveParams(target: target, mode: mode, displayId: display ? "display-1" : nil,
+                                       includeOcr: mode == .screenshot)
+            capture.cacheFrame(RecordedFrameMetadata(observationId: id, frameId: "f", target: display ? nil : target,
+                geometry: geometry, captureBounds: bounds, capturedAt: 1))
+            let captured = ScreenCaptureEngine.CaptureOutput(frame: CapturedFrame(frameId: "f", geometry: geometry),
+                windowTitle: nil, windowBounds: bounds, cgImage: image,
+                window: display ? nil : CursorWindow(pid: .max, id: "42", bounds: bounds.cgRect))
+            let result = try await capture.observationOCR(observationId: id, params: params, captured: captured) { _, _ in
+                #expect(display)
+                return VisionOCREngine.OCRResult(blocks: [], latencyMs: 1)
+            }
+            #expect((result != nil) == display)
+            let frame = try #require(capture.lookupFrame(observationId: id, frameId: "f"))
+            #expect(frame.clickEvidence == nil)
+        }
     }
 
     @Test("A moved window or changed row must stop before any mouse event, even if AX still accepts the point",
@@ -77,16 +108,33 @@ struct LastMileDispatchTests {
             modelVisible: FrameSize(width: 200, height: 100), captureBounds: bounds)
         capture.cacheFrame(RecordedFrameMetadata(observationId: "obs", frameId: "f", target: target,
             geometry: geometry, captureBounds: bounds, capturedAt: 1))
-        let original = try window(changed: false, unrelated: false)
+        let original = try window(unrelated: false)
         let label = OCRGeometry.makeBlock(text: "Row 123", confidence: 1,
-            visionBoundingBox: CGRect(x: 0.1, y: 0.67, width: 0.3, height: 0.16), geometry: geometry)
+            visionBoundingBox: CGRect(x: 0.1, y: 0.67, width: 0.275, height: 0.16), geometry: geometry)
         let owner = CursorWindow(pid: .max, id: "42", bounds: bounds.cgRect)
-        capture.bindWindowOCR(observationId: "obs", frameId: "f", window: owner, image: original, blocks: [label])
-        enum Case: CaseIterable { case moved, replaced, shifted, otherWindow, hover, selected, outsideLabel, takeover }
+        // Exercise both production publication modes. Images are generated in
+        // memory; Vision and the later SCK sample are the only injected reads.
+        let params = ObserveParams(target: target, mode: appOnly ? .ocr : .windowScreenshot, includeOcr: !appOnly)
+        let captured = ScreenCaptureEngine.CaptureOutput(
+            frame: CapturedFrame(frameId: "f", dataB64: appOnly ? nil : "fixture", geometry: geometry),
+            windowTitle: nil, windowBounds: bounds, cgImage: original, window: owner)
+        let ocr = try await capture.observationOCR(observationId: "obs", params: params, captured: captured) { _, _ in
+            VisionOCREngine.OCRResult(blocks: [label], latencyMs: 1)
+        }
+        #expect(ocr?.blocks == [label])
+        enum Case: CaseIterable {
+            case moved, replaced, extended, extraWord, shifted, otherWindow, hover, selected, outsideLabel, takeover
+        }
         for scenario in Case.allCases {
-            let rejected = [.moved, .replaced, .shifted, .otherWindow, .takeover].contains(scenario)
+            let rejected = ![.hover, .selected, .outsideLabel].contains(scenario)
             let events = OSAllocatedUnfairLock(initialState: [CGEventType]())
-            let live = try window(changed: scenario == .replaced, unrelated: true, hover: true,
+            let liveText = switch scenario {
+            case .replaced: "Row 129"
+            case .extended: "Row 123-support"
+            case .extraWord: "Row 123 team"
+            default: "Row 123"
+            }
+            let live = try window(label: liveText, unrelated: true, hover: true,
                                   selected: scenario == .selected, shifted: scenario == .shifted)
             let liveBounds = scenario == .moved ? Rect(x: 100, y: 70, width: 200, height: 100) : bounds
             let engine = InputEngine(policy: policy, leaseManager: manager,

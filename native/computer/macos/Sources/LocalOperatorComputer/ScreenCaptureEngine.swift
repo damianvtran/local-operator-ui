@@ -47,7 +47,13 @@ package struct WindowClickEvidence: Sendable {
 
         init(block: OCRTextBlock, image: CGImage) {
             desktop = block.desktopBounds?.cgRect ?? .null
-            pixels = block.bounds
+            // Keep the hit region exact. Sample a glyph-height of context at
+            // either end of this line too: OCR's old ink box alone cannot see
+            // a new prefix/suffix, including one separated by a word space.
+            let line = block.bounds.cgRect
+            let left = max(0, line.minX - line.height)
+            let right = min(CGFloat(image.width), line.maxX + line.height)
+            pixels = Rect(x: left, y: line.minY, width: right - left, height: line.height)
             mask = Self.shape(image, pixels)
         }
 
@@ -481,6 +487,36 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     func sampleClickWindow(target: Target, evidence: WindowClickEvidence) async throws -> CGImage {
         try await captureImage(target: target, windowScoped: true, crop: evidence.geometry.cropRect,
                                matching: evidence).0
+    }
+
+    /// Both `ocr` and `window_screenshot` with OCR publish clickable frames.
+    /// Bind the provider result to the actual capture, not the requested app:
+    /// a display capture may carry that same app as a policy target.
+    func observationOCR(
+        observationId: String, params: ObserveParams, captured: CaptureOutput,
+        recognize: (CGImage, FrameGeometry) async throws -> VisionOCREngine.OCRResult = { image, geometry in
+            try await VisionOCREngine.recognizeText(cgImage: image, geometry: geometry)
+        }
+    ) async throws -> VisionOCREngine.OCRResult? {
+        guard params.mode == .ocr || params.includeOcr == true else { return nil }
+        guard let image = captured.cgImage else {
+            throw ComputerAPIError(httpStatus: 500, code: "ocr_failed",
+                                   message: "Captured frame image was unavailable for Vision OCR.", retryable: true)
+        }
+        let result: VisionOCREngine.OCRResult
+        do {
+            result = try await recognize(image, captured.frame.geometry)
+        } catch {
+            throw ComputerAPIError(httpStatus: 500, code: "ocr_failed",
+                                   message: "Vision OCR recognition failed: \(error.localizedDescription)", retryable: true)
+        }
+        if let window = captured.window {
+            bindWindowOCR(observationId: observationId, frameId: captured.frame.frameId,
+                          window: window, image: image, blocks: result.blocks)
+        } else if lookupFrame(observationId: observationId, frameId: captured.frame.frameId)?.target != nil {
+            throw WindowClickEvidence.stale()
+        }
+        return result
     }
 
     func bindWindowOCR(observationId: String, frameId: String, window: CursorWindow,

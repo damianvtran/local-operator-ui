@@ -8011,6 +8011,11 @@ test("Live feedback: voice_flow filtered stage records exact reason for filtered
 		const stats = h.manager.getVoiceLockStats();
 		assert.equal(stats.filteredCount, 1);
 		assert.equal(stats.insufficientAudioCount, 1);
+		// A matching short-audio verdict really does settle its own verification.
+		await h.manager.liveCueChain;
+		assert.equal(h.manager.getVoiceLockLiveState().cue, "listening");
+		assert.equal(h.manager.turnDispatcher.isBargeInPending(binding), false);
+		assert.deepEqual(h.cues().slice(-2), ["verifying", "listening"]);
 	});
 });
 
@@ -21574,7 +21579,7 @@ test("Live voice: filtered_bystander after a visible verifying cue posts the ref
 	});
 });
 
-test("Live voice: an unowned bystander verdict cannot end a numbered check or release its hold", async () => {
+test("Live voice: unowned filters cannot end a numbered check or release its hold", async () => {
 	await withRoutedMic(async (h) => {
 		const binding = "synthetic-numbered-check";
 		const conn = await h.startLive(binding);
@@ -21584,17 +21589,27 @@ test("Live voice: an unowned bystander verdict cannot end a numbered check or re
 		conn.sendJson({
 			type: "status",
 			state: "filtered_bystander",
+			episode_id: 5,
+		});
+		conn.sendJson({ type: "status", state: "insufficient_audio" });
+		conn.sendJson({
+			type: "status",
+			state: "insufficient_audio",
 			episode_id: 6,
 		});
-		await waitUntil(() => h.manager.getVoiceLockStats().filteredCount === 2);
+		await waitUntil(
+			() => h.manager.getVoiceLockStats().insufficientAudioCount === 2,
+		);
+		assert.equal(h.manager.getVoiceLockStats().filteredCount, 2);
 		await h.manager.liveCueChain;
 		assert.equal(h.manager.getVoiceLockLiveState().cue, "verifying");
 		assert.equal(h.manager.turnDispatcher.isBargeInPending(binding), true);
 		assert.deepEqual(h.cues(), ["speech_detected", "verifying"]);
+		// The active episode's short-audio fallback can still resolve normally.
 		conn.sendJson({
 			type: "transcript.admitted",
 			episode_id: 7,
-			segment_seq: 1,
+			segment_seq: 1_000_001,
 			text: "Synthetic prompt",
 			admission: { assistant_reply: "Synthetic reply" },
 		});
@@ -21610,8 +21625,13 @@ test("Live voice: an unowned bystander verdict cannot end a numbered check or re
 		assert.deepEqual(
 			rows
 				.filter((row) => row.stage === "filtered")
-				.map((row) => row.episode_id),
-			[undefined, 6],
+				.map((row) => [row.episode_id, row.reason]),
+			[
+				[undefined, "filtered_bystander"],
+				[5, "filtered_bystander"],
+				[undefined, "insufficient_audio"],
+				[6, "insufficient_audio"],
+			],
 		);
 		const numbered = rows.filter((row) => row.episode_id === 7);
 		assert.deepEqual(numbered.map((row) => row.stage).slice(0, 3), [
@@ -21823,10 +21843,19 @@ test("Live voice: filtered_bystander during a running turn still relays listenin
 			"held while interrupting speech is evaluated",
 		);
 
-		// An anonymous pre-gate filter is not the verdict for the numbered
-		// interruption. It cannot release the held output or end verification.
+		// Neither anonymous nor older filters own the numbered interruption.
+		// They cannot release held output or end verification.
 		conn.sendJson({ type: "status", state: "filtered_bystander" });
-		await waitUntil(() => h.manager.getVoiceLockStats().filteredCount === 1);
+		conn.sendJson({ type: "status", state: "insufficient_audio" });
+		conn.sendJson({
+			type: "status",
+			state: "insufficient_audio",
+			episode_id: 60,
+		});
+		await waitUntil(
+			() => h.manager.getVoiceLockStats().insufficientAudioCount === 2,
+		);
+		assert.equal(h.manager.getVoiceLockStats().filteredCount, 1);
 		await h.manager.liveCueChain;
 		assert.equal(h.manager.turnDispatcher.isBargeInPending(binding), true);
 		assert.deepEqual(h.cues(), ["working", "speech_detected", "verifying"]);
@@ -23200,6 +23229,11 @@ test("Live voice bridge window: every verdict scrubs the utterance, so a later 4
 			"anonymous bystander during numbered speech",
 			(live) =>
 				live.daemonSend({ type: "status", state: "filtered_bystander" }),
+		],
+		[
+			"anonymous short audio during numbered speech",
+			(live) =>
+				live.daemonSend({ type: "status", state: "insufficient_audio" }),
 		],
 		[
 			"status listening",
