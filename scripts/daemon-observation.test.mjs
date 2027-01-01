@@ -76,6 +76,7 @@ import { pythonChildEnv } from "./python-child-env.mjs";
  * means to give it (measured: three cases in this tree failed exactly so).
  */
 const RE_ANSWERED_A_REQUEST = /answered a request/;
+const RE_REFUSING_SUCCESSOR_SIGNAL = /refusing to signal its pid/;
 const RE_PROBE_EVIDENCE = /(no answer to probe|probe \d+ of \d+)/;
 /*
  * The sentence an UNIDENTIFIED occupant gets. The old form named the daemon it
@@ -276,6 +277,16 @@ async function waitFor(check, describe) {
 		if (Date.now() > deadline)
 			throw new Error(`timed out waiting for ${describe}`);
 		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+}
+
+/** Whether `pid` is still in the process table (signal 0, ESRCH = gone). */
+function processAlive(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error.code !== "ESRCH";
 	}
 }
 
@@ -2229,9 +2240,14 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 
 const port = Number(process.env.FIXTURE_PORT);
 const runDir = join(process.env.FIXTURE_CONFIG_ROOT, "run", "serve");
+const role = process.env.FIXTURE_ROLE || "predecessor";
+const handoffFrom = process.env.FIXTURE_HANDOFF_FROM
+	? Number(process.env.FIXTURE_HANDOFF_FROM)
+	: null;
 /*
  * The bearer this app spawned the daemon with. A reload preserves the
  * environment, so it stays the accepted one across it - which is the point: the
@@ -2243,6 +2259,7 @@ const version = process.env.FIXTURE_VERSION || "0.61.1";
 let instanceId = process.env.FIXTURE_INSTANCE || "instance-before-reload";
 let startedAt = Date.now() / 1000;
 let healthCount = 0;
+let healthPid = process.pid;
 /*
  * Withheld identity, set by the /fixture/not-a-daemon route. The app reads a
  * /health answer with no instance_id as "not-a-daemon", which is one of the
@@ -2252,35 +2269,36 @@ let healthCount = 0;
 let identityWithheld = false;
 mkdirSync(runDir, { recursive: true });
 
-const publish = () =>
-	writeFileSync(
-		join(runDir, process.pid + ".json"),
-		JSON.stringify({
-			pid: process.pid,
-			host: "127.0.0.1",
-			port,
-			instance_id: instanceId,
-			version,
-			source_ref: "",
-			prefix: "/tmp/owned-fixture-prefix",
-			install_kind: "uv-tool",
-			desktop: true,
-			claim_key: "",
-			reloadable: true,
-			started_at: startedAt,
-			heartbeat_at: Date.now() / 1000,
-		}),
-		{ mode: 0o600 },
-	);
-publish();
-setInterval(publish, 2000);
+const publish = () => {
+	const record = {
+		pid: process.pid,
+		host: "127.0.0.1",
+		port,
+		instance_id: instanceId,
+		version,
+		source_ref: "",
+		prefix: "/tmp/owned-fixture-prefix",
+		install_kind: "uv-tool",
+		desktop: true,
+		claim_key: "",
+		reloadable: true,
+		started_at: startedAt,
+		heartbeat_at: Date.now() / 1000,
+	};
+	// A ready-successor record (local-operator #6250); an old daemon's record
+	// has no such field at all, which the unsigned handoff route reproduces.
+	if (handoffFrom !== null) record.handoff_from_pid = handoffFrom;
+	writeFileSync(join(runDir, process.pid + ".json"), JSON.stringify(record), {
+		mode: 0o600,
+	});
+};
 
 const json = (res, status, body) => {
 	res.writeHead(status, { "Content-Type": "application/json" });
 	res.end(JSON.stringify(body));
 };
 
-createServer((req, res) => {
+const server = createServer((req, res) => {
 	const path = (req.url || "").split("?")[0];
 	if (path === "/health") {
 		healthCount += 1;
@@ -2292,7 +2310,7 @@ createServer((req, res) => {
 				: {
 						version,
 						instance_id: instanceId,
-						pid: process.pid,
+						pid: healthPid,
 						prefix: "/tmp/owned-fixture-prefix",
 						install_kind: "uv-tool",
 					},
@@ -2314,6 +2332,53 @@ createServer((req, res) => {
 	if (path === "/fixture/not-a-daemon") {
 		identityWithheld = true;
 		json(res, 200, { withheld: true });
+		return;
+	}
+	if (path === "/fixture/handoff" || path === "/fixture/handoff-unsigned") {
+		/*
+		 * READY-SUCCESSOR HANDOFF (local-operator #6219/#6250): warm a successor on
+		 * the same port and environment, let it publish its own record (with
+		 * handoff_from_pid only on the signed route), then retire this process
+		 * with exit code 0 as the daemon's incumbent does after ACK.
+		 *
+		 * '?successor-delay=<ms>' delays the successor's boot (its record + /health)
+		 * so a test can act inside the bounded re-anchor window; '?drain=<ms>'
+		 * makes the retiring predecessor ignore SIGTERM and exit 0 after that long,
+		 * modelling the drain already-accepted requests get after the successor
+		 * ACK'd the listener.
+		 */
+		const params = new URL(req.url || "/", "http://fixture").searchParams;
+		const successorDelay = Number(params.get("successor-delay") || 0);
+		const drainMs = Number(params.get("drain") || 0);
+		const successorEnv = {
+			...process.env,
+			FIXTURE_ROLE: "successor",
+			FIXTURE_INSTANCE: "instance-after-handoff",
+			FIXTURE_BOOT_DELAY_MS: String(successorDelay),
+		};
+		if (path === "/fixture/handoff") {
+			successorEnv.FIXTURE_HANDOFF_FROM = String(process.pid);
+		} else {
+			delete successorEnv.FIXTURE_HANDOFF_FROM;
+		}
+		const child = spawn(process.execPath, [process.argv[1]], {
+			env: successorEnv,
+			detached: true,
+			stdio: "ignore",
+		});
+		child.unref();
+		json(res, 200, { pid: process.pid, successorPid: child.pid });
+		if (drainMs > 0) process.on("SIGTERM", () => {});
+		setTimeout(() => {
+			server.close();
+			process.exit(0);
+		}, drainMs > 0 ? drainMs : 50);
+		return;
+	}
+	if (path === "/fixture/wrong-pid") {
+		/* /health answers as a DIFFERENT pid: no longer the process this app owns. */
+		healthPid = process.pid + 1;
+		json(res, 200, { pid: healthPid });
 		return;
 	}
 	if (path === "/fixture/reload") {
@@ -2344,7 +2409,36 @@ createServer((req, res) => {
 		return;
 	}
 	json(res, 404, { detail: "Not Found" });
-}).listen(port, "127.0.0.1");
+});
+/*
+ * A successor binds the SAME port after the predecessor closes its listener, so
+ * a rebind can race the predecessor's exit by a few milliseconds: retry
+ * EADDRINUSE instead of dying. (A predecessor's own bind error still throws.)
+ */
+server.on("error", (error) => {
+	if (error.code === "EADDRINUSE") {
+		setTimeout(() => server.listen(port, "127.0.0.1"), 25);
+		return;
+	}
+	throw error;
+});
+/*
+ * A delayed successor (FIXTURE_BOOT_DELAY_MS) publishes its record and binds
+ * only after the delay, which is the slow-proof window a test can act inside.
+ */
+const bootDelayMs = Number(process.env.FIXTURE_BOOT_DELAY_MS || 0);
+const boot = () => {
+	publish();
+	setInterval(publish, 2000);
+	server.listen(port, "127.0.0.1");
+};
+if (bootDelayMs > 0) setTimeout(boot, bootDelayMs);
+else boot();
+/*
+ * A successor outlives the predecessor by design: bound its life so a failed
+ * case can never leak it past the suite.
+ */
+if (role === "successor") setTimeout(() => process.exit(0), 30000);
 `;
 
 /**
@@ -2510,6 +2604,33 @@ async function ownedDaemonScene({
 	globalThis.__ownedFixtureRoot = root;
 	globalThis.__ownedFixtureScript = join(root, "owned-daemon-fixture.mjs");
 	writeFileSync(globalThis.__ownedFixtureScript, OWNED_DAEMON_FIXTURE);
+	/*
+	 * The selected backend reports 0.136.30 - the first release whose serve
+	 * record publishes `handoff_from_pid`. Without a readable version the spawn
+	 * gate is fail-closed and the desktop-owned path never opts into the
+	 * PID-changing handoff at all (`supportsReadySuccessorHandoff`).
+	 */
+	const venvRoot =
+		process.platform === "darwin"
+			? join(
+					HOME,
+					"Library",
+					"Application Support",
+					"Local Operator",
+					"managed-python",
+					"dev",
+					"no-environment-selected",
+				)
+			: process.platform === "win32"
+				? join(HOME, "userData", "local-operator-venv-dev")
+				: join(HOME, ".config", "local-operator", "local-operator-venv-dev");
+	for (const sitePackages of [
+		join(venvRoot, "lib", "python3.14", "site-packages"),
+		join(venvRoot, "Lib", "site-packages"),
+	])
+		mkdirSync(join(sitePackages, "local_operator-0.136.30.dist-info"), {
+			recursive: true,
+		});
 
 	const address = `http://127.0.0.1:${await freePort()}`;
 	globalThis.__testConfiguredUrl = address;
@@ -2555,6 +2676,27 @@ async function ownedDaemonScene({
 			const response = await fetch(`${address}/fixture/reload`);
 			const body = await response.json();
 			return body.instanceId;
+		},
+		/**
+		 * Hand the listener to a ready successor on the same port and exit 0.
+		 * `signed` publishes `handoff_from_pid` on the successor's record; unsigned
+		 * is an old daemon's record that cannot prove who it descends from.
+		 */
+		async handoff(signed = true, options = {}) {
+			const query = new URLSearchParams();
+			if (options.successorDelay)
+				query.set("successor-delay", String(options.successorDelay));
+			if (options.drain) query.set("drain", String(options.drain));
+			const suffix = query.toString() ? `?${query}` : "";
+			const response = await fetch(
+				`${address}/fixture/handoff${signed ? "" : "-unsigned"}${suffix}`,
+			);
+			return response.json();
+		},
+		/** Make the live fixture answer /health under a different pid. */
+		async answerWithWrongPid() {
+			const response = await fetch(`${address}/fixture/wrong-pid`);
+			return response.json();
 		},
 		/**
 		 * Make the SAME live process answer `/health` without an identity, which the
@@ -2917,6 +3059,381 @@ test("the residue: an owned child that answers as a non-daemon still reaches the
 		);
 	} finally {
 		await scene.dispose();
+	}
+});
+
+test("an owned clean exit with a proven handoff_from_pid successor re-anchors without detaching (local-operator #6250)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const pushes = [];
+		manager.onStatusChange((snapshot) => pushes.push(snapshot));
+		const before = manager.getStatusSnapshot();
+		assert.equal(before.state, "attached");
+		assert.equal(before.owned, true);
+		const predecessorPid = manager.getOwnedPid();
+		assert.equal(before.pid, predecessorPid);
+
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		assert.notEqual(successorPid, predecessorPid);
+
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"the owned generation to re-anchor onto the successor pid",
+		);
+		const after = manager.getStatusSnapshot();
+		assert.equal(after.state, "attached");
+		assert.equal(
+			after.owned,
+			true,
+			"the successor continues the owned generation",
+		);
+		assert.equal(after.pid, successorPid);
+		assert.equal(after.instanceId, "instance-after-handoff");
+		assert.equal(manager.holdsServingGeneration(), true);
+		assert.equal(manager.servingInstall().owned.owned, true);
+
+		await tickArmedProbe(scene);
+		const ticked = manager.getStatusSnapshot();
+		assert.equal(ticked.state, "attached");
+		assert.equal(ticked.pid, successorPid);
+		assert.equal(ticked.owned, true);
+		assert.equal(ticked.pairing.available, true);
+		assert.equal(
+			pushes.filter((snapshot) => snapshot.pairing.cause === "successor")
+				.length,
+			0,
+			"no successor pairing banner may be published for a proven handoff",
+		);
+		assert.equal(
+			pushes.filter(
+				(snapshot) =>
+					snapshot.state === "detached" || snapshot.state === "degraded",
+			).length,
+			0,
+			"the connection never left attached across the handoff",
+		);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("an owned clean exit whose successor record does not name it falls through to today's retirement (fail-closed)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(false);
+		successorPid = handed.successorPid;
+		/*
+		 * The re-anchor probe is bounded (2 s) and then falls through to the
+		 * pre-existing retirement: ownership is dropped even though a daemon now
+		 * answers on the address, because its record cannot prove it descends
+		 * from the child this app spawned.
+		 */
+		await waitFor(
+			() => !manager.holdsServingGeneration() && manager.getOwnedPid() === null,
+			"the unsigned handoff to be refused and the owned generation retired",
+		);
+		assert.equal(manager.servingInstall().owned.owned, false);
+		assert.equal(manager.getOwnedPid(), null);
+		// The successor is alive and serving the same address: no proof, no re-anchor.
+		const answer = await fetch(`${scene.address}/health`);
+		assert.equal(answer.status, 200);
+		const payload = await answer.json();
+		assert.equal(payload.result.pid, successorPid);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("stopping an owned successor refuses when /health no longer proves the re-anchored identity", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"the owned generation to re-anchor onto the successor pid",
+		);
+		// /health now answers under a DIFFERENT pid: it is no longer the process
+		// this app re-anchored onto (unlike an in-place reload, same pid + new id).
+		await scene.answerWithWrongPid();
+		await assert.rejects(
+			() => manager.stop(true),
+			RE_REFUSING_SUCCESSOR_SIGNAL,
+			"a pid that no longer answers as the re-anchored successor must not be signalled",
+		);
+		assert.equal(
+			manager.holdsServingGeneration(),
+			true,
+			"fail-closed: the generation is retained when its identity cannot be re-proved",
+		);
+		assert.equal(
+			processAlive(successorPid),
+			true,
+			"the successor process was not killed",
+		);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("a successor that reloads in place stays stoppable: stop(true) resolves and its pid dies (MAJOR-1)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"the owned generation to re-anchor onto the successor pid",
+		);
+		const newInstance = await scene.reloadInPlace();
+		assert.notEqual(newInstance, "instance-after-handoff");
+		// Same pid, new instance id: an in-place reload of the process this app
+		// re-anchored onto. stop(true) must adopt the minted id and end it.
+		await manager.stop(true);
+		await waitFor(
+			() => !processAlive(successorPid),
+			"the reloaded successor pid to be gone after stop(true)",
+		);
+		assert.equal(manager.holdsServingGeneration(), false);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("a probe re-anchor refreshes the owned successor identity for emergencyStopOwned (MAJOR-1)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"the owned generation to re-anchor onto the successor pid",
+		);
+		const newInstance = await scene.reloadInPlace();
+		assert.notEqual(newInstance, "instance-after-handoff");
+		// The probe tick re-anchors the in-place reload (same pid, new identity):
+		// the owned generation must adopt that identity, or emergencyStopOwned's
+		// record check (instance_id) would refuse the synchronous kill.
+		await tickArmedProbe(scene);
+		assert.equal(manager.getStatusSnapshot().instanceId, newInstance);
+		assert.equal(manager.getStatusSnapshot().owned, true);
+		manager.emergencyStopOwned();
+		await waitFor(
+			() => !processAlive(successorPid),
+			"the reloaded successor pid to die from emergencyStopOwned",
+		);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("a quit inside the re-anchor window adopts the proven successor so stop ends it, never orphans it (MAJOR-2a)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		// The successor boots late, so the bounded re-anchor is still in flight
+		// when the quit lands.
+		const handed = await scene.handoff(true, { successorDelay: 400 });
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.reanchorAttempt !== null,
+			"the bounded re-anchor to be in flight",
+		);
+		await manager.stop(false);
+		await waitFor(
+			() => !processAlive(successorPid),
+			"the proven successor to be stopped by the quit",
+		);
+		assert.equal(manager.holdsServingGeneration(), false);
+		assert.equal(manager.isOwnedCleanupComplete(), true);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("a requested stop landing while the predecessor drains after handoff still ends the successor (MAJOR-2b)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		// The predecessor ignores SIGTERM and exits 0 after its drain, as a
+		// ready-successor incumbent does after ACK; stop(true) lands inside it.
+		const handed = await scene.handoff(true, { drain: 400 });
+		successorPid = handed.successorPid;
+		await manager.stop(true);
+		await waitFor(
+			() => !processAlive(successorPid),
+			"the successor to be stopped by the requested stop",
+		);
+		assert.equal(manager.holdsServingGeneration(), false);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
+	}
+});
+
+test("the owned-successor proof rejects every record and /health mismatch (MINOR-4)", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	const recordPath = join(scene.root, "run", "serve", "crafted-successor.json");
+	try {
+		const live = await scene.state();
+		const predecessorPid = 424242;
+		const writeRecord = (overrides) =>
+			writeFileSync(
+				recordPath,
+				JSON.stringify({
+					pid: live.pid,
+					host: "127.0.0.1",
+					port: manager.getPort(),
+					instance_id: live.instanceId,
+					version: "0.136.30",
+					source_ref: "",
+					prefix: "/tmp/owned-fixture-prefix",
+					install_kind: "uv-tool",
+					desktop: true,
+					claim_key: "",
+					started_at: Date.now() / 1000,
+					heartbeat_at: Date.now() / 1000,
+					handoff_from_pid: predecessorPid,
+					...overrides,
+				}),
+				{ mode: 0o600 },
+			);
+		// Positive control: the crafted record names the live fixture daemon.
+		writeRecord({});
+		const proved = await manager.proveHandedOffSuccessor(predecessorPid);
+		assert.ok(
+			proved,
+			"the positive control must prove the live fixture daemon",
+		);
+		assert.equal(proved.pid, live.pid);
+		assert.equal(proved.instanceId, live.instanceId);
+
+		writeRecord({ port: manager.getPort() + 1 });
+		assert.equal(
+			await manager.proveHandedOffSuccessor(predecessorPid),
+			null,
+			"a record on another port is not this app's listener",
+		);
+
+		writeRecord({ desktop: false });
+		assert.equal(
+			await manager.proveHandedOffSuccessor(predecessorPid),
+			null,
+			"a record whose plane is not desktop-governed is not this app's daemon",
+		);
+
+		const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+		writeRecord({ pid: deadPid });
+		assert.equal(
+			await manager.proveHandedOffSuccessor(predecessorPid),
+			null,
+			"a dead pid is not a successor",
+		);
+
+		writeRecord({ instance_id: "instance-not-answering" });
+		assert.equal(
+			await manager.proveHandedOffSuccessor(predecessorPid),
+			null,
+			"/health must answer under the record's own instance id",
+		);
+
+		writeRecord({ pid: process.pid });
+		assert.equal(
+			await manager.proveHandedOffSuccessor(predecessorPid),
+			null,
+			"/health must answer with the record's pid",
+		);
+	} finally {
+		rmSync(recordPath, { force: true });
+		await scene.dispose();
+	}
+});
+
+test("no discovery and no second spawn run over a live re-anchored successor", async () => {
+	const scene = await ownedDaemonScene();
+	const { manager } = scene;
+	let successorPid = null;
+	try {
+		const handed = await scene.handoff(true);
+		successorPid = handed.successorPid;
+		await waitFor(
+			() => manager.getOwnedPid() === successorPid,
+			"the owned generation to re-anchor onto the successor pid",
+		);
+		// Make the successor answer /health without an identity, which is the shape
+		// that pushes the connection through degraded/detached and into recovery.
+		await scene.answerAsNonDaemon();
+		const loop = scene.intervals.find(
+			(entry) => entry.ms === PROBE_INTERVAL_MS,
+		);
+		assert.ok(loop, "startOwned() must have armed the probe loop");
+		for (let tick = 0; tick < 6; tick++) await driveTick(loop);
+		// Whatever the probe says, the owned generation is alive: no discovery and
+		// no replacement may run over a successor this app owns.
+		assert.equal(manager.holdsServingGeneration(), true);
+		assert.equal(manager.holdsOwnedGeneration(), true);
+		assert.equal(manager.getOwnedPid(), successorPid);
+		assert.equal(manager.servingInstall().owned.owned, true);
+		assert.equal(
+			(await scene.state()).pid,
+			successorPid,
+			"no replacement process may be spawned over the live successor",
+		);
+	} finally {
+		await scene.dispose();
+		if (successorPid) {
+			try {
+				process.kill(successorPid, "SIGKILL");
+			} catch {}
+		}
 	}
 });
 

@@ -257,14 +257,26 @@ export const SERVER_UPDATING_CAP_MS = 120_000;
 export type ProbeObservation =
 	| { kind: "identified" }
 	/**
-	 * The SAME process answered, wearing a new identity: it reloaded in place.
+	 * The daemon answering is this app's own process, wearing a new identity: a
+	 * reload that did NOT contradict the attachment.
 	 *
-	 * A daemon that moves itself onto a newer build does it with `os.execve`
-	 * (`local_operator/server/reload.py`), which keeps the pid, the listener fd,
-	 * the working directory and the environment, and re-runs the ASGI lifespan -
-	 * where `instance_id` is MINTED AGAIN (`server/app.py`), and the serve record
-	 * is republished under the new one. So the app sees an answer that names a
-	 * different `instance_id` from a process that never went away.
+	 * TWO producers, one observation:
+	 *
+	 *  - IN-PLACE RELOAD: the SAME process answered with a new `instance_id`.
+	 *    A daemon that moves itself onto a newer build does it with `os.execve`
+	 *    (`local_operator/server/reload.py`), which keeps the pid, the listener fd,
+	 *    the working directory and the environment, and re-runs the ASGI lifespan -
+	 *    where `instance_id` is MINTED AGAIN (`server/app.py`), and the serve record
+	 *    is republished under the new one. So the app sees an answer that names a
+	 *    different `instance_id` from a process that never went away.
+	 *  - READY-SUCCESSOR HANDOFF: the child this app spawned exited 0 after handing
+	 *    its listener over SCM_RIGHTS (local-operator #6219/#6250,
+	 *    `LOCAL_OPERATOR_RELOAD_ALLOW_PID_CHANGE=1`), and the successor that now
+	 *    answers is the process that record names in `handoff_from_pid`. The pid
+	 *    changes here, so the proof is the successor's serve record + `/health`
+	 *    identity rather than the child handle (`BackendServiceManager`'s owned
+	 *    successor re-anchor); `owned` stays true and pairing is left to
+	 *    `recordTransportSuccess`.
 	 *
 	 * WHY THIS IS NOT `contradicted` (the app-side half of the defect):
 	 * `contradicted` means "the process this app holds a credential for is no

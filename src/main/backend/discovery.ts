@@ -133,6 +133,14 @@ export interface ServeRecord {
 	retiring_to?: string | null;
 	/** Whether the serving process supports in-place rolling reload (`registry.py`). */
 	reloadable?: boolean;
+	/**
+	 * The pid this daemon's listener was handed off FROM, when it started as a
+	 * ready successor (local-operator #6219/#6250; `registry.py` writes 0 for a
+	 * normally started daemon). Provenance only: the desktop's owned-lifecycle
+	 * re-anchor matches it against the child it spawned and never infers liveness
+	 * from it. Absent on records written before the field existed.
+	 */
+	handoff_from_pid?: number;
 }
 
 /** One file in the record directory: parsed, or named as a problem. */
@@ -294,6 +302,7 @@ export function parseRecord(data: unknown, file: string): RecordFile {
 		// cannot be reached through it, so it is not a candidate.
 		return { file, record: null, problem: "malformed" };
 	}
+	const handoffFromPid = asFiniteNumber(raw.handoff_from_pid);
 	const record: ServeRecord = {
 		pid,
 		host,
@@ -313,6 +322,7 @@ export function parseRecord(data: unknown, file: string): RecordFile {
 		...(typeof raw.reloadable === "boolean"
 			? { reloadable: raw.reloadable }
 			: {}),
+		...(handoffFromPid !== null ? { handoff_from_pid: handoffFromPid } : {}),
 	};
 	return { file, record };
 }
