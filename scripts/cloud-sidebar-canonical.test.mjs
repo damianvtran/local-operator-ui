@@ -26,7 +26,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { useCanonicalSessionsStore, cloudSummaryToCanonicalRow, mergeCloudCatalogueRows } from "./src/renderer/src/shared/store/canonical-sessions-store";',
-			'export { sectionOf, sectionRows, relativeTime } from "./src/renderer/src/features/chat/chat-list-sections";',
+			'export { sectionOf, sectionRows, relativeTime, relativeTimeSentence, showsCloudBirth } from "./src/renderer/src/features/chat/chat-list-sections";',
 			'export { pinnedRows } from "./src/renderer/src/features/chat/chat-sections";',
 			'export { pageFrontierMs, pageOrder } from "./src/renderer/src/features/chat/chat-sidebar-view";',
 			'export { remoteDeviceLabel, remoteClause } from "./src/renderer/src/features/chat/chat-remote";',
@@ -318,6 +318,110 @@ test("cloud rows merge into Pinned, Running, Today and Yesterday with server-aut
 	);
 });
 
+test("Legacy Cloud heartbeats cannot promote idle or failed rows above genuine activity", () => {
+	const birth = Date.parse("2026-12-31T11:00:00Z") / 1000;
+	const now = birth + 90000;
+	const local = {
+		session_id: "device",
+		locality: "local",
+		created_at: now - 720,
+		updated_at: now - 480,
+	};
+	for (const status of ["running", "failed"]) {
+		for (const poll of [now, now + 30]) {
+			const raw = {
+				session_id: "idle",
+				status,
+				busy: false,
+				turn_running: false,
+				created_at: birth,
+				updated_at: poll,
+				last_activity_at: poll,
+			};
+			const paired = m.normalizeCloudSessionList({
+				summaries: [raw],
+				sessions: [{ id: "cloud:idle", cloud: raw, mtime: poll }],
+			});
+			const { sessions } = mergeCloudCatalogueRows([local], paired.sessions, {
+				capacityEnabled: true,
+			});
+			const row = sessions[1];
+			assert.deepEqual(
+				[
+					sectionOf(row, poll * 1000, "active"),
+					m.relativeTime(row, poll * 1000, "active"),
+					row.updated_at,
+				],
+				["yesterday", "1d", birth],
+			);
+			assert.equal(m.pageOrder(sessions, "active-first", "active")[0], local);
+			assert.equal(row.cloud_activity_fallback, true);
+			assert.equal(m.showsCloudBirth(row, "active"), true);
+			assert.equal(m.showsCloudBirth(row, "created"), false);
+			assert.equal(
+				m.relativeTimeSentence(row, poll * 1000, "active"),
+				"created 1 day ago",
+			);
+			const fresh = cloudSummaryToCanonicalRow(
+				m.normalizeCloudSession({
+					...raw,
+					conversation_activity_at: new Date(poll * 1000).toISOString(),
+				}),
+			);
+			assert.equal(m.showsCloudBirth(fresh, "active"), false);
+			assert.equal(
+				m.pageOrder([local, fresh], "active-first", "active")[0],
+				fresh,
+			);
+			assert.equal(
+				m.pageOrder([local, fresh], "active-first", "created")[1],
+				fresh,
+			);
+			assert.equal(
+				m.relativeTimeSentence(fresh, poll * 1000, "active"),
+				"last active just now",
+			);
+		}
+	}
+});
+
+test("fallback dates use the full Created sentence in RTL and long-label locales", (t) => {
+	const created_at = 1_790_000_000;
+	const row = cloudSummaryToCanonicalRow(
+		m.normalizeCloudSession({
+			session_id: "legacy",
+			status: "failed",
+			created_at,
+			last_activity_at: created_at + 3600,
+		}),
+	);
+	t.after(() => setLocale("en"));
+	for (const locale of ["ar", "ur", "es"]) {
+		registerCatalogue(
+			locale,
+			JSON.parse(
+				readFileSync(
+					`src/i18n/catalogues/${locale}/ui.chat.sidebar_view.json`,
+					"utf8",
+				),
+			),
+		);
+		setLocale(locale);
+		const now = (created_at + 3600) * 1000;
+		const label = m.relativeTimeSentence(row, now, "active");
+		assert.ok(label && !label.includes("created"));
+		assert.equal(label, m.relativeTimeSentence(row, now, "created"));
+		assert.notEqual(
+			label,
+			m.relativeTimeSentence(
+				{ ...row, cloud_activity_fallback: false },
+				now,
+				"active",
+			),
+		);
+	}
+});
+
 test("Cloud list polls never turn a missing server clock into sidebar activity", (t) => {
 	let now = new Date(2026, 10, 1, 23, 59).getTime();
 	t.mock.method(Date, "now", () => now);
@@ -326,9 +430,24 @@ test("Cloud list polls never turn a missing server clock into sidebar activity",
 		locality: "local",
 		updated_at: now / 1000 - 480,
 	};
-	const failed = { session_id: "old", status: "failed" };
+	const failed = {
+		session_id: "old",
+		status: "failed",
+		last_activity_at: now / 1000,
+		updated_at: now,
+		mtime: now,
+	};
 	const poll = () => {
-		const { sessions } = m.normalizeCloudSessionList({ summaries: [failed] });
+		const { sessions } = m.normalizeCloudSessionList({
+			summaries: [
+				{
+					...failed,
+					last_activity_at: now / 1000,
+					updated_at: now,
+					mtime: now,
+				},
+			],
+		});
 		const result = mergeCloudCatalogueRows([local], sessions, {
 			capacityEnabled: true,
 		});
@@ -370,14 +489,26 @@ test("Cloud activity outranks metadata for idle, failed and fresh rows across a 
 			const detail = {
 				...normal,
 				status,
-				last_activity_at: value,
-				created_at: born,
+				last_activity_at: now,
+				conversation_activity_at: iso,
+				created_at: value,
 				updated_at: now,
 			};
 			const row = cloudSummaryToCanonicalRow(m.normalizeCloudSession(detail));
 			assert.equal(row.updated_at, active);
 			assert.equal(sectionOf(row, now, "active"), "yesterday");
-			assert.equal(sectionOf(row, now, "created"), "week");
+			assert.equal(row.created_at, active);
+			assert.equal(sectionOf(row, now, "created"), "yesterday");
+			assert.equal(
+				sectionOf(
+					cloudSummaryToCanonicalRow(
+						m.normalizeCloudSession({ ...detail, created_at: born }),
+					),
+					now,
+					"created",
+				),
+				"week",
+			);
 		}
 	}
 	const initial = mergeCloudCatalogueRows(
@@ -386,7 +517,7 @@ test("Cloud activity outranks metadata for idle, failed and fresh rows across a 
 			m.normalizeCloudSession({
 				...normal,
 				created_at: born,
-				last_activity_at: active,
+				conversation_activity_at: iso,
 			}),
 		],
 		{ capacityEnabled: true },
@@ -415,9 +546,18 @@ test("Cloud activity outranks metadata for idle, failed and fresh rows across a 
 test("Cloud projections supply only matching clocks when raw summaries are sparse", () => {
 	const old = 1_780_000_000;
 	const a = { session_id: "a", created_at: old - 60, updated_at: old + 86_400 };
-	const b = { session_id: "b", last_activity_at: old + 30 };
-	const row = { id: "cloud:a", mtime: old * 1000 };
-	const other = { id: "cloud:b", mtime: old + 90 };
+	const iso = (at) => new Date(at * 1000).toISOString();
+	const b = { session_id: "b", conversation_activity_at: iso(old + 30) };
+	const row = {
+		id: "cloud:a",
+		conversation_activity_at: iso(old),
+		mtime: (old + 90) * 1000,
+	};
+	const other = {
+		id: "cloud:b",
+		conversation_activity_at: iso(old + 90),
+		mtime: old + 90,
+	};
 	const { sessions } = m.normalizeCloudSessionList({
 		summaries: [a, b],
 		sessions: [other, row],
@@ -443,13 +583,18 @@ test("Cloud projections supply only matching clocks when raw summaries are spars
 		"invalid",
 		"0001-01-01T00:00:00Z",
 		1e30,
+		null,
+		undefined,
+		"2026-11-02T04:31:00",
+		old,
 	]) {
 		const s = m.normalizeCloudSession({
 			...a,
-			last_activity_at: unknown,
-			created_at: unknown,
+			last_activity_at: old,
+			conversation_activity_at: unknown,
+			created_at: null,
 		});
-		assert.equal(s.updatedAt, a.updated_at);
+		assert.equal(s.updatedAt, 0);
 		assert.equal(s.createdAt, 0);
 	}
 });
@@ -462,11 +607,11 @@ test("Cloud list and detail projections cannot promote metadata, birth or poll t
 	const known = m.normalizeCloudSession({
 		...session,
 		created_at: born,
-		last_activity_at: active,
+		conversation_activity_at: new Date(active * 1000).toISOString(),
 	});
 	const seed = mergeCloudCatalogueRows([], [known], { capacityEnabled: true });
 	for (const [created_at, updated_at, mtime, cold] of [
-		[null, now, now, now],
+		[null, now, now, 0],
 		[born, null, born, born],
 		[born, now, now, born],
 		[null, null, now, 0],
@@ -500,7 +645,7 @@ test("Cloud list and detail projections cannot promote metadata, birth or poll t
 	for (const last_activity_at of [active - 60, now]) {
 		const raw = {
 			...session,
-			last_activity_at,
+			conversation_activity_at: new Date(last_activity_at * 1000).toISOString(),
 			turn_running: last_activity_at === now,
 		};
 		const next = mergeCloudCatalogueRows(
@@ -540,7 +685,16 @@ test("Cloud ISO without a zone is UTC, including at local midnight after DST", (
 		"2026-11-01T23:31:00-05:00",
 		"2026-11-02T05:31:00+01:00",
 	]) {
-		const summary = m.normalizeCloudSession({ ...session, last_activity_at });
+		const summary = m.normalizeCloudSession({
+			...session,
+			created_at: last_activity_at,
+			conversation_activity_at: last_activity_at,
+		});
+		assert.equal(summary.createdAt, stamp);
+		assert.equal(
+			summary.activityFallback,
+			last_activity_at === "2026-11-02T04:31:00",
+		);
 		assert.equal(summary.updatedAt, stamp, last_activity_at);
 		const row = cloudSummaryToCanonicalRow(summary);
 		assert.equal(sectionOf(row, now, "active"), "yesterday");

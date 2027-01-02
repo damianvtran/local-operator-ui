@@ -451,17 +451,29 @@ export function applyCloudHistoryPageToState(
 	};
 }
 
-function summaryFromBody(
-	body: Record<string, unknown>,
-): Record<string, unknown> | null {
+// Only the service's own snapshot/status summary can carry clocks. The
+// runner's projection.session is a different object on a different clock.
+// Never spread a nested desktop projection into the service normalizer.
+function serviceSummary(body: Record<string, unknown>, expected?: string) {
 	const session = asRecord(body.session);
-	if (session) return session;
-	const payload = asRecord(body.projection);
-	if (payload) {
-		const pSession = asRecord(payload.session);
-		if (pSession) return pSession;
-	}
-	return null;
+	if (!session) return null;
+	const {
+		cloud: _cloud,
+		canonical_row: _row,
+		result: _result,
+		body: _body,
+		...summary
+	} = session;
+	const ids = [summary.session_id, summary.id, summary.cloud_session_id].filter(
+		(id) => id !== undefined,
+	);
+	if (
+		!expected ||
+		!ids.length ||
+		ids.some((id) => id !== expected && id !== `cloud:${expected}`)
+	)
+		return null;
+	return summary;
 }
 
 function summaryStatusTurn(summary: Record<string, unknown> | null): {
@@ -614,6 +626,7 @@ export function cloudStreamNeedsRunnerReattach(
 export function applyCloudSseFrameToState(
 	state: CloudTranscriptState,
 	frame: { event?: string; data: string },
+	expectedSessionId?: string,
 ): {
 	state: CloudTranscriptState;
 	action: CloudStreamAction;
@@ -669,6 +682,26 @@ export function applyCloudSseFrameToState(
 		lastVersion: gate.lastVersion,
 	};
 
+	// Consume the stream version, not the payload, on an explicit mismatch.
+	// The next correctly bound status must not be treated as a version gap.
+	const summary =
+		isSnapshot || kind === "session_status"
+			? serviceSummary(body, expectedSessionId)
+			: null;
+	if (
+		expectedSessionId &&
+		([body.session_id, body.cloud_session_id].some(
+			(id) =>
+				id !== undefined &&
+				id !== expectedSessionId &&
+				id !== `cloud:${expectedSessionId}`,
+		) ||
+			((isSnapshot || kind === "session_status") &&
+				body.session != null &&
+				!summary))
+	) {
+		return { state: baseState, action: "ignored" };
+	}
 	if (isSnapshot) {
 		const tailRaw = Array.isArray(body.messages_tail)
 			? body.messages_tail
@@ -688,7 +721,6 @@ export function applyCloudSseFrameToState(
 				list.push(m);
 			}
 		}
-		const summary = summaryFromBody(body);
 		const { status, turnRunning } = summaryStatusTurn(summary);
 		// Reattaching sends a mirrored snapshot before the runner projection.
 		// Preserve visible rows through this handoff, even for an empty mirror.
@@ -729,8 +761,7 @@ export function applyCloudSseFrameToState(
 		let merged = incoming.length
 			? mergeCloudMessagesById(baseState.messages, incoming)
 			: baseState.messages;
-		const summary = summaryFromBody(body);
-		const { status, turnRunning } = summaryStatusTurn(summary);
+		const { status, turnRunning } = summaryStatusTurn(asRecord(body.session));
 		const projection = asRecord(body.projection) ?? body;
 		// Runner SSE reports streaming at every agent start/end. The service's
 		// turn_running flag is a slower heartbeat mirror and may lag both edges.
@@ -768,7 +799,6 @@ export function applyCloudSseFrameToState(
 								baseState.hasMore,
 								baseState.transcript,
 							),
-				sessionSummary: summary ?? baseState.sessionSummary,
 				// The relay can attach before the status poll observes startup.
 				// A live projection is sufficient proof that the runner is ready.
 				status:
@@ -795,7 +825,6 @@ export function applyCloudSseFrameToState(
 	}
 
 	if (kind === "session_status") {
-		const summary = summaryFromBody(body);
 		const summaryTurn = summaryStatusTurn(summary);
 		const directStatus = nonEmptyString(body.status);
 		const directTurn =
@@ -803,6 +832,9 @@ export function applyCloudSseFrameToState(
 		const status = directStatus ?? summaryTurn.status ?? baseState.status;
 		const mergedSummary = {
 			...(baseState.sessionSummary ?? {}),
+			// A partial status is not a fresh clock observation. Replaying the
+			// last snapshot here would undo a newer list correction or local ACK.
+			conversation_activity_at: undefined,
 			...(summary ?? {}),
 			...(directStatus ? { status: directStatus } : {}),
 			...(directTurn !== null

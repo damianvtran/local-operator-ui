@@ -191,6 +191,7 @@ import {
 	isChatImageRef,
 	pendingMessageMedia,
 } from "./chat-draft-media";
+import { cloudPromptTimes, forgetCloudPromptTimes } from "./cloud-prompt-times";
 import { forgetInlineCardDismissals } from "./inline-card-dismissals";
 
 /**
@@ -4356,7 +4357,12 @@ export async function admitChatDraft(
 	 * (which survives remounts - see `PendingSend.submittedAt`), so the wait
 	 * clock cannot be two clocks.
 	 */
-	const submittedAt = Date.now();
+	// A Cloud replay is the original operation, including a lost ACK. Its retry
+	// time is not new activity. Leave non-Cloud attempt timing untouched.
+	const submittedAt =
+		cloudTargetAtStart && replay
+			? (previous.submittedAt ?? 0)
+			: (prepared?.submittedAt ?? Date.now());
 	store.updateDraft(key, {
 		...draft,
 		/*
@@ -4745,10 +4751,23 @@ export async function admitChatDraft(
 					// lost transport reply can still be confirmed by that echo.
 					if (!missingSteerReply || !cloudSteer?.candidate) throw failure;
 				}
+				// A matching text echo can reconcile UI state after transport loss,
+				// but only an explicit server acceptance proves a new prompt here.
+				const ack = unwrapCloudBody(steerRes.body) as {
+					accepted?: unknown;
+				} | null;
+				if (
+					steerRes.status === 200 &&
+					ack?.accepted === true &&
+					!confirmedAdmissions.has(admissionRequestId)
+				)
+					recordCloudPrompt(id, submittedAt, store.cloudAccessGeneration);
 				if (cloudSteer) {
 					cloudSteer.phase = "accepted";
 					cloudSteer.candidate?.accept();
 				}
+			} else {
+				recordCloudPrompt(id, submittedAt, store.cloudAccessGeneration);
 			}
 			// Durable acceptance into `cloud_session_commands` (unique request_id dedup).
 			confirmDurableAdmission(admissionRequestId);
@@ -6912,6 +6931,7 @@ export type CanonicalSessionsState = {
 		activeKey: string | null;
 		landing?: ChatDraft;
 	};
+	cloudPrompts?: ReturnType<typeof cloudPromptTimes>;
 	cloudPreferenceAccountId: string | null;
 	preferredCloudMode: CloudComputeMode | null;
 	/** Current account's capacity answer, never persisted with drafts. */
@@ -7689,6 +7709,7 @@ export function confirmCloudEcho(
 	sessionId: string,
 	requestId: string,
 	key?: string,
+	exactGeneration?: number,
 ) {
 	if (!confirmedAdmissions.has(requestId)) confirmDurableAdmission(requestId);
 	if (!key) return;
@@ -7701,10 +7722,61 @@ export function confirmCloudEcho(
 		composerIdentityFor(key, draft.sessionId) !== sessionId
 	)
 		return;
+	// Lost replies drop the in-flight receipt. Only this still-bound claim
+	// survives remount, and only its exact owner ID proves the original press.
+	if (exactGeneration !== undefined && draft.submittedAt)
+		recordCloudPrompt(sessionId, draft.submittedAt, exactGeneration);
 	store.setCloudRefusal(cloudRefusalKey(sessionId, key), null);
 	useConversationInputStore.getState().reconcileDelivered(sessionId);
 	void adoptPendingConsole(key, sessionId);
 	store.finishDraft(key, sessionId);
+}
+
+// Only touch an admitted row in the same account epoch. No placeholder row,
+// prompt, receipt or private catalogue is written to disk. Late acknowledgements
+// cannot shuffle the FIFO; an explicit server clock can still correct backwards.
+export function recordCloudPrompt(
+	id: string,
+	submittedAt: number,
+	generation: number,
+) {
+	const state = useCanonicalSessionsStore.getState();
+	const row = state.sessionsById[id];
+	if (
+		!state.cloudCatalogueEnabled ||
+		!state.cloudCatalogueOwner ||
+		state.cloudAccessGeneration !== generation ||
+		row?.locality !== "cloud" ||
+		state.forgotten[id] ||
+		!Number.isFinite(submittedAt) ||
+		submittedAt <= 0
+	)
+		return;
+	const updatedAt = submittedAt / 1000;
+	if (
+		row.cloud_activity_fallback === false &&
+		(row.updated_at ?? 0) >= updatedAt
+	)
+		return;
+	const summary = state.cloudSummaries[id];
+	state.cloudPrompts?.confirm(id, updatedAt);
+	useCanonicalSessionsStore.setState({
+		sessions: state.sessions.map((entry) =>
+			entry.session_id === id
+				? {
+						...entry,
+						updated_at: updatedAt,
+						cloud_activity_fallback: false,
+					}
+				: entry,
+		),
+		...(summary && {
+			cloudSummaries: {
+				...state.cloudSummaries,
+				[id]: { ...summary, updatedAt, activityFallback: false },
+			},
+		}),
+	});
 }
 
 // Apply only after the account/generation fence. A sparse page or status
@@ -7716,18 +7788,22 @@ function reconcileCloudTimes(
 	>,
 	listed?: CanonicalSessionRow,
 	prior?: CloudSessionSummary,
+	confirmed?: number,
 ) {
 	const createdAt =
 		wire.createdAt || listed?.created_at || prior?.createdAt || 0;
-	const previous = listed?.updated_at || prior?.updatedAt || 0;
-	const known =
-		(listed?.cloud_activity_fallback ?? prior?.activityFallback) ? 0 : previous;
+	const previous =
+		listed?.cloud_activity_fallback === false
+			? listed.updated_at
+			: prior?.activityFallback === false
+				? prior.updatedAt
+				: 0;
+	const activity =
+		wire.activityFallback === false ? wire.updatedAt : previous || confirmed;
 	return {
 		createdAt,
-		updatedAt: wire.activityFallback
-			? known || createdAt || previous || wire.updatedAt
-			: wire.updatedAt,
-		activityFallback: !!wire.activityFallback && !known,
+		updatedAt: activity || createdAt,
+		activityFallback: !activity,
 	};
 }
 
@@ -7775,6 +7851,7 @@ export function mergeCloudCatalogueRows(
 		complete?: boolean;
 		tombstones?: Readonly<Record<string, unknown>>;
 		previousSummaries?: Readonly<Record<string, CloudSessionSummary>>;
+		confirmed?: (id: string) => number | undefined;
 	},
 ): {
 	sessions: CanonicalSessionRow[];
@@ -7820,7 +7897,12 @@ export function mergeCloudCatalogueRows(
 		const summary = {
 			...wire,
 			title: wire.title || prior?.title || listed?.title || "",
-			...reconcileCloudTimes(wire, listed, prior),
+			...reconcileCloudTimes(
+				wire,
+				listed,
+				prior,
+				!prior && !listed ? options.confirmed?.(id) : undefined,
+			),
 		};
 		// Polling returns VM metadata only; it cannot settle an open request.
 		const priorAttention = prior?.requestAttention;
@@ -7851,12 +7933,19 @@ export function resetCloudAccess(
 	{ profilePending = false } = {},
 ): void {
 	const state = useCanonicalSessionsStore.getState();
+	// The signed-out transition can settle while the pending profile has
+	// already disabled the catalogue. Revoke even on that otherwise no-op edge.
+	if (!owner && !enabled && !profilePending) forgetCloudPromptTimes();
 	if (
 		!state.cloudDraftRecovery &&
 		state.cloudCatalogueOwner === owner &&
 		state.cloudCatalogueEnabled === enabled
 	)
 		return;
+	// A pending profile on cold launch isn't a denial. Once an authority
+	// existed, changing it or losing access retires every local estimate.
+	if (state.cloudCatalogueOwner && (owner || profilePending))
+		forgetCloudPromptTimes();
 	const cloud = (id?: string | null) => !!id?.startsWith(CLOUD_SESSION_PREFIX);
 	const drafts = { ...state.drafts };
 	const stale = new Set<string>();
@@ -7930,6 +8019,8 @@ export function resetCloudAccess(
 	useCanonicalSessionsStore.setState({
 		...mergeCloudCatalogueRows(state.sessions, [], { capacityEnabled: false }),
 		cloudCatalogueOwner: owner,
+		cloudPrompts:
+			owner && enabled && accountId ? cloudPromptTimes(accountId) : undefined,
 		cloudDraftRecovery: profilePending ? recovery : undefined,
 		...(recoveredKey ? { activeDraftKey: recoveredKey } : {}),
 		cloudCreateCapacity: null,
@@ -7984,7 +8075,8 @@ async function quietRefetchCloudSummary(
 		? (cloudUpstreamSessionId(canonicalOrBareId) ?? canonicalOrBareId)
 		: null;
 	if (!upstream) return;
-	const generation = useCanonicalSessionsStore.getState().cloudAccessGeneration;
+	const start = useCanonicalSessionsStore.getState();
+	const generation = start.cloudAccessGeneration;
 	const res = await cloudBffEnvelope({
 		op: "cloud_sessions.get",
 		sessionId: upstream,
@@ -7999,8 +8091,13 @@ async function quietRefetchCloudSummary(
 			? (raw.session as Record<string, unknown>)
 			: raw;
 	const summary = normalizeCloudSession(detail);
-	if (summary) {
-		useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
+	const live = useCanonicalSessionsStore.getState();
+	if (
+		summary?.sessionId === upstream &&
+		start.sessionsById[summary.canonicalId] ===
+			live.sessionsById[summary.canonicalId]
+	) {
+		live.settleCloudCatalogue([summary]);
 	}
 }
 
@@ -8022,6 +8119,7 @@ export async function waitForCloudSessionRunning(
 			generation !== useCanonicalSessionsStore.getState().cloudAccessGeneration
 		)
 			throw new CloudRefusal({ status: 403 });
+		const start = useCanonicalSessionsStore.getState();
 		const res = await cloudBffEnvelope({
 			op: "cloud_sessions.get",
 			sessionId: upstreamSessionId,
@@ -8040,18 +8138,22 @@ export async function waitForCloudSessionRunning(
 			sessionField && typeof sessionField === "object" ? sessionField : raw
 		) as Record<string, unknown> | null;
 		const summary = detail ? normalizeCloudSession(detail) : null;
+		if (summary && summary.sessionId !== upstreamSessionId)
+			throw new CloudRefusal({ status: 502 });
 		if (summary) lastSummary = summary;
 		const st =
 			summary?.status ??
 			(detail && typeof detail.status === "string" ? detail.status : null);
 		if (st === "running") {
+			// Readiness may still allow this upload, but a delayed poll isn't
+			// evidence against an intervening catalogue correction or a removal.
+			const live = useCanonicalSessionsStore.getState();
 			if (
 				summary &&
-				generation ===
-					useCanonicalSessionsStore.getState().cloudAccessGeneration
-			) {
-				useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
-			}
+				start.sessionsById[summary.canonicalId] ===
+					live.sessionsById[summary.canonicalId]
+			)
+				live.settleCloudCatalogue([summary]);
 			return summary ?? lastSummary;
 		}
 		if (st === "capacity_unavailable") {
@@ -8217,8 +8319,10 @@ function attachCloudSession(
 		reasonCode: null,
 		repoLabel: null,
 		pinned: false,
-		createdAt: Date.now() / 1000,
-		updatedAt: Date.now() / 1000,
+		// A duplicate create may resolve an old operation, not a new birth.
+		createdAt: 0,
+		updatedAt: 0,
+		activityFallback: true,
 		busy: null,
 		model: draft.model?.model_id ?? null,
 		expectedStartSeconds: null,
@@ -8395,14 +8499,14 @@ function draftsWithoutTombstonedPointers(
  */
 function projectRows(
 	raw: BackendSessionRow[],
-	generation: number,
+	start: CanonicalSessionsState,
 ): CanonicalSessionRow[] {
 	// A merged page can still be in flight when the account changes or the
 	// dedicated endpoint takes over. Keep its device rows in either case.
 	const current = useCanonicalSessionsStore.getState();
 	const acceptCloud =
 		current.cloudCatalogueOwner &&
-		generation === current.cloudAccessGeneration &&
+		start.cloudAccessGeneration === current.cloudAccessGeneration &&
 		current.cloudCatalogueEnabled &&
 		!current.cloudCatalogueDedicated;
 	const rows = acceptCloud
@@ -8444,10 +8548,15 @@ function projectRows(
 			computeMode,
 			busy,
 		});
+		// A mixed page can be delayed across a send or a server correction.
+		// Settle clocks only for a row unchanged since the request began.
+		const unchanged =
+			start.sessionsById[sessionId] === current.sessionsById[sessionId];
 		const times = reconcileCloudTimes(
-			cloudSessionTimes({ ...r, mtime }),
+			cloudSessionTimes(unchanged ? r : {}),
 			current.sessionsById[sessionId],
 			current.cloudSummaries[sessionId],
+			current.cloudPrompts?.get(sessionId),
 		);
 		return {
 			...rest,
@@ -8481,9 +8590,9 @@ function projectRows(
 function answerRows(
 	raw: BackendSessionRow[],
 	forgotten: Record<string, ForgottenFact>,
-	generation: number,
+	start: CanonicalSessionsState,
 ): CanonicalSessionRow[] {
-	return projectRows(raw, generation).filter(
+	return projectRows(raw, start).filter(
 		(row) => forgotten[row.session_id] === undefined,
 	);
 }
@@ -9061,6 +9170,41 @@ function withSessionInvariants(
 		)
 	) {
 		record = { ...record, sessionsById: buildSessionsById(record.sessions) };
+	}
+	// Mixed pages can correct the row independently of the dedicated list.
+	// Keep clock mirrors atomic so a busy-only stream edge cannot put a stale
+	// summary back. A tombstone also retires the private summary itself.
+	if (record.sessionsById || record.forgotten) {
+		const summaries = record.cloudSummaries ?? state.cloudSummaries;
+		let next = summaries;
+		for (const [id, summary] of Object.entries(summaries)) {
+			if ((record.forgotten ?? state.forgotten)[id]) {
+				if (next === summaries) next = { ...summaries };
+				delete next[id];
+				continue;
+			}
+			const row = record.sessionsById?.[id];
+			if (
+				row?.locality !== "cloud" ||
+				row === state.sessionsById[id] ||
+				row.cloud_activity_fallback === undefined
+			)
+				continue;
+			if (
+				summary.updatedAt === row.updated_at &&
+				summary.createdAt === row.created_at &&
+				summary.activityFallback === row.cloud_activity_fallback
+			)
+				continue;
+			if (next === summaries) next = { ...summaries };
+			next[id] = {
+				...summary,
+				createdAt: row.created_at ?? 0,
+				updatedAt: row.updated_at ?? 0,
+				activityFallback: row.cloud_activity_fallback,
+			};
+		}
+		if (next !== summaries) record = { ...record, cloudSummaries: next };
 	}
 	if (
 		record.cloudSummaries ||
@@ -9659,7 +9803,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * the archive's (`archiveFacts`).
 					 */
 					const flight = sessionRefresh;
-					const { cloudAccessGeneration, cloudCatalogueDedicated } = get();
+					const cloudStart = get();
+					const { cloudCatalogueDedicated } = cloudStart;
 					const answerAt = get().answerSeq + 1;
 					// Polls aren't proof of recovery. Retain the sidebar's Retry
 					// throughout an outage and leave unrelated pane errors alone.
@@ -9780,7 +9925,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
 						});
 						if (sessionRefresh !== flight) return;
-						const rows = projectRows(result.sessions, cloudAccessGeneration);
+						const rows = projectRows(result.sessions, cloudStart);
 						set((state) => {
 							// Commit on completion. Only a page genuinely older than a head
 							// answer ALREADY committed is ignored - never because another
@@ -10190,7 +10335,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					},
 				}));
 				try {
-					const { cloudAccessGeneration, cloudCatalogueDedicated } = get();
+					const cloudStart = get();
+					const { cloudCatalogueDedicated } = cloudStart;
 					const result = await desktopResult<{
 						sessions: BackendSessionRow[];
 						next_cursor?: string | null;
@@ -10215,11 +10361,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							? { sort: CATALOGUE_SORT_ACTIVITY }
 							: {}),
 					});
-					const page = answerRows(
-						result.sessions,
-						get().forgotten,
-						cloudAccessGeneration,
-					);
+					const page = answerRows(result.sessions, get().forgotten, cloudStart);
 					set((state) => {
 						/*
 						 * A UNION KEYED BY ID, and a row the client already held is MERGED
@@ -10341,7 +10483,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					},
 				}));
 				try {
-					const { cloudAccessGeneration, cloudCatalogueDedicated } = get();
+					const cloudStart = get();
+					const { cloudCatalogueDedicated } = cloudStart;
 					const result = await desktopResult<{
 						sessions: BackendSessionRow[];
 						next_cursor?: string | null;
@@ -10355,11 +10498,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						scope_name: name,
 						...(cursor === null ? {} : { cursor }),
 					});
-					const page = answerRows(
-						result.sessions,
-						get().forgotten,
-						cloudAccessGeneration,
-					);
+					const page = answerRows(result.sessions, get().forgotten, cloudStart);
 					set((state) => {
 						const entry = state.scopes[key];
 						/*
@@ -12031,6 +12170,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				set({ preferredCloudMode: mode });
 			},
 			settleCloudCatalogue: (summaries, options) => {
+				const prompts = get().cloudPrompts;
+				if (prompts && options?.complete)
+					prompts.retain(summaries.map((s) => s.canonicalId));
 				set((state) => ({
 					cloudCatalogueDedicated:
 						options?.dedicated ?? state.cloudCatalogueDedicated,
@@ -12040,6 +12182,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						complete: options?.complete === true,
 						tombstones: state.forgotten,
 						previousSummaries: state.cloudSummaries,
+						confirmed: prompts?.get,
 					}),
 				}));
 			},
@@ -13564,6 +13707,22 @@ function fireFirstSendTitleRefetch(): void {
 }
 
 useCanonicalSessionsStore.subscribe((state, prev) => {
+	// Invalidate only after the winning publication (not from a stale page
+	// that lost the store's ordering guards). Includes deletion and mixed reads.
+	if (state.cloudPrompts && state.sessionsById !== prev.sessionsById) {
+		for (const row of state.sessions) {
+			if (row.locality !== "cloud" || row === prev.sessionsById[row.session_id])
+				continue;
+			const saved = state.cloudPrompts.get(row.session_id);
+			if (saved && saved !== row.updated_at)
+				state.cloudPrompts.forget(row.session_id);
+		}
+		if (state.forgotten !== prev.forgotten) {
+			for (const id in state.forgotten)
+				if (!prev.forgotten[id] && id.startsWith(CLOUD_SESSION_PREFIX))
+					state.cloudPrompts.forget(id);
+		}
+	}
 	if (state.sessions !== prev.sessions || state.firstSends !== prev.firstSends)
 		syncFirstSendTitleRefetches(state);
 });

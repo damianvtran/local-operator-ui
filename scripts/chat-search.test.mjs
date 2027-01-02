@@ -65,6 +65,35 @@ const hit = (
 	...(pinned === undefined ? {} : { pinned }),
 });
 
+test("Cloud search-only rows rank by proven activity or creation, never heartbeat mtime", () => {
+	const cloud = (id, clocks) => ({
+		...hit(`cloud:${id}`, SESSION_RANK_NAME),
+		mtime: 1_800_000_000,
+		...clocks,
+	});
+	const created_at = 1_700_000_000;
+	const recent = 1_799_000_000;
+	const local = { ...hit("device", SESSION_RANK_NAME), mtime: 1_750_000_000 };
+	const { rows } = searchChats([], "name", [
+		cloud("missing", {}),
+		cloud("old", { created_at }),
+		local,
+		cloud("new", {
+			created_at,
+			conversation_activity_at: new Date(recent * 1000).toISOString(),
+		}),
+	]);
+	assert.deepEqual(
+		rows.map((r) => [r.session_id, r.updated_at, r.cloud_activity_fallback]),
+		[
+			["cloud:new", recent, false],
+			["device", local.mtime, undefined],
+			["cloud:old", created_at, true],
+			["cloud:missing", 0, true],
+		],
+	);
+});
+
 test("the client's own pin fact outranks the cached answer on a hit the catalogue does not carry", () => {
 	// A conversation past the catalogue page reaches this panel only as a hit, and the answer
 	// is what the SEARCH last saw - so after a press the row it draws would report the state

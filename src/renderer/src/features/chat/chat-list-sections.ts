@@ -240,7 +240,8 @@ const startOfDayOffset = (now: number, days: number): number => {
  * the popover's counts must never disagree about a row's time: `sectionOf` and
  * `relativeTime` both come through here.
  *
- * `updated_at` is SECONDS: the wire's `mtime` is the backend's Python float
+ * `updated_at` is SECONDS: Cloud projects proven conversation time or a
+ * labelled birth before this point. For devices the wire's `mtime` is a float
  * (`SessionCatalogueRow.mtime`), mapped straight into the row
  * (`canonical-sessions-store.ts`), and `scheduled-task-dialog.tsx` reads the
  * same field the same way. `created_at` is SECONDS on the same rule. A missing
@@ -510,6 +511,18 @@ function relativeTimeValue(
 	return { unit: "year", count: Math.floor(days / 365) };
 }
 
+/** A legacy Cloud date is only a birth, never a claim of recent work.
+ * Attention has its own clock, and running rows don't show a relative age. */
+export function showsCloudBirth(row: CanonicalSessionRow, basis: SidebarBasis) {
+	if (basis !== "active" || row.locality !== "cloud" || isRunningRow(row))
+		return false;
+	const birth = rowTimeMs(row, "created");
+	if (birth === null) return false;
+	return needsSidebarAttention(row)
+		? attentionOrderMs(row) === birth
+		: row.cloud_activity_fallback === true;
+}
+
 export function relativeTime(
 	row: CanonicalSessionRow,
 	now: number,
@@ -537,7 +550,7 @@ export function relativeTimeSentence(
 ): string {
 	const value = relativeTimeValue(row, now, basis);
 	if (!value) return "";
-	return basis === "created"
+	return basis === "created" || showsCloudBirth(row, basis)
 		? t("ui.chat.sidebar_view.relative_created", value)
 		: t("ui.chat.sidebar_view.relative_active", value);
 }

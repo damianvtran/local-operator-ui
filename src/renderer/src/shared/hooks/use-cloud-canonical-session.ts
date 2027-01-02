@@ -43,6 +43,7 @@ import {
 	cancelCloudUploadAdmission,
 	cloudTitleFromPrompt,
 	confirmCloudEcho,
+	recordCloudPrompt,
 	resetCloudAccess,
 	useCanonicalSessionsStore,
 } from "../store/canonical-sessions-store";
@@ -342,10 +343,19 @@ export function useCloudCanonicalSession(
 						}
 					}
 					resolvePendingSend(sessionId, waiting[at].id);
+					// An exact pending id proves an admission after a lost reply;
+					// matching transcript text alone is not clock evidence.
+					if (
+						mountKey === row.id &&
+						entry.submittedAt &&
+						receipt?.phase === "sending"
+					)
+						recordCloudPrompt(sessionId, entry.submittedAt, accessGeneration);
 					confirmCloudEcho(
 						sessionId,
 						mountKey,
 						waiting[at].unconfirmedCloudDraft,
+						mountKey === row.id ? accessGeneration : undefined,
 					);
 					waiting.splice(at, 1);
 					if (!waiting.length) break;
@@ -372,6 +382,9 @@ export function useCloudCanonicalSession(
 			const summary = metadataChanged
 				? normalizeCloudSession({
 						...next.sessionSummary,
+						...(next.sessionSummary === prev.sessionSummary && {
+							conversation_activity_at: undefined,
+						}),
 						session_id: bareId,
 						...(next.status ? { status: next.status } : {}),
 					})
@@ -499,14 +512,17 @@ export function useCloudCanonicalSession(
 				(frame) => {
 					if (disposed || !stillOwned() || ticket !== generation) return;
 					const before = stream.getState();
-					const result = applyCloudSseFrameToState(before, frame);
+					const result = applyCloudSseFrameToState(before, frame, bareId);
 					if (
 						result.cloudSessionId != null &&
 						result.cloudSessionId !== bareId &&
 						result.cloudSessionId !== sessionId
 					)
 						return;
-					if (result.action === "ignored") return;
+					if (result.action === "ignored") {
+						if (result.state !== before) stream.setState(result.state, true);
+						return;
+					}
 					const isProjection =
 						result.state.projection !== stream.getState().projection;
 					if (isProjection) {

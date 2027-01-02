@@ -34,7 +34,12 @@ export type CloudPreparation =
 			(
 				| { phase: "reserving" | "reserve_unknown" | "stale" }
 				| { phase: "prepared"; draft: Draft }
-				| { phase: "sending" | "send_unknown"; draft: Draft; text: string }
+				| {
+						phase: "sending" | "send_unknown";
+						draft: Draft;
+						text: string;
+						submittedAt: number;
+				  }
 			));
 
 const sameTarget = (a: Target, b: Target) =>
@@ -240,7 +245,16 @@ export async function sendPreparedPrompt(paid: CloudPreparation, text: string) {
 		!canSendPreparedText(paid, text)
 	)
 		return null;
-	const attempt: CloudPreparation = { ...paid, phase: "sending", text };
+	// Lost replies replay one command, not a new press. Keep this local to the
+	// in-memory attempt; never send an extra field with a paid request.
+	const submittedAt =
+		paid.phase === "send_unknown" ? paid.submittedAt : Date.now();
+	const attempt: CloudPreparation = {
+		...paid,
+		phase: "sending",
+		text,
+		submittedAt,
+	};
 	st.updateDraft(key, { cloudPreparation: attempt });
 	if (!ownsAttempt(attempt)) return null;
 	const res = await prepareRequest({
@@ -250,7 +264,8 @@ export async function sendPreparedPrompt(paid: CloudPreparation, text: string) {
 	});
 	if (!ownsAttempt(attempt)) return null;
 	const ack = res?.status === 200 && accepted.safeParse(res.body).data;
-	if (ack && ack.session_id === draft.session_id) return ack;
+	if (ack && ack.session_id === draft.session_id)
+		return { ...ack, submittedAt };
 	st.updateDraft(key, {
 		cloudPreparation: {
 			...attempt,
