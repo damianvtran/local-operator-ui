@@ -124,6 +124,7 @@ import {
 	answerRefusedByAppContract,
 	answerRefusedByAppContractMessage,
 } from "./ask-queue";
+import { intentReceipts } from "./intent-receipt";
 import { proposalIdsForGate } from "./profile-proposal-ask";
 
 export { answerBusyMessage, answerOwnerIsBusy };
@@ -1028,18 +1029,32 @@ export type GateAnswerTarget = Pick<
 		>
 	>;
 
-/** Inner payload of `POST /v1/desktop/sessions/{id}/answers/batch`. */
-export type BatchAnswerResponse = {
-	epoch?: string;
-	results: Array<{
-		request_id: string;
-		ok: boolean;
-		status?: number;
-		code?: string;
-		detail?: string;
-	}>;
-	answered?: number;
+/** One item of the batch route's 200 summary. */
+export type BatchAnswerItem = {
+	request_id: string;
+	ok: boolean;
+	status?: number;
+	code?: string;
+	detail?: string;
 };
+
+/** Inner payload of `POST /v1/desktop/sessions/{id}/answers/batch`. */
+export type BatchAnswerResponse =
+	| {
+			epoch?: string;
+			results: BatchAnswerItem[];
+			answered?: number;
+	  }
+	| {
+			/**
+			 * Durable acceptance (202 `AnswerReceipt`): the batch is queued as ONE
+			 * intent and its applied state arrives as the `answer_intent` feed frame
+			 * carrying this id (joined by `target.request_ids`). Never an ACK-dependent
+			 * confirmation.
+			 */
+			intentId: string;
+			state?: string;
+	  };
 
 export type SendGateAnswerBatch = (input: {
 	sessionId: string;
@@ -1048,15 +1063,30 @@ export type SendGateAnswerBatch = (input: {
 	verdict: boolean;
 }) => Promise<unknown>;
 
+/** A durable answer intent id (`uuid4().hex`): the batch acceptance's intent id. */
+const ANSWER_INTENT_ID = /^[0-9a-f]{32}$/;
+
 function parseBatchAnswerResponse(value: unknown): BatchAnswerResponse | null {
 	if (!value || typeof value !== "object") return null;
 	const obj = value as {
 		epoch?: unknown;
 		results?: unknown;
 		answered?: unknown;
+		intent_id?: unknown;
+		state?: unknown;
 	};
+	// Durable acceptance (202 AnswerReceipt): ONE batch intent the server applies
+	// in the background. The intent id is the receipt's join id and the applied
+	// state is the `answer_intent` frame, never this reply.
+	if (typeof obj.intent_id === "string") {
+		if (!ANSWER_INTENT_ID.test(obj.intent_id)) return null;
+		return {
+			intentId: obj.intent_id,
+			...(typeof obj.state === "string" ? { state: obj.state } : {}),
+		};
+	}
 	if (!Array.isArray(obj.results)) return null;
-	const results: BatchAnswerResponse["results"] = [];
+	const results: BatchAnswerItem[] = [];
 	for (const raw of obj.results) {
 		if (!raw || typeof raw !== "object") return null;
 		const item = raw as Record<string, unknown>;
@@ -1249,6 +1279,28 @@ export const answerGateBatch = async (
 	if (snapshot.length < 2 || !sessionId || !epoch) return { status: "refused" };
 	if (!lock.tryAcquire()) return { status: "refused" };
 	const total = snapshot.length;
+	/*
+	 * The press is the click: stamped here, synchronously in the gesture, like the
+	 * single-gate press (`chat-page.tsx`'s answerWithOption). ONE batch submit is
+	 * ONE answer intent on the server (`kind:"batch"`), so the receipt joins that
+	 * intent's id once its applied `answer_intent` frame is observed (matched by
+	 * `target.request_ids`); on the sequential fallback (no batch route /
+	 * capability) each item applies as its own single-intent frame, and the
+	 * gesture confirms once every snapshot id has applied, joining the first
+	 * applied item's intent.
+	 */
+	const receiptToken = intentReceipts.beginAnswerPress(sessionId, {
+		request_ids: snapshot.map((gate) => gate.request_id),
+	});
+	const observeReply = <T>(pending: Promise<T>): Promise<T> => {
+		if (receiptToken !== null) {
+			pending.then(
+				(value) => intentReceipts.noteAnswerReply(receiptToken, value),
+				() => {},
+			);
+		}
+		return pending;
+	};
 	const proposalIdsByRequest = new Map<string, string[]>();
 	const answeredRequestIds = new Set<string>();
 	let done = 0;
@@ -1263,12 +1315,14 @@ export const answerGateBatch = async (
 			let fallBackToSequential = false;
 			try {
 				onProgress?.(0, total);
-				const raw = await sendBatch({
-					sessionId,
-					epoch,
-					requestIds: snapshot.map((gate) => gate.request_id),
-					verdict,
-				});
+				const raw = await observeReply(
+					sendBatch({
+						sessionId,
+						epoch,
+						requestIds: snapshot.map((gate) => gate.request_id),
+						verdict,
+					}),
+				);
 				batchBody = parseBatchAnswerResponse(raw);
 			} catch (error) {
 				// Route absent (version skew or stale capability cache): the only
@@ -1276,6 +1330,8 @@ export const answerGateBatch = async (
 				if (error instanceof DesktopControlError && error.status === 404)
 					fallBackToSequential = true;
 				else {
+					// Nothing was accepted (a transport failure): no intent to confirm.
+					intentReceipts.abandon(receiptToken);
 					return {
 						status: "partial",
 						done: 0,
@@ -1288,6 +1344,7 @@ export const answerGateBatch = async (
 			}
 			if (!fallBackToSequential) {
 				if (!batchBody) {
+					intentReceipts.abandon(receiptToken);
 					const error = new Error(t("ui.chat.ask_answer.request_failed"));
 					return {
 						status: "partial",
@@ -1298,10 +1355,15 @@ export const answerGateBatch = async (
 						failedRequestIds: snapshot.map((gate) => gate.request_id),
 					};
 				}
-				const byRequest = new Map<
-					string,
-					BatchAnswerResponse["results"][number]
-				>();
+				// Durable acceptance (202): the batch is queued as ONE intent; the
+				// applied `answer_intent` frame is the receipt's confirmation, so the
+				// token stays pending. Every gate in the snapshot is accepted for
+				// application, so proposal-bound lists reconcile like a single 202.
+				if ("intentId" in batchBody) {
+					for (const gate of snapshot) answeredRequestIds.add(gate.request_id);
+					return { status: "sent", done: 0, total };
+				}
+				const byRequest = new Map<string, BatchAnswerItem>();
 				for (const row of batchBody.results)
 					if (!byRequest.has(row.request_id))
 						byRequest.set(row.request_id, row);
@@ -1337,6 +1399,10 @@ export const answerGateBatch = async (
 					});
 				}
 				onProgress?.(done, total);
+				// Nothing answered (every item failed, or every item was an
+				// already-settled same-epoch 409): the gesture is refused, so drop
+				// its token — a retry must not let two tokens confirm on its intent.
+				if (done === 0) intentReceipts.abandon(receiptToken);
 				if (failed.length === 0) return { status: "sent", done, total };
 				const failureErrors: Record<string, unknown> = {};
 				for (const item of failed) failureErrors[item.request_id] = item.error;
@@ -1360,11 +1426,19 @@ export const answerGateBatch = async (
 				approved: verdict,
 			};
 			try {
-				await withBusyResends(() => send(request));
+				// This member is the gesture's own POST (sequential fallback): record
+				// it before sending so an applied frame that races the reply still
+				// counts, while a batch-route token records no members at all.
+				intentReceipts.noteAnswerMemberSent(receiptToken, item.request_id);
+				await withBusyResends(() => observeReply(send(request)));
 				done += 1;
 				answeredRequestIds.add(item.request_id);
 				onProgress?.(done, total);
 			} catch (error) {
+				// The first item's failure: nothing applied, so this gesture has no
+				// intent to confirm (a later item's failure leaves the earlier items'
+				// 202 intent id to confirm it).
+				if (done === 0) intentReceipts.abandon(receiptToken);
 				const is422 =
 					error instanceof DesktopControlError && error.status === 422;
 				const isStillPending =
@@ -1405,6 +1479,9 @@ export const answerGateBatch = async (
 				};
 			}
 		}
+		// Every item was an already-settled same-epoch 409 skip (none answered):
+		// nothing of this gesture applied, so drop its token (no receipt).
+		if (done === 0) intentReceipts.abandon(receiptToken);
 		return { status: "sent", done, total };
 	} finally {
 		if (proposalIdsByRequest.size > 0 && onProposalsAnswered) {
@@ -1812,6 +1889,15 @@ export const answerQueuedAsk = async (
 	if (!sessionId || !taskId) return { status: "refused" };
 	if (Object.keys(answers).length === 0) return { status: "refused" };
 	if (!lock.tryAcquire()) return { status: "refused" };
+	/*
+	 * The press is the click: stamped synchronously in the gesture, exactly like
+	 * the pending-gate press. The receipt confirms only when the queued ask's
+	 * `answer_intent` frame reports `applied` (joined by `target.ask_id` or the
+	 * intent id a 202 reply taught); a refused or failed send posts nothing.
+	 */
+	const receiptToken = intentReceipts.beginAnswerPress(sessionId, {
+		ask_id: taskId,
+	});
 	const request: GateAnswerRequest = {
 		op: "sessions.answer",
 		sessionId,
@@ -1855,9 +1941,14 @@ export const answerQueuedAsk = async (
 		 * exhausted case say the outcome is not confirmed (`askRefusalSentence`'s
 		 * busy arm) instead of a definite "was not sent".
 		 */
-		await withBusyResends(() => send(request));
+		const reply = await withBusyResends(() => send(request));
+		// Observe the ACK (intent id / state) without altering the reply: a 202
+		// acceptance teaches the join id; an applied reply or the applied
+		// `answer_intent` frame confirms the receipt.
+		intentReceipts.noteAnswerReply(receiptToken, reply);
 		return { status: "sent" };
 	} catch (error) {
+		intentReceipts.abandon(receiptToken);
 		return { status: "failed", request, error };
 	} finally {
 		lock.release();
