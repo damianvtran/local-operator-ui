@@ -41,6 +41,7 @@
  * The line the sidebar renders from this is the cheapest honest answer.
  */
 
+import { intentReceipts } from "@features/chat/intent-receipt";
 import {
 	applyAuthorizeFrame,
 	clearAuthorizeNotices,
@@ -480,6 +481,23 @@ function ensureNativeFeedAttached(native: NativeDesktopFeed): void {
 					frame.payload.kind,
 					frame.payload.intent,
 				);
+			// The pick/answer timing receipt confirms here when this frame is the
+			// applied echo of a tracked model/effort pick (single-shot, silent).
+			intentReceipts.noteSettingsFrame(
+				frame.session_id,
+				frame.payload.kind,
+				frame.payload.intent,
+			);
+			return;
+		}
+		if (frame.type === "answer_intent") {
+			// Terminal state of one durable answer intent: the answer receipt's
+			// honest confirmation (state `applied`, join id = the intent id).
+			// Nothing else in the renderer reads this frame yet.
+			intentReceipts.observeAnswerIntentFrame(
+				frame.session_id,
+				frame.payload.intent,
+			);
 			return;
 		}
 		if (frame.type === "authoring") {

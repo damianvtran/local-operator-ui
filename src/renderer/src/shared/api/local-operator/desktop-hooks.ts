@@ -1424,7 +1424,17 @@ export type DesktopFeature =
 	 * field — dropping the whole receipt — so the renderer adds `surface` only
 	 * when this key is advertised; absent keeps today's body byte-identical.
 	 */
-	| "receipt_surface";
+	| "receipt_surface"
+	/**
+	 * The pick/answer receipt kind (`receipt_kind` in the server's feature map):
+	 * the optional closed `kind` plus its bounded `join_id` and the
+	 * `ack_ms`/`confirmed_ms` stamps on `POST /v1/desktop/interactions/receipt`.
+	 * The route keeps `extra="forbid"` and an older model answers 422 to a body
+	 * carrying the fields -- dropping the whole receipt -- so the renderer sends
+	 * pick/answer receipts only when this key is advertised; absent matches
+	 * today's behaviour exactly (open receipts only, byte-identical body).
+	 */
+	| "receipt_kind";
 
 /**
  * WHY a negotiated feature surface may not be offered.
@@ -1532,6 +1542,7 @@ export function streamCapabilityFlags(
 		),
 		inlineUiProviderLogin: desktopInlineUiProviderLoginEnabled(capabilities),
 		receiptSurface: desktopFeatureEnabled(capabilities, "receipt_surface"),
+		receiptKind: desktopFeatureEnabled(capabilities, "receipt_kind"),
 	};
 }
 

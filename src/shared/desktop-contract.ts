@@ -2087,15 +2087,42 @@ export type CloudAnswer = z.infer<typeof cloudAnswer>;
  */
 export const RECEIPT_SURFACES = ["desktop", "relay-web", "native"] as const;
 export type ReceiptSurface = (typeof RECEIPT_SURFACES)[number];
+/**
+ * The closed receipt-kind vocabulary, spelled once so the schema cannot drift
+ * from the contract's own type. Mirrors the server's
+ * `interaction_timing.ReceiptKind`: absent `kind` means `open` (every pre-kind
+ * body and row is unchanged), `model`/`effort` are settings picks (join id =
+ * the settings-intent request_id UUID) and `answer` is an answer press (join
+ * id = the answer intent id, 32 lowercase hex).
+ */
+export const RECEIPT_KINDS = ["open", "model", "effort", "answer"] as const;
+export type ReceiptKind = (typeof RECEIPT_KINDS)[number];
+/** One bounded join id: the settings-intent request_id UUID or the answer intent id. */
+export const RECEIPT_JOIN_ID_PATTERN =
+	/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/;
 const receiptEpochMs = z.number().finite().min(0).max(1e14);
 const receiptSpanMs = z.number().finite().min(0).max(3_600_000);
 const interactionReceiptRequest = z
 	.object({
 		op: z.literal("interactions.receipt"),
-		streamId: z.string().regex(/^[0-9a-f]{32}$/),
+		/* The closed interaction kind; absent = the open receipt every pre-kind
+		 * client sends. Only sent when the server advertises `features.receipt_kind`. */
+		kind: z.enum(RECEIPT_KINDS).optional(),
+		/* The open receipt's first-paint stream id (absent on pick/answer receipts,
+		 * which have no open trace and carry `joinId` instead). */
+		streamId: z
+			.string()
+			.regex(/^[0-9a-f]{32}$/)
+			.optional(),
+		/* The pick/answer receipt's bounded join id (absent on open receipts). */
+		joinId: z.string().regex(RECEIPT_JOIN_ID_PATTERN).optional(),
 		sessionId,
 		clickMs: receiptEpochMs,
-		settledMs: receiptEpochMs,
+		/* When the route's reply arrived (the ACK): diagnostic only, never an end. */
+		ackMs: receiptEpochMs.optional(),
+		/* When the applied state was actually observed (pick/answer receipts). */
+		confirmedMs: receiptEpochMs.optional(),
+		settledMs: receiptEpochMs.optional(),
 		routedMs: receiptEpochMs.optional(),
 		parsedMs: receiptEpochMs.optional(),
 		paintedMs: receiptEpochMs.optional(),
@@ -14251,10 +14278,8 @@ export function desktopEndpoint(request: DesktopRequest): {
 			// key) so a new bounded stamp cannot be added to the schema and then
 			// silently dropped on the wire (the server model forbids extras).
 			const { op: _op, streamId, sessionId: session, ...fields } = request;
-			const body: Record<string, unknown> = {
-				stream_id: streamId,
-				session_id: session,
-			};
+			const body: Record<string, unknown> = { session_id: session };
+			if (streamId !== undefined) body.stream_id = streamId;
 			for (const [key, value] of Object.entries(fields)) {
 				if (value !== undefined)
 					body[key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)] =

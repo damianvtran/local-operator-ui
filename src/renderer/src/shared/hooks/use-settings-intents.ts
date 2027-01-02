@@ -1,3 +1,4 @@
+import { intentReceipts } from "@features/chat/intent-receipt";
 /*
  * THE SETTINGS-INTENT CLIENT: submit, retry, dismiss, hydrate, prefetch.
  *
@@ -84,6 +85,12 @@ export async function submitSettingsIntent(
 ): Promise<void> {
 	const store = useCanonicalSessionsStore.getState();
 	const requestId = uuidv4();
+	// The click is this call: it runs synchronously inside the picker gesture
+	// handler. Stamped only for model/effort and only when the connected server
+	// advertises `receipt_kind`; the receipt itself posts once the mirrored slot
+	// actually reads `applied` (the POST reply below, or the settings_intent
+	// frame the feed applies).
+	intentReceipts.beginSettingsPick(sessionId, pick.kind, requestId);
 	store.paintSettingsIntent(sessionId, { ...pick, requestId });
 	try {
 		const reply = await desktopResult<SettingsIntentSubmitResult>({
@@ -94,13 +101,18 @@ export async function submitSettingsIntent(
 			value: pick.value,
 			...(pick.effort !== undefined ? { effort: pick.effort } : {}),
 		});
+		const slots = reply.intents ?? { [pick.kind]: reply.intent };
 		useCanonicalSessionsStore
 			.getState()
-			.applySettingsIntentSlots(
-				sessionId,
-				reply.intents ?? { [pick.kind]: reply.intent },
-			);
+			.applySettingsIntentSlots(sessionId, slots);
+		intentReceipts.noteSettingsReply(
+			sessionId,
+			pick.kind,
+			requestId,
+			slots[pick.kind],
+		);
 	} catch (error) {
+		intentReceipts.abandonSettingsPick(requestId);
 		const control = error instanceof DesktopControlError ? error : null;
 		useCanonicalSessionsStore.getState().failSettingsIntent(
 			sessionId,
