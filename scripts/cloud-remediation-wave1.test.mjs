@@ -546,6 +546,76 @@ test("catalogue retains mixed-page clocks only within one account and accepts re
 	assert.deepEqual(await read({ mtime: 0 }), [0, 0]);
 });
 
+for (const action of ["send", "mixed correction"])
+	test(`a delayed dedicated retry cannot roll back a mixed-only ${action}`, async (t) => {
+		const id = "cloud:mixed";
+		const at = 1_700_000_000;
+		let clock = at + 123;
+		const proof = (seconds) => ({
+			conversation_activity_at: new Date(seconds * 1000).toISOString(),
+		});
+		const entered = Promise.withResolvers();
+		const held = Promise.withResolvers();
+		let retry = false;
+		const { client, store } = await mountCatalogue(t, ({ pathname }) => {
+			if (pathname.endsWith("/sessions"))
+				return {
+					body: {
+						sessions: [
+							{
+								id,
+								name: "Fixture",
+								locality: "cloud",
+								created_at: at,
+								mtime: at + 86400,
+								...proof(clock),
+							},
+						],
+					},
+				};
+			if (!retry) return { status: 503 };
+			entered.resolve();
+			return held.promise;
+		});
+		await eventually(
+			() =>
+				client
+					.getQueryCache()
+					.find({ queryKey: m.cloudKeys.sessions, exact: false })?.state
+					.status === "error" && !client.isFetching(),
+		);
+		await store.getState().fetchSessions();
+		const row = () => store.getState().sessionsById[id];
+		assert.equal(row().updated_at, at + 123);
+		assert.equal(store.getState().cloudSummaries[id], undefined);
+		const previous = currentHandler;
+		currentHandler = async (req) =>
+			req.method === "POST"
+				? { status: 202, body: { accepted: true } }
+				: previous(req);
+		retry = true;
+		const pending = client.refetchQueries({ queryKey: m.cloudKeys.sessions });
+		await entered.promise;
+		if (action === "send") {
+			assert.equal(
+				await m.admitChatDraft(`send:${id}`, sendInput("fixture"), id),
+				id,
+			);
+			assert.ok(row().updated_at > clock);
+			m.discardPendingSends(id);
+		} else {
+			clock = at + 45;
+			await store.getState().fetchSessions();
+			assert.equal(row().updated_at, clock);
+		}
+		const winning = row().updated_at;
+		held.resolve({
+			body: { summaries: [{ session_id: "mixed", ...proof(at + 123) }] },
+		});
+		await pending;
+		assert.equal(row().updated_at, winning);
+	});
+
 test("catalogue keeps generated and manual titles through empty detail reads", () => {
 	const store = m.useCanonicalSessionsStore;
 	const original = store.getState();
@@ -1339,6 +1409,46 @@ async function mountColdProfile(t, id) {
 	return { client, profile };
 }
 
+for (const event of ["sign-out", "profile absence"])
+	test(`cold pending to settled ${event} retires a saved press without a recovery draft`, async (t) => {
+		const store = m.useCanonicalSessionsStore;
+		const saved = store.getState();
+		const key = "lop.cloudPromptSeconds.v1";
+		const sid = "cloud:cold";
+		const born = 1_700_000_000;
+		store.setState(store.getInitialState(), true);
+		m.resetCloudAccess("fixture", true, "a");
+		const raw = { session_id: "cold", created_at: born, status: "running" };
+		store.getState().settleCloudCatalogue([m.normalizeCloudSession(raw)]);
+		currentHandler = async () => ({ status: 202, body: { accepted: true } });
+		assert.equal(
+			await m.admitChatDraft(`send:${sid}`, sendInput("test"), sid),
+			sid,
+		);
+		const { merge, partialize } = store.persist.getOptions();
+		store.setState(
+			merge(partialize(store.getState()), store.getInitialState()),
+			true,
+		);
+		assert.equal(store.getState().cloudDraftRecovery, undefined);
+		const { client } = await mountColdProfile(t, "a");
+		t.after(() => {
+			store.setState(saved);
+			localStorage.removeItem(key);
+		});
+		assert.ok(localStorage.getItem(key));
+		assert.equal(store.getState().cloudCatalogueEnabled, false);
+		if (event === "sign-out") m.beginRadientAuthoritySignOut(client);
+		else {
+			m.settleRadientAuthority(client, m.radientAuthorityEpoch(client));
+			client.setQueryData(m.radientUserKeys.user(), null);
+		}
+		assert.equal(localStorage.getItem(key), null);
+		m.resetCloudAccess("new", true, "a");
+		store.getState().settleCloudCatalogue([m.normalizeCloudSession(raw)]);
+		assert.equal(store.getState().sessionsById[sid].updated_at, born);
+	});
+
 for (const owner of ["same", "different", "signed out", "started writing"]) {
 	test(`paid restart: verified ${owner} account`, async (t) => {
 		const { key, store, selection, calls, replies, paid } = paidFixture(t);
@@ -1910,6 +2020,31 @@ test("a cold launch requires a verified account and live membership; correction,
 	assert.equal(clock(), undefined);
 	restart();
 	assert.equal(clock(), birth);
+	await send();
+	currentHandler = async (req) =>
+		req.method === "DELETE"
+			? { status: 200, body: { ok: true } }
+			: {
+					body: {
+						sessions: [
+							{
+								id,
+								locality: "cloud",
+								name: "Relisted",
+								status: "deleting",
+								created_at: birth,
+								mtime: press,
+							},
+						],
+					},
+				};
+	assert.ok((await store.getState().deleteSession(id)).ok);
+	assert.equal(store.getState().cloudSummaries[id], undefined);
+	assert.equal(localStorage.getItem(key), null);
+	await store.getState().fetchSessions();
+	assert.notEqual(clock(), press / 1000);
+	currentHandler = async () => ({ status: 202, body: { accepted: true } });
+	restart();
 	await send();
 	m.resetCloudAccess("verified", false);
 	assert.equal(localStorage.getItem(key), null);
@@ -2640,6 +2775,58 @@ test("a retry reuses the prompt and both identities after a lost create response
 	assert.equal(bodies[1].model, "vendor/leaf");
 	assert.equal(bodies[1].effort, "medium");
 });
+
+for (const mismatch of [false, true])
+	test(`upload readiness cannot replace a newer correction (wrong identity: ${mismatch})`, async (t) => {
+		const store = m.useCanonicalSessionsStore;
+		const saved = store.getState();
+		const id = "cloud:files";
+		const key = `send:${id}`;
+		const at = 1_700_000_000;
+		const raw = (time, sid = "files") => ({
+			...summaryWire(sid, "running"),
+			conversation_activity_at: new Date(time * 1000).toISOString(),
+		});
+		m.resetCloudAccess("files", true, "a");
+		store.getState().settleCloudCatalogue([m.normalizeCloudSession(raw(at))]);
+		m.stageCloudUploadFiles(key, [new File(["fixture"], "a.txt")]);
+		const entered = Promise.withResolvers();
+		const held = Promise.withResolvers();
+		const request = window.api.desktop.request;
+		const ops = [];
+		t.after(() => {
+			window.api.desktop.request = request;
+			m.clearQueuedCloudUploads(key);
+			m.discardPendingSends(id);
+			store.setState(saved);
+		});
+		window.api.desktop.request = async (req) => {
+			ops.push(req.op);
+			if (req.op === "cloud_sessions.get") {
+				entered.resolve();
+				return held.promise;
+			}
+			return { status: 503, body: {} };
+		};
+		const pending = m.admitChatDraft(key, sendInput("files"), id);
+		await entered.promise;
+		store
+			.getState()
+			.settleCloudCatalogue([m.normalizeCloudSession(raw(at + 300))]);
+		held.resolve({
+			status: 200,
+			body: raw(at + 10, mismatch ? "other" : "files"),
+		});
+		assert.equal(await pending, null);
+		assert.deepEqual(
+			ops,
+			mismatch
+				? ["cloud_sessions.get"]
+				: ["cloud_sessions.get", "cloud_sessions.upload"],
+		);
+		assert.equal(store.getState().sessionsById[id].updated_at, at + 300);
+		assert.equal(store.getState().sessionsById["cloud:other"], undefined);
+	});
 
 test("Stop during staged file preparation prevents late upload completion from steering", async () => {
 	const key = "draft-with-files-stop";

@@ -779,16 +779,31 @@ export function useCloudSessions(
 				live.cloudAccessGeneration !== start.cloudAccessGeneration
 			)
 				throw new Error("Cloud access changed");
-			const changed = (id: string) =>
-				start.cloudSummaries[id] !== live.cloudSummaries[id] ||
-				start.sessionsById[id]?.pinned !== live.sessionsById[id]?.pinned;
+			// A mixed-only row can receive a press or a correction before its
+			// first dedicated response. Its summary is still absent on both sides.
+			const changed = (id: string) => {
+				const was = start.sessionsById[id];
+				const now = live.sessionsById[id];
+				return (
+					start.cloudSummaries[id] !== live.cloudSummaries[id] ||
+					was?.pinned !== now?.pinned ||
+					was?.created_at !== now?.created_at ||
+					was?.updated_at !== now?.updated_at ||
+					was?.cloud_activity_fallback !== now?.cloud_activity_fallback
+				);
+			};
 			for (const id of rows.keys())
 				if (changed(id)) {
 					rows.delete(id);
 					partial = true;
 				}
 			const complete =
-				!partial && !cursor && start.cloudSummaries === live.cloudSummaries;
+				!partial &&
+				!cursor &&
+				start.cloudSummaries === live.cloudSummaries &&
+				!live.sessions.some(
+					(row) => row.locality === "cloud" && changed(row.session_id),
+				);
 			const items = [...rows.values()];
 			live.settleCloudCatalogue(items, {
 				capacityEnabled: true,
@@ -823,12 +838,20 @@ export function useCloudCatalogueSync(): void {
 	// A credential write retains the profile query until its replacement lands.
 	// Fence the independent Zustand cache synchronously, including A -> B -> A.
 	useLayoutEffect(() => {
+		// Recheck settled absence on mount too: the profile may have settled
+		// while a collapsed sidebar replaced the original subscriber.
+		let wasPending = true;
 		const sync = () => {
 			const { accountId } = observedRadientAuthority(client);
 			const owner = accountId ? radientAuthoritySnapshot(client) : null;
 			const st = useCanonicalSessionsStore.getState();
 			const profilePending = !owner && radientAuthorityPending(client);
+			// Pending and signed out are both ownerless, but only settled
+			// absence revokes the last cold-launch hints.
+			const settledAbsent = wasPending && !profilePending && !owner;
+			wasPending = profilePending;
 			if (
+				!settledAbsent &&
 				st.cloudCatalogueOwner === owner &&
 				(owner || !st.cloudCatalogueEnabled) &&
 				(!st.cloudDraftRecovery || profilePending)

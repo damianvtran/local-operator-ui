@@ -1693,6 +1693,107 @@ test("a Cloud stream status without proof cannot replay a snapshot over a newer 
 	assert.equal(clock(), born + 90);
 });
 
+test("only service summaries for this session can correct a confirmed clock, including across busy edges", async (t) => {
+	installWindow(t);
+	const store = useCanonicalSessionsStore;
+	const saved = store.getState();
+	resetCloudAccess("owner", true, "account");
+	const hook = await mountHook(t);
+	t.after(() => {
+		discardPendingSends(SESSION);
+		store.setState(saved, true);
+	});
+	const push = (body) => hook.push(subscribers[0], body);
+	const clock = () => store.getState().sessionsById[SESSION].updated_at;
+	const at = 1_700_000_000;
+	const proof = (seconds) => ({
+		conversation_activity_at: new Date(seconds * 1000).toISOString(),
+	});
+	await push(snapshot("e1", 1, "running"));
+	const request = window.api.desktop.request;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.steer")
+			return { status: 202, body: { accepted: true } };
+		if (req.op === "sessions.list")
+			return {
+				status: 200,
+				body: {
+					sessions: [
+						{
+							id: SESSION,
+							locality: "cloud",
+							name: "Cloud task",
+							created_at: at,
+							mtime: at + 86400,
+							...proof(at + 90),
+						},
+					],
+				},
+			};
+		return request(req);
+	};
+	await act(async () => {
+		assert.equal(
+			await admitChatDraft(
+				`send:${SESSION}`,
+				{
+					text: "confirmed",
+					attachments: [],
+					images: [],
+					mode: "prompt",
+					cwd: "/workspace",
+				},
+				SESSION,
+			),
+			SESSION,
+		);
+	});
+	const confirmed = clock();
+	assert.ok(confirmed > at + 90);
+	const savedTime = () => store.getState().cloudPrompts.get(SESSION);
+	assert.equal(savedTime(), confirmed);
+	await push(
+		runner(2, false, [], { session: { session_id: BARE, ...proof(at + 30) } }),
+	);
+	await push(
+		frame("e1", 3, {
+			type: "session_status",
+			session_id: "other",
+			session: { ...SUMMARY("running"), ...proof(at + 40) },
+		}),
+	);
+	await push(
+		frame("e1", 4, {
+			type: "session_status",
+			session_id: BARE,
+			session: {
+				...SUMMARY("running"),
+				session_id: "other",
+				...proof(at + 50),
+			},
+		}),
+	);
+	assert.equal(clock(), confirmed);
+	assert.equal(savedTime(), confirmed);
+	await push(
+		frame("e1", 5, {
+			type: "session_status",
+			session_id: BARE,
+			session: { ...SUMMARY("running"), ...proof(at + 60) },
+		}),
+	);
+	assert.equal(clock(), at + 60);
+	assert.equal(savedTime(), undefined);
+	await act(async () => {
+		await store.getState().fetchSessions();
+	});
+	assert.equal(clock(), at + 90);
+	assert.equal(store.getState().cloudSummaries[SESSION].updatedAt, at + 90);
+	await push(runner(6, true, []));
+	await push(runner(7, false, []));
+	assert.equal(clock(), at + 90);
+});
+
 test("changing Cloud authority retires the old stream and its catalogue writes", async (t) => {
 	installWindow(t);
 	const original = useCanonicalSessionsStore.getState();
@@ -1982,7 +2083,13 @@ test("a refused upload keeps its recovery row without waiting for an agent", asy
 	);
 });
 
-for (const outcome of ["gateway", "disconnect", "refused"]) {
+for (const outcome of [
+	"gateway",
+	"disconnect",
+	"refused",
+	"late exact",
+	"late exact remount",
+]) {
 	test(`a cloud steer with a ${outcome} reply stays idle until a matching runner receipt`, async (t) => {
 		installWindow(t);
 		const key = `send:${SESSION}`;
@@ -1996,9 +2103,14 @@ for (const outcome of ["gateway", "disconnect", "refused"]) {
 				: { status: 502, body: { error: { code: "relay_unavailable" } } };
 		};
 		const store = useCanonicalSessionsStore;
-		store.setState({ drafts: {}, cloudRefusals: {} });
-		t.after(() => store.setState({ drafts: {}, cloudRefusals: {} }));
+		const saved = store.getState();
+		store.setState({
+			drafts: {},
+			cloudRefusals: {},
+			cloudCatalogueOwner: "owner",
+		});
 		const hook = await mountHook(t);
+		t.after(() => store.setState(saved));
 		const channel = subscribers[0];
 		const earlier = { kind: "user", id: "old", text };
 		await hook.push(channel, snapshot("e1", 1, "running", [earlier]));
@@ -2021,7 +2133,7 @@ for (const outcome of ["gateway", "disconnect", "refused"]) {
 		const draft = store.getState().drafts[key];
 		assert.ok(draft.error);
 		assert.equal(draft.admissionAttempted, outcome !== "refused");
-		if (outcome === "disconnect") {
+		if (outcome === "disconnect" || outcome === "late exact remount") {
 			discardPendingSends(SESSION);
 			assert.equal(resynthesisePendingSend(key, draft), true);
 		}
@@ -2035,15 +2147,21 @@ for (const outcome of ["gateway", "disconnect", "refused"]) {
 		assert.equal(hook.latest().turnRunning, false);
 		assert.ok(store.getState().drafts[key]?.error);
 		assert.equal(rows().filter((row) => row.local).length, 1);
+		const exact = outcome.startsWith("late exact");
+		const id = exact ? draft.admissionRequestId : "new";
 		await hook.push(
 			channel,
-			runner(3, true, [...history, { kind: "user", id: "new", text }]),
+			runner(3, true, [...history, { kind: "user", id, text }]),
+		);
+		assert.equal(
+			store.getState().sessionsById[SESSION].updated_at,
+			exact ? draft.submittedAt / 1000 : 0,
 		);
 		const confirmed = outcome !== "refused";
 		assert.equal(rows().filter((row) => row.local).length, confirmed ? 0 : 1);
 		assert.equal(
-			rows().find((row) => row.id === "new").mountKey,
-			confirmed ? draft.admissionRequestId : undefined,
+			rows().find((row) => row.id === id).mountKey,
+			confirmed && !exact ? draft.admissionRequestId : undefined,
 		);
 		assert.equal(Boolean(store.getState().drafts[key]?.error), !confirmed);
 		assert.equal(

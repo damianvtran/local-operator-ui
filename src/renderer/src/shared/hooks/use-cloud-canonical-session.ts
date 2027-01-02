@@ -355,6 +355,7 @@ export function useCloudCanonicalSession(
 						sessionId,
 						mountKey,
 						waiting[at].unconfirmedCloudDraft,
+						mountKey === row.id ? accessGeneration : undefined,
 					);
 					waiting.splice(at, 1);
 					if (!waiting.length) break;
@@ -511,14 +512,17 @@ export function useCloudCanonicalSession(
 				(frame) => {
 					if (disposed || !stillOwned() || ticket !== generation) return;
 					const before = stream.getState();
-					const result = applyCloudSseFrameToState(before, frame);
+					const result = applyCloudSseFrameToState(before, frame, bareId);
 					if (
 						result.cloudSessionId != null &&
 						result.cloudSessionId !== bareId &&
 						result.cloudSessionId !== sessionId
 					)
 						return;
-					if (result.action === "ignored") return;
+					if (result.action === "ignored") {
+						if (result.state !== before) stream.setState(result.state, true);
+						return;
+					}
 					const isProjection =
 						result.state.projection !== stream.getState().projection;
 					if (isProjection) {

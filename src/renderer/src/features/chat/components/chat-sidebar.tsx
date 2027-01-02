@@ -5606,6 +5606,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 			: "";
 		const isCloudRow = row.locality === "cloud";
 		const cloudBirth = showsCloudBirth(row, view.basis);
+		// Reserve more room for long translations and spelled-out ages. Use
+		// the actual copy, not a locale list or a synchronous layout read.
+		const birthLabel = cloudBirth ? t("ui.chat.sidebar_view.created") : "";
+		const longBirth =
+			cloudBirth &&
+			birthLabel.length + relativeTime(row, listNow, view.basis).length > 16;
 		const cloudHost = isCloudRow ? remoteClause(row, null) : "";
 		const remoteUnreachable = remote ? remoteUnreachableClause(row) : "";
 		/*
@@ -6306,9 +6312,23 @@ export const ChatSidebar = memo(function ChatSidebar({
 											{cloudBirth && (
 												<>
 													{/* Match the Created choice's glyph when a full label would crowd out the title. */}
-													<Calendar className="size-3.5 @min-[240px]/clock:hidden" />
-													<span className="hidden max-w-[32cqi] truncate font-sans text-meta @min-[240px]/clock:block">
-														{t("ui.chat.sidebar_view.created")}
+													<Calendar
+														className={cn(
+															"size-3.5",
+															longBirth
+																? "@min-[21rem]/clock:hidden"
+																: "@min-[240px]/clock:hidden",
+														)}
+													/>
+													<span
+														className={cn(
+															"hidden max-w-[42cqi] truncate font-sans text-meta",
+															longBirth
+																? "@min-[21rem]/clock:block"
+																: "@min-[240px]/clock:block",
+														)}
+													>
+														{birthLabel}
 													</span>
 												</>
 											)}

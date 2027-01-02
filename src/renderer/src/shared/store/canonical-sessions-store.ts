@@ -7709,6 +7709,7 @@ export function confirmCloudEcho(
 	sessionId: string,
 	requestId: string,
 	key?: string,
+	exactGeneration?: number,
 ) {
 	if (!confirmedAdmissions.has(requestId)) confirmDurableAdmission(requestId);
 	if (!key) return;
@@ -7721,6 +7722,10 @@ export function confirmCloudEcho(
 		composerIdentityFor(key, draft.sessionId) !== sessionId
 	)
 		return;
+	// Lost replies drop the in-flight receipt. Only this still-bound claim
+	// survives remount, and only its exact owner ID proves the original press.
+	if (exactGeneration !== undefined && draft.submittedAt)
+		recordCloudPrompt(sessionId, draft.submittedAt, exactGeneration);
 	store.setCloudRefusal(cloudRefusalKey(sessionId, key), null);
 	useConversationInputStore.getState().reconcileDelivered(sessionId);
 	void adoptPendingConsole(key, sessionId);
@@ -7928,6 +7933,9 @@ export function resetCloudAccess(
 	{ profilePending = false } = {},
 ): void {
 	const state = useCanonicalSessionsStore.getState();
+	// The signed-out transition can settle while the pending profile has
+	// already disabled the catalogue. Revoke even on that otherwise no-op edge.
+	if (!owner && !enabled && !profilePending) forgetCloudPromptTimes();
 	if (
 		!state.cloudDraftRecovery &&
 		state.cloudCatalogueOwner === owner &&
@@ -7936,7 +7944,7 @@ export function resetCloudAccess(
 		return;
 	// A pending profile on cold launch isn't a denial. Once an authority
 	// existed, changing it or losing access retires every local estimate.
-	if (state.cloudCatalogueOwner || (!profilePending && !enabled))
+	if (state.cloudCatalogueOwner && (owner || profilePending))
 		forgetCloudPromptTimes();
 	const cloud = (id?: string | null) => !!id?.startsWith(CLOUD_SESSION_PREFIX);
 	const drafts = { ...state.drafts };
@@ -8111,6 +8119,7 @@ export async function waitForCloudSessionRunning(
 			generation !== useCanonicalSessionsStore.getState().cloudAccessGeneration
 		)
 			throw new CloudRefusal({ status: 403 });
+		const start = useCanonicalSessionsStore.getState();
 		const res = await cloudBffEnvelope({
 			op: "cloud_sessions.get",
 			sessionId: upstreamSessionId,
@@ -8129,18 +8138,22 @@ export async function waitForCloudSessionRunning(
 			sessionField && typeof sessionField === "object" ? sessionField : raw
 		) as Record<string, unknown> | null;
 		const summary = detail ? normalizeCloudSession(detail) : null;
+		if (summary && summary.sessionId !== upstreamSessionId)
+			throw new CloudRefusal({ status: 502 });
 		if (summary) lastSummary = summary;
 		const st =
 			summary?.status ??
 			(detail && typeof detail.status === "string" ? detail.status : null);
 		if (st === "running") {
+			// Readiness may still allow this upload, but a delayed poll isn't
+			// evidence against an intervening catalogue correction or a removal.
+			const live = useCanonicalSessionsStore.getState();
 			if (
 				summary &&
-				generation ===
-					useCanonicalSessionsStore.getState().cloudAccessGeneration
-			) {
-				useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
-			}
+				start.sessionsById[summary.canonicalId] ===
+					live.sessionsById[summary.canonicalId]
+			)
+				live.settleCloudCatalogue([summary]);
 			return summary ?? lastSummary;
 		}
 		if (st === "capacity_unavailable") {
@@ -9157,6 +9170,41 @@ function withSessionInvariants(
 		)
 	) {
 		record = { ...record, sessionsById: buildSessionsById(record.sessions) };
+	}
+	// Mixed pages can correct the row independently of the dedicated list.
+	// Keep clock mirrors atomic so a busy-only stream edge cannot put a stale
+	// summary back. A tombstone also retires the private summary itself.
+	if (record.sessionsById || record.forgotten) {
+		const summaries = record.cloudSummaries ?? state.cloudSummaries;
+		let next = summaries;
+		for (const [id, summary] of Object.entries(summaries)) {
+			if ((record.forgotten ?? state.forgotten)[id]) {
+				if (next === summaries) next = { ...summaries };
+				delete next[id];
+				continue;
+			}
+			const row = record.sessionsById?.[id];
+			if (
+				row?.locality !== "cloud" ||
+				row === state.sessionsById[id] ||
+				row.cloud_activity_fallback === undefined
+			)
+				continue;
+			if (
+				summary.updatedAt === row.updated_at &&
+				summary.createdAt === row.created_at &&
+				summary.activityFallback === row.cloud_activity_fallback
+			)
+				continue;
+			if (next === summaries) next = { ...summaries };
+			next[id] = {
+				...summary,
+				createdAt: row.created_at ?? 0,
+				updatedAt: row.updated_at ?? 0,
+				activityFallback: row.cloud_activity_fallback,
+			};
+		}
+		if (next !== summaries) record = { ...record, cloudSummaries: next };
 	}
 	if (
 		record.cloudSummaries ||
