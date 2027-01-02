@@ -351,6 +351,69 @@ export function snapshotPageIsPaintedTail(
 }
 
 /**
+ * THE CHEAP, PRE-FOLD SEED CHECKS: a snapshot frame whose payload cannot seed a
+ * pane whatever the transcript holds.
+ *
+ * ONE RULE, TWO READERS. `tryBuildPrewarmedSnapshotSeed` returns the label so
+ * the open trace can print why a mount had no seed; the click's
+ * `deliveredPrewarmedSnapshotProof` asks whether the seed will be built at all
+ * (see that function for why the composer's unlock is tied to it). A second
+ * spelling of these checks would be a way for the proof to vouch for a frame
+ * the seed then refuses.
+ */
+export function snapshotSeedRefusal(
+	frame: SnapshotFrame,
+):
+	| "parse"
+	| "no-frontend"
+	| "no-history"
+	| "cursor-missing"
+	| "page-empty"
+	| null {
+	const snapshot = frame.payload;
+	if (!snapshot || typeof snapshot !== "object") return "parse";
+	const snapshotFrontend = snapshot.frontend?.snapshot;
+	if (!snapshotFrontend || typeof snapshotFrontend !== "object")
+		return "no-frontend";
+	const history = snapshot.history;
+	if (!history || typeof history !== "object") return "no-history";
+	if (history.cursor_missing) return "cursor-missing";
+	const pageProvesHistory =
+		history.entries.length > 0 || (history.collapsed_segments?.length ?? 0) > 0;
+	if (!pageProvesHistory) return "page-empty";
+	return null;
+}
+
+/**
+ * WHETHER A DELIVERED PREWARM SNAPSHOT CAN STAND AS PROOF THAT THIS SESSION IS
+ * LIVE, and the session it names when it can (`null` otherwise).
+ *
+ * WHY THE VALIDATION WINDOW MAY BE SKIPPED ON THIS PROOF (the click path passes
+ * it to `openSession`). The window exists to keep the composer shut until the
+ * conversation is confirmed to exist; a prewarm record's buffered snapshot is
+ * that confirmation, already in the renderer before the click. But the composer
+ * unblocks in the same render that mounts the pane, so the confirmation has to
+ * be the one the pane will PAINT from: the frame must parse and name this exact
+ * session (identity and shape, `parsePrewarmedSnapshotFrame`), and the seed's
+ * own pre-fold checks must accept it (`snapshotSeedRefusal`) - frontend,
+ * history, an un-missing cursor, a page that proves rows. A frame the seed
+ * would refuse is left to the replay fold, and the window stays open exactly as
+ * it does today.
+ *
+ * THE PARSE IS CACHED. `parsePrewarmedSnapshotFrame` records its result in
+ * `lastSnapshotParse`, so the pane's mount seed read (same `data` string, same
+ * click task) reuses this parse and pays no second `JSON.parse`.
+ */
+export function deliveredPrewarmedSnapshotProof(
+	sessionId: string,
+	data: string,
+): string | null {
+	const frame = parsePrewarmedSnapshotFrame(sessionId, data);
+	if (frame === null) return null;
+	return snapshotSeedRefusal(frame) === null ? sessionId : null;
+}
+
+/**
  * Build the snapshot-applied seed for a prewarmed frame, or `null` when the
  * frame is not seedable (see the refusal list on `PrewarmedSnapshotSeed`).
  *
@@ -372,17 +435,13 @@ export function tryBuildPrewarmedSnapshotSeed(input: {
 	now?: number;
 }): { seed: PrewarmedSnapshotSeed } | { refusal: PrewarmSeedRefusal } {
 	const { sessionId, frame, projection } = input;
+	const preFoldRefusal = snapshotSeedRefusal(frame);
+	if (preFoldRefusal !== null) return { refusal: preFoldRefusal };
 	const snapshot = frame.payload;
-	if (!snapshot || typeof snapshot !== "object") return { refusal: "parse" };
 	const snapshotFrontend = snapshot.frontend?.snapshot;
-	if (!snapshotFrontend || typeof snapshotFrontend !== "object")
-		return { refusal: "no-frontend" };
 	const history = snapshot.history;
-	if (!history || typeof history !== "object") return { refusal: "no-history" };
-	if (history.cursor_missing) return { refusal: "cursor-missing" };
 	const pageProvesHistory =
 		history.entries.length > 0 || (history.collapsed_segments?.length ?? 0) > 0;
-	if (!pageProvesHistory) return { refusal: "page-empty" };
 	const cursor: DesktopStreamCursor = { epoch: frame.epoch, seq: frame.seq };
 	const base = input.baseTranscript ?? EMPTY_TRANSCRIPT;
 	// The snapshot arm's page flags, mirrored (agent review round 1, MAJOR 2): the

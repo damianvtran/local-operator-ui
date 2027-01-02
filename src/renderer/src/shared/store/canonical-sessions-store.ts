@@ -5316,6 +5316,30 @@ export type SidebarCallout = {
 	urgentAtMs?: number;
 	urgentItemKeys?: readonly string[];
 };
+/**
+ * PROOF THAT A CONVERSATION IS ALREADY LIVE IN THIS RENDERER, handed to
+ * `openSession` so it may commit the switch WITHOUT opening its validation
+ * window (`validatingSessionId`).
+ *
+ * WHY THE PROOF IS AN EXPLICIT ARGUMENT. The window used to stay open until the
+ * conversation's own stream confirmed it (`confirmSessionLive`, reported by the
+ * pane's effect) - which on a seeded switch means the composer gates on a
+ * passive effect one commit after the click, for a session whose snapshot the
+ * renderer was already holding. The store cannot see the transport, and it must
+ * not guess from its own state: the caller that holds the evidence passes it
+ * here, and every caller that has none (deep links, the route effect, the
+ * schedules rows) omits it and keeps today's window.
+ *
+ * WHY IT CARRIES THE SESSION ID. Evidence is about ONE conversation: a proof
+ * whose `sessionId` is not the session being opened proves nothing about the
+ * target and is refused (the window opens as today).
+ */
+export type OpenSessionLiveProof = {
+	/** Which evidence vouches for liveness; the delivered prewarm snapshot today. */
+	source: "prewarmed-snapshot";
+	/** The conversation the evidence names; must equal the id being opened. */
+	sessionId: string;
+};
 /** Per session, keep each exact aggregate stamp and its observed item revisions.
  * A visit is not a high-water mark: older unseen notices can surface later. */
 export type SidebarCalloutVisitMap = ReadonlyMap<
@@ -6043,6 +6067,15 @@ export type CanonicalSessionsState = {
 	 * canonical.status]` deps do not change; `chat-page` therefore also reports
 	 * a stream that is ALREADY live when the window opens (its effect reads this
 	 * field too), so that shape is closed in the same commit.
+	 *
+	 * AND ONE SWITCH NEVER OPENS IT AT ALL: `openSession`'s `liveProof` arm (see
+	 * `OpenSessionLiveProof`). When the click rule already holds this exact
+	 * session's delivered prewarm snapshot and the pane will seed its first commit
+	 * from it (`deliveredPrewarmedSnapshotProof`), the proof IS the confirmation
+	 * the window waits for, and the switch commits with `validatingSessionId`
+	 * null - the composer unblocks in the same render that paints those rows
+	 * instead of one passive effect later. Every switch without that proof opens
+	 * the window exactly as above.
 	 */
 	validatingSessionId: string | null;
 	/** A draft handoff needs its own stream receipt, not just a cleared send gate. */
@@ -6831,6 +6864,12 @@ export type CanonicalSessionsState = {
 		validationTicket?: object,
 		replyToken?: string,
 		callout?: SidebarCallout,
+		/**
+		 * Proof that the conversation is already live in this renderer (see
+		 * `OpenSessionLiveProof`). Omitted - or naming another session - the
+		 * switch opens the validation window exactly as before.
+		 */
+		liveProof?: OpenSessionLiveProof,
 	) => Promise<boolean>;
 	stageDraft: (target?: ChatTarget, fresh?: boolean) => string;
 	/**
@@ -11724,7 +11763,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					return { ...state, sessions };
 				});
 			},
-			openSession: async (sessionId, validationTicket, replyToken, callout) => {
+			openSession: async (
+				sessionId,
+				validationTicket,
+				replyToken,
+				callout,
+				liveProof,
+			) => {
 				/*
 				 * RE-SELECTING THE ROW THE VIEW IS ALREADY ON IS A NO-OP.
 				 *
@@ -11813,10 +11858,31 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 */
 				// Fold the read-ack rearm into the same store update so opening a
 				// conversation triggers one state transition and one persist write.
+				/*
+				 * A PROVEN-LIVE SWITCH SKIPS THE VALIDATION WINDOW.
+				 *
+				 * `validatingSessionId` exists to keep a send off a conversation nothing
+				 * has confirmed yet. A caller that holds proof the conversation is
+				 * already live in this renderer - today the click path, whose prewarm
+				 * record has already delivered this exact session's snapshot and will
+				 * seed the pane's first commit from it (`deliveredPrewarmedSnapshotProof`,
+				 * `open-conversation.ts`) - passes that proof as `liveProof` and the
+				 * window never opens: the composer unblocks in the same commit that paints
+				 * the snapshot's rows, instead of one passive effect later.
+				 *
+				 * FAIL-CLOSED ON ANYTHING LESS. A missing proof, an unknown `source`, or a
+				 * proof naming another session opens the window exactly as before, so
+				 * every non-seeded switch keeps the stream-confirmed bound. The draft
+				 * handoff receipt (`sessionValidationReceipt`) is NOT skipped: it still
+				 * waits for the pane's live report.
+				 */
+				const provenLive =
+					liveProof?.source === "prewarmed-snapshot" &&
+					liveProof.sessionId === sessionId;
 				set((state) => ({
 					activeSessionId: sessionId,
 					activeDraftKey: null,
-					validatingSessionId: sessionId,
+					validatingSessionId: provenLive ? null : sessionId,
 					sessionValidationReceipt: validationTicket
 						? { ticket: validationTicket, status: "pending" }
 						: null,

@@ -379,6 +379,90 @@ test("re-selecting the row the view is already on does not reopen the window", a
 });
 
 /*
+ * THE PROVEN-LIVE SKIP (perf/skip-validation). `openSession`'s validation
+ * window is the stretch in which the composer refuses a send because nothing
+ * has confirmed the target exists. A caller that ALREADY holds that proof -
+ * today the click rule, when the prewarm record has delivered this exact
+ * session's snapshot and the pane will seed its first commit from it - passes
+ * it as `liveProof` and the window never opens: the composer unblocks in the
+ * same commit that paints the snapshot's rows. Everything short of that proof
+ * opens the window exactly as before (fail-closed): a missing proof, an unknown
+ * source, a proof naming another session, or a malformed one.
+ */
+test("a liveProof naming the opened session commits without a validation window", async () => {
+	reset();
+	assert.equal(
+		await store
+			.getState()
+			.openSession(TARGET, undefined, undefined, undefined, {
+				source: "prewarmed-snapshot",
+				sessionId: TARGET,
+			}),
+		true,
+	);
+	assert.equal(store.getState().activeSessionId, TARGET);
+	assert.equal(store.getState().activeDraftKey, null);
+	assert.equal(store.getState().validatingSessionId, null);
+	// The send gate reads the same state: the proof is its evidence, so a send
+	// is admitted in the click's own frame.
+	assert.equal(await admitChatDraft(SEND_KEY, SEND, TARGET), TARGET);
+	assert.deepEqual(
+		calls.map((request) => request.op),
+		["sessions.message"],
+	);
+});
+
+test("a liveProof for another session, an unknown source, or a malformed proof still opens the window", async () => {
+	const proofs = [
+		{ source: "prewarmed-snapshot", sessionId: OTHER },
+		{ source: "untrusted-source", sessionId: TARGET },
+		{ source: "prewarmed-snapshot" },
+		{ sessionId: TARGET },
+		null,
+		false,
+	];
+	for (const proof of proofs) {
+		reset();
+		assert.equal(
+			await store
+				.getState()
+				.openSession(TARGET, undefined, undefined, undefined, proof),
+			true,
+		);
+		assert.equal(store.getState().activeSessionId, TARGET);
+		assert.equal(
+			store.getState().validatingSessionId,
+			TARGET,
+			`proof ${JSON.stringify(proof)} must not skip the window`,
+		);
+		await assert.rejects(admitChatDraft(SEND_KEY, SEND, TARGET), (error) =>
+			refusedByReadWindow(error),
+		);
+		assert.deepEqual(calls, []);
+	}
+});
+
+test("a liveProof skips the send window but not a draft handoff receipt", async () => {
+	reset();
+	const ticket = {};
+	await store.getState().openSession(TARGET, ticket, undefined, undefined, {
+		source: "prewarmed-snapshot",
+		sessionId: TARGET,
+	});
+	assert.equal(store.getState().validatingSessionId, null);
+	assert.deepEqual(store.getState().sessionValidationReceipt, {
+		ticket,
+		status: "pending",
+	});
+	// The pane's own live report is still what confirms the handoff.
+	store.getState().confirmSessionLive(TARGET, TARGET);
+	assert.deepEqual(store.getState().sessionValidationReceipt, {
+		ticket,
+		status: "confirmed",
+	});
+});
+
+/*
  * THE BUSY OWNER (backend workstream A's `runtime_busy`): the daemon refuses a
  * control call in ~3 s when the session's owner is alive and not answering, and
  * says a resend with the SAME request id is safe. The store absorbs a few of
