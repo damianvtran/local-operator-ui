@@ -20,6 +20,15 @@
  * is the answer's join id). The ACK (`ackMs`) is a separate stamp and never an
  * end; a failed or superseded intent posts nothing.
  *
+ * THE CORRELATORS. An answer press is joined to the intent that applies it: a
+ * pending gate by `request_id`, a queued ask (`ask_id`) by `ask_id`, and a
+ * batch approval press (`sessions.answerBatch`) by EVERY `request_id` its one
+ * batch intent carries as `target.request_ids` — one gesture, one intent, one
+ * receipt. The queued-ask and batch doors call the same `beginAnswerPress` /
+ * `noteAnswerReply` / `abandon` sequence from `ask-answer.ts` (the one choke
+ * point every surface's queued-ask submit and batch submit funnels through),
+ * so no surface can answer without stamping its click.
+ *
  * WHAT IT MUST NEVER DO. Block rendering (the transport runs on a later timer
  * task), retry, loop or surface an error (the transport swallows everything,
  * a 404 from an older server is ignored). Each tracked gesture reports at most
@@ -53,6 +62,8 @@ const MAX_PENDING = 64;
 /** A gesture older than this never confirms (bounded map; no timer). */
 const PENDING_TTL_MS = 10 * 60 * 1000;
 
+/** The server's own bound on `request_ids` in one batch answer (`AnswerBatch`). */
+const MAX_BATCH_KEYS = 100;
 /** The receipt kinds this module reports (an open receipt is `open-receipt.ts`). */
 export type IntentReceiptKind = "model" | "effort" | "answer";
 
@@ -63,8 +74,19 @@ type PendingReceipt = {
 	ackMs?: number;
 	/** Answer presses only: the intent id learned from the 202 reply. */
 	intentId?: string;
-	/** Answer presses only: the gate correlator the frame's target carries. */
-	gateKey?: string;
+	/** Answer presses only: the gate correlator(s) the frame's target carries. */
+	gateKeys?: readonly string[];
+};
+
+/**
+ * The correlator(s) one answer press resolves: a pending gate's `request_id`,
+ * a queued ask's `ask_id`, or — for one batch approval press — every request
+ * id its batch intent carries (`target.request_ids`).
+ */
+export type AnswerPressGate = {
+	request_id?: string | null;
+	ask_id?: string | null;
+	request_ids?: readonly string[] | null;
 };
 
 /** A finite, non-negative, bounded stamp rounded to 0.1 ms, or undefined. */
@@ -188,10 +210,7 @@ export interface IntentReceiptTracker {
 	 * `noteAnswerReply`/`abandon`, or null when nothing is tracked (older server,
 	 * or a gate with no correlator).
 	 */
-	beginAnswerPress(
-		sessionId: string,
-		gate: { request_id?: string | null; ask_id?: string | null },
-	): string | null;
+	beginAnswerPress(sessionId: string, gate: AnswerPressGate): string | null;
 	/** The sessions.answer reply arrived: records the ack / intent id, confirms if applied. */
 	noteAnswerReply(token: string | null, reply: unknown): void;
 	/** A live `answer_intent` feed frame arrived: confirms on `applied`. */
@@ -317,13 +336,24 @@ export function createIntentReceiptTracker(
 		},
 		beginAnswerPress(sessionId, gate) {
 			if (!SESSION_ID.test(sessionId)) return null;
-			const gateKey =
-				typeof gate.request_id === "string" && gate.request_id
-					? gate.request_id
-					: typeof gate.ask_id === "string" && gate.ask_id
-						? gate.ask_id
-						: null;
-			if (gateKey === null) return null;
+			const gateKeys: string[] = [];
+			if (Array.isArray(gate.request_ids)) {
+				for (const id of gate.request_ids) {
+					if (typeof id !== "string" || !id) continue;
+					if (!gateKeys.includes(id)) gateKeys.push(id);
+					if (gateKeys.length >= MAX_BATCH_KEYS) break;
+				}
+			}
+			if (gateKeys.length === 0) {
+				const single =
+					typeof gate.request_id === "string" && gate.request_id
+						? gate.request_id
+						: typeof gate.ask_id === "string" && gate.ask_id
+							? gate.ask_id
+							: null;
+				if (single !== null) gateKeys.push(single);
+			}
+			if (gateKeys.length === 0) return null;
 			let enabled = false;
 			try {
 				enabled = deps.enabled();
@@ -338,7 +368,7 @@ export function createIntentReceiptTracker(
 				kind: "answer",
 				sessionId,
 				clickMs: nowMs,
-				gateKey,
+				gateKeys,
 			});
 			return token;
 		},
@@ -347,10 +377,15 @@ export function createIntentReceiptTracker(
 			const entry = pending.get(token);
 			if (!entry) return;
 			const nowMs = deps.now();
-			entry.ackMs = nowMs;
+			// The first reply is the gesture's acknowledgement; a sequential batch
+			// fallback posts several, and the first intent id is the one it joins.
+			if (entry.ackMs === undefined) entry.ackMs = nowMs;
 			if (reply === null || typeof reply !== "object") return;
 			const fields = reply as { intent_id?: unknown; state?: unknown };
-			if (validJoinId("answer", fields.intent_id)) {
+			if (
+				entry.intentId === undefined &&
+				validJoinId("answer", fields.intent_id)
+			) {
 				entry.intentId = fields.intent_id;
 			}
 			if (fields.state === "applied" && entry.intentId !== undefined) {
@@ -360,13 +395,22 @@ export function createIntentReceiptTracker(
 		observeAnswerIntentFrame(sessionId, intent) {
 			if (!intent || typeof intent.id !== "string") return;
 			const target = intent.target;
+			const targetRequestIds = Array.isArray(target?.request_ids)
+				? target.request_ids
+				: null;
 			for (const [token, entry] of pending) {
 				if (entry.kind !== "answer" || entry.sessionId !== sessionId) continue;
 				const byId = entry.intentId === intent.id;
+				const keys = entry.gateKeys;
 				const byTarget =
-					entry.gateKey !== undefined &&
-					(target?.request_id === entry.gateKey ||
-						target?.ask_id === entry.gateKey);
+					keys !== undefined &&
+					((typeof target?.request_id === "string" &&
+						keys.includes(target.request_id)) ||
+						(typeof target?.ask_id === "string" &&
+							keys.includes(target.ask_id)) ||
+						targetRequestIds?.some(
+							(id) => typeof id === "string" && keys.includes(id),
+						) === true);
 				if (!byId && !byTarget) continue;
 				if (intent.state === "applied") {
 					if (validJoinId("answer", intent.id)) {
