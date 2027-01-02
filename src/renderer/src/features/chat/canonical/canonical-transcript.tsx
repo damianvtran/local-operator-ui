@@ -239,6 +239,7 @@ import {
 } from "../missing-session-notice";
 import {
 	type PanePaintTrace,
+	afterNextPaint,
 	createPanePaintTrace,
 	openTrace,
 	tracePanePaint,
@@ -522,11 +523,48 @@ import {
 const WINDOW = 60;
 const WINDOW_STEP = 60;
 /**
+ * THE SEEDED-SWITCH FIRST-COMMIT ROW BUDGET (perf/switch-row-budget).
+ *
+ * WHY. A prewarmed replay mounts its pane with the snapshot already in hand
+ * (`useDeferredTranscriptMount` mounts the real transcript in the click
+ * commit), so `CanonicalTranscriptPane` used to commit the whole snap-expanded
+ * window - up to `PAINT_CACHE_MAX_ROWS` (200) rows - inside the click task:
+ * measured on the operator's logs as 74 ms median click->routed, 45% of the
+ * 170.9 ms click->painted. The click commit now mounts only the newest
+ * `SWITCH_FIRST_PAINT_ROWS` rows - roughly a viewport plus the screen above it,
+ * the rows the reader actually reads first - and the rest of the cached window
+ * is appended after the first paint, above the read anchor, with the same
+ * rows in the same order once settled.
+ *
+ * The budget never drops the rows between a saved reading place and the tail:
+ * a scrolled-up return has to find its anchor in the first commit for
+ * `restoreReader` to restore it (see `restoredRowIndex`).
+ */
+export const SWITCH_FIRST_PAINT_ROWS = 30;
+/**
  * Upper bound on automatic live-tail window retention so long open sessions
  * keep already-visible turns mounted across live appends/span expansions while
  * DOM virtualization keeps mounted DOM nodes constant.
  */
 const MAX_LIVE_TAIL_WINDOW = 2000;
+
+/**
+ * The row index a saved reading place names, or -1 when it is pinned or not in
+ * the loaded rows. A condensed bar exposes `firstId`, not the journal
+ * placeholder's seg-span id, so both shapes match - the same anchor the paint
+ * cache retained.
+ */
+function restoredRowIndex(
+	rows: readonly Row[],
+	restoredScroll: PaintedScroll | null,
+): number {
+	if (restoredScroll?.pinned !== false) return -1;
+	return rows.findIndex(({ record }) =>
+		record.kind === "collapsed_segment"
+			? record.firstId === restoredScroll.id
+			: record.id === restoredScroll.id,
+	);
+}
 
 /**
  * Find a previously mounted anchor row in `rows` in O(1) for the common tail
@@ -1142,6 +1180,14 @@ export type CanonicalTranscriptProps = {
 	 * scroller's default - so a miss costs the reader nothing.
 	 */
 	restoredScroll?: PaintedScroll | null;
+	/**
+	 * INTERNAL: whether this pane's FIRST render already held the snapshot - the
+	 * prewarmed replay's immediate mount, as opposed to a deferred mount whose
+	 * snapshot folds later. Written by the `CanonicalTranscript` wrapper and read
+	 * once at the pane's own mount by the seeded-switch first-commit row budget
+	 * (`SWITCH_FIRST_PAINT_ROWS`). Absent or false on every other mount.
+	 */
+	initialSnapshotInHand?: boolean;
 	/**
 	 * Whether the cached paint behind these rows is the WHOLE conversation - the
 	 * cache entry's `complete` - or absent when no paint seeded this pane.
@@ -5869,6 +5915,16 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 		if (retainedScroll.current === undefined) {
 			retainedScroll.current = props.restoredScroll ?? null;
 		}
+		/*
+		 * Whether the pane's first commit carries the snapshot (the immediate
+		 * seeded-switch mount). Read once here, where the gate's own decision is
+		 * known, so a deferred pane mounting at the snapshot fold is NOT budgeted:
+		 * only the snapshot-in-hand mount is the one this wrapper used to commit
+		 * with the whole cached window.
+		 */
+		const initialSnapshotInHand = useRef<boolean | null>(null);
+		if (initialSnapshotInHand.current === null)
+			initialSnapshotInHand.current = gate.mount && !gate.deferred;
 		const paneRendered = useRef(false);
 		const restoredScroll =
 			gate.deferred && !paneRendered.current
@@ -5881,7 +5937,11 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 			return <TranscriptMountPlaceholder containerRef={props.containerRef} />;
 		}
 		return (
-			<CanonicalTranscriptMounted {...props} restoredScroll={restoredScroll} />
+			<CanonicalTranscriptMounted
+				{...props}
+				restoredScroll={restoredScroll}
+				initialSnapshotInHand={initialSnapshotInHand.current === true}
+			/>
 		);
 	},
 );
@@ -6045,6 +6105,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	staleIndicatorDelayMs = STALE_INDICATOR_DELAY_MS,
 	paintRunning = false,
 	restoredScroll = null,
+	initialSnapshotInHand = false,
 	paintComplete = null,
 	remote = false,
 	missing = false,
@@ -6683,17 +6744,26 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// for it on the first pass, not after mounting a throwaway tail. Count
 	// painted rows, not raw record indices (empty assistant rows are absent).
 	const [windowSize, setWindowSize] = useState(() => {
-		if (restoredScroll?.pinned !== false || rows.length <= WINDOW)
-			return WINDOW;
-		// A condensed bar exposes firstId, not the journal placeholder's
-		// seg-span id. Match the same anchor the paint cache retained.
-		const index = rows.findIndex(({ record }) =>
-			record.kind === "collapsed_segment"
-				? record.firstId === restoredScroll.id
-				: record.id === restoredScroll.id,
-		);
+		const index = restoredRowIndex(rows, restoredScroll);
 		return index < 0 ? WINDOW : Math.max(WINDOW, rows.length - index);
 	});
+	/*
+	 * THE SEEDED-SWITCH FIRST-COMMIT ROW BUDGET (see `SWITCH_FIRST_PAINT_ROWS`).
+	 *
+	 * Read once at the pane's own mount, like `switchMount`: only the traced
+	 * switch whose snapshot was already in hand at the mount (the prewarmed
+	 * replay) commits its rows inside the click task. A deferred mount whose
+	 * snapshot folds later, and every untraced or non-seeded mount, keep their
+	 * existing first commit. The budget holds for the first commit and is spent
+	 * in the first task after that frame's paint (the layout effect below).
+	 */
+	const seededSwitchMount = useRef<boolean | null>(null);
+	if (seededSwitchMount.current === null)
+		seededSwitchMount.current =
+			switchMount.current === true && initialSnapshotInHand;
+	const [switchFirstPaintSpent, setSwitchFirstPaintSpent] = useState(false);
+	const switchFirstPaintPending =
+		seededSwitchMount.current === true && !switchFirstPaintSpent;
 	// Oldest row mounted in the last committed view for this `(conversation,
 	// viewEpoch)`. Used during render to retain already-visible turns when new
 	// rows append at the tail or expand in-window, without swallowing rows
@@ -7371,11 +7441,69 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			),
 		[rows, activeWindowSize, paneIsLive, storeTopRun],
 	);
+	/*
+	 * The first commit mounts the newest `SWITCH_FIRST_PAINT_ROWS` rows of the
+	 * window, plus every row between a saved reading place and the tail so
+	 * `restoreReader` finds its anchor. The logical window (`alignSize`, `hidden`)
+	 * is unchanged: the rest of it is appended after the first paint and the
+	 * settled row set is the same one an unbudgeted mount renders.
+	 */
+	const restoredAnchorIndex = switchFirstPaintPending
+		? restoredRowIndex(rows, restoredScroll)
+		: -1;
+	const firstPaintRows = switchFirstPaintPending
+		? Math.max(
+				SWITCH_FIRST_PAINT_ROWS,
+				restoredAnchorIndex < 0 ? 0 : rows.length - restoredAnchorIndex,
+			)
+		: Number.POSITIVE_INFINITY;
+	const mountedSize = Math.min(alignSize, firstPaintRows);
 	const visible = useMemo(
-		() => (total > alignSize ? rows.slice(total - alignSize) : rows),
-		[rows, total, alignSize],
+		() => (total > mountedSize ? rows.slice(total - mountedSize) : rows),
+		[rows, total, mountedSize],
 	);
-	const hidden = total - visible.length;
+	const hidden = Math.max(0, total - alignSize);
+	/*
+	 * Spend the budget in the first task AFTER the frame that paints the click
+	 * commit. A rAF callback alone runs at the START of the rendering update,
+	 * before that frame's layout and paint, so the append would land in the
+	 * first painted frame and the commit would be paid on the same task the
+	 * budget exists to keep light. `afterNextPaint` (rAF, then a posted message)
+	 * is the app's own scheduler for this boundary - see `open-trace.ts`.
+	 */
+	useLayoutEffect(() => {
+		if (!switchFirstPaintPending) return;
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const release = () => {
+			if (!cancelled) setSwitchFirstPaintSpent(true);
+		};
+		const post = (callback: () => void) => {
+			if (typeof MessageChannel === "function") {
+				const channel = new MessageChannel();
+				channel.port1.onmessage = () => {
+					channel.port1.close();
+					callback();
+				};
+				channel.port2.postMessage(null);
+			} else {
+				timer = setTimeout(callback, 0);
+			}
+		};
+		if (typeof requestAnimationFrame === "function") {
+			afterNextPaint(
+				release,
+				(callback) => requestAnimationFrame(() => callback()),
+				post,
+			);
+		} else {
+			post(release);
+		}
+		return () => {
+			cancelled = true;
+			if (timer !== null) clearTimeout(timer);
+		};
+	}, [switchFirstPaintPending]);
 	/*
 	 * THE WINDOW'S STRUCTURAL SIGNATURE (UI perf audit P1/P4; PR-6). `rows` is
 	 * rebuilt on every streaming flush and `visible` is a fresh slice of it, so a
@@ -9545,6 +9673,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				: null;
 		const watchedSegments = new Set(watchedRun?.segments ?? []);
 		/*
+		 * THE FIRST-COMMIT ROW BUDGET IS NOT A PASS (perf/switch-row-budget). The
+		 * click commit's capped window can present a bar that the released window
+		 * completes, so initialising on it would record a partial plan and make the
+		 * released commit read as a settle. Wait for the released pass: that is the
+		 * load's own first pass and initialises silently, as an unbudgeted mount
+		 * does.
+		 */
+		if (switchFirstPaintPending) return;
+		/*
 		 * A LIVE internal episode is PRESENTATION, NOT A SETTLE. It compacted because
 		 * the turn is still thinking, so announcing it now would speak a transition
 		 * the reader did not experience (PR-4: nothing is announced while the cycle
@@ -9654,7 +9791,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		announcedPlan.current = remember();
 		if (appeared.length === 0) return;
 		setCondenseAnnouncement(appeared.map(condenseSentence).join(" "));
-	}, [collapse, collapseInputs, transcript.viewEpoch]);
+	}, [collapse, collapseInputs, transcript.viewEpoch, switchFirstPaintPending]);
 
 	/*
 	 * THE LIST, RE-EXPRESSED AS ENTRIES. Every group renders exactly as today,
