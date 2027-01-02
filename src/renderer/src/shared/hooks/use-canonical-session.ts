@@ -3340,6 +3340,17 @@ export function useCanonicalSessionStream(
 				return { seed: null, refusal: "cursor" };
 			const frame = parsePrewarmedSnapshotFrame(targetSessionId, peek.data);
 			if (frame === null) return { seed: null, refusal: "parse" };
+			/*
+			 * THE TRACE'S `snapshot` STAGE, WHERE THE SNAPSHOT IS PARSED AND IN HAND.
+			 * On a seeded mount the prewarmed frame was parsed off the window thread
+			 * as it landed (`snapshot-preparse.ts`) or, without a pre-parsed value,
+			 * inline by the call above - in both cases the stage completes HERE,
+			 * during this mount's render. Stamping it at the replay delivery instead
+			 * (which is where the covered replay's note lands, one passive-effect
+			 * flush after the click commit) reported the parse ~70 ms late, after
+			 * `routed`. First write wins, so the replay's later note is a no-op.
+			 */
+			openTrace.note(targetSessionId, "snapshot");
 			const built = tryBuildPrewarmedSnapshotSeed({
 				sessionId: targetSessionId,
 				frame,

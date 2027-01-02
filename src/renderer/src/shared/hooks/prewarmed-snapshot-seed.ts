@@ -26,6 +26,7 @@ import type {
 	DesktopSessionFrame,
 	DesktopStreamCursor,
 } from "../../../../shared/desktop-session-contract";
+import { takePreparsedSnapshotFrame } from "../api/local-operator/snapshot-preparse";
 import { seedSubagentPulses } from "./subagent-pulse";
 
 /**
@@ -140,9 +141,22 @@ export function reusedPrewarmedSnapshotFrame(
 	raw: string,
 ): SnapshotFrame | null {
 	const cached = lastSnapshotParse;
-	if (cached === null || cached.raw !== raw || cached.frame === null)
-		return null;
-	return cached.frame.session_id === sessionId ? cached.frame : null;
+	if (cached !== null && cached.raw === raw && cached.frame !== null) {
+		return cached.frame.session_id === sessionId ? cached.frame : null;
+	}
+	/*
+	 * A snapshot the prewarm path already parsed off the window thread
+	 * (`snapshot-preparse.ts`) is the replay's frame for this exact string: the
+	 * value is the worker's own `JSON.parse` result, so the replay's handler
+	 * sees the same object it would have parsed inline. Same session guard the
+	 * cached branch applies; a miss falls through to the inline `JSON.parse`.
+	 */
+	const preparsed = takePreparsedSnapshotFrame(raw);
+	if (preparsed === null) return null;
+	const frame = preparsed.frame;
+	if (frame === null || typeof frame !== "object") return null;
+	const candidate = frame as SnapshotFrame;
+	return candidate.session_id === sessionId ? candidate : null;
 }
 
 export function parsePrewarmedSnapshotFrame(
@@ -154,7 +168,19 @@ export function parsePrewarmedSnapshotFrame(
 		const frame = cached.frame;
 		return frame !== null && frame.session_id === sessionId ? frame : null;
 	}
-	const frame = parseSnapshotFrame(sessionId, data);
+	/*
+	 * THE PRE-PARSED FRAME FIRST: a snapshot that landed in the renderer while
+	 * the prewarm waited was parsed off the window thread as it arrived
+	 * (`snapshot-preparse.ts`). Validating that value is the same check the
+	 * inline parse applies to its own result, minus the `JSON.parse` the click
+	 * task used to pay; with no cached parse (no Worker, small frame, not yet
+	 * arrived) the inline path runs byte-for-byte as before.
+	 */
+	const preparsed = takePreparsedSnapshotFrame(data);
+	const frame =
+		preparsed === null
+			? parseSnapshotFrame(sessionId, data)
+			: validateSnapshotFrame(sessionId, preparsed.frame);
 	lastSnapshotParse = { raw: data, frame };
 	return frame;
 }
@@ -169,6 +195,13 @@ function parseSnapshotFrame(
 	} catch {
 		return null;
 	}
+	return validateSnapshotFrame(sessionId, parsed);
+}
+
+function validateSnapshotFrame(
+	sessionId: string,
+	parsed: unknown,
+): SnapshotFrame | null {
 	if (!parsed || typeof parsed !== "object") return null;
 	const frame = parsed as Partial<SnapshotFrame>;
 	if (frame.type !== "snapshot") return null;

@@ -64,6 +64,13 @@ import type {
 	DesktopSessionFrame,
 	PendingDesktopGate,
 } from "../shared/desktop-session-contract";
+import {
+	FAST_SNAPSHOT_PARSE_BYTES,
+	detectSnapshotFrameEnvelope,
+	detectTopLevelFrameType,
+	extractSnapshotFrontendFast,
+	scanStreamFrameEnvelope,
+} from "../shared/stream-frame-scan";
 import type { ConsoleCompletionNotice } from "./console/completion";
 import { GateAnnounceStore } from "./gate-announce-store";
 import { NotificationLifetime } from "./notification-lifetime";
@@ -72,13 +79,6 @@ import {
 	SESSION_NOTIFICATION_IMAGE_WAIT_MS,
 	type SessionNotificationImageSource,
 } from "./session-notification-avatars";
-import {
-	FAST_SNAPSHOT_PARSE_BYTES,
-	detectSnapshotFrameEnvelope,
-	detectTopLevelFrameType,
-	extractSnapshotFrontendFast,
-	scanStreamFrameEnvelope,
-} from "./stream-frame-scan";
 import type { WindowShow } from "./window-mode";
 import { type RaiseReport, raiseWindow } from "./window-raise";
 
