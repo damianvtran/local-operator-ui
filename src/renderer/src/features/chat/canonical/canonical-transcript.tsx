@@ -9468,8 +9468,23 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * the plan key short-circuits to null when no cut bar is painted.
 	 */
 	const alignWalkKey = useMemo(
-		() => alignWalkRunKeyConfirmed(collapse, storeTopRun, openRuns),
-		[collapse, storeTopRun, openRuns],
+		() =>
+			/*
+			 * THE BUDGETED FIRST COMMIT IS A SLICE, NOT THE STORE'S VIEW
+			 * (perf/switch-row-budget, review round 1 MAJOR-1). While the
+			 * first-paint row budget caps `visible` to the newest rows, the plan
+			 * above is built over a suffix of the store: its leading run reads
+			 * `opensWithUserRow: false` only because the budget cut it, and a
+			 * completed run shorter than the cached window collapses as partial -
+			 * which armed the completion walk and called `onLoadOlder()` inside the
+			 * click commit on every seeded switch whose cut landed mid-run. The
+			 * released commit plans over the real window, so the walk waits for it
+			 * (the same gate the settle announcement takes).
+			 */
+			switchFirstPaintPending
+				? null
+				: alignWalkRunKeyConfirmed(collapse, storeTopRun, openRuns),
+		[collapse, storeTopRun, openRuns, switchFirstPaintPending],
 	);
 	/*
 	 * The walk's clock wake (agent review round 1, R2): `mayAutoWalk` is a stable

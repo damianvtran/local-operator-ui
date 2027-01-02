@@ -263,6 +263,19 @@ const settledTurns = (turns = 20) =>
 		answerRecord(`answer:${i}`, { ts: TS + i * 10 + 2 }),
 	]).flat();
 
+/**
+ * `turns` settled turns of 4 rows each: user, two tools, answer. The budgeted
+ * 30-row cut of a 48-row window lands inside turn 4 (a mid-run cut), the shape
+ * that used to arm the completion walk from the budgeted slice.
+ */
+const twoToolTurns = (turns = 12) =>
+	Array.from({ length: turns }, (_, i) => [
+		userRecord(`user:${i}`, { ts: TS + i * 10 }),
+		toolRecord(`tool:${i}a`, { ts: TS + i * 10 + 1, durationS: 1 }),
+		toolRecord(`tool:${i}b`, { ts: TS + i * 10 + 2, durationS: 1 }),
+		answerRecord(`answer:${i}`, { ts: TS + i * 10 + 3 }),
+	]).flat();
+
 const snapshotFrontend = {
 	session_id: SID,
 	epoch: "owner-epoch",
@@ -419,6 +432,46 @@ test("(a) a seeded traced switch commits only the newest budgeted rows, then app
 		pane.rowIds(),
 		expected,
 		"the remaining cached rows append after first paint, same set and order",
+	);
+});
+
+test("(g) a mid-run cut in the budgeted commit does not dispatch a completion-walk page", async (t) => {
+	const rows = twoToolTurns(12);
+	const transcript = { ...transcriptOf(rows), hasMore: true };
+	const onLoadOlder = t.mock.fn(() => Promise.resolve(false));
+	openTrace.begin(SID, "sidebar");
+	const pane = mount(t, { transcript, onLoadOlder });
+	pane.render({ frontend: snapshotFrontend });
+	assert.equal(
+		pane.rowIds().length > 0 && pane.rowIds().length < rows.length,
+		true,
+		"the click commit is the budgeted slice of the 48-row store",
+	);
+	assert.equal(
+		onLoadOlder.mock.callCount(),
+		0,
+		"the budgeted slice must not arm the completion walk or call onLoadOlder",
+	);
+	await flushFirstPaint();
+	assert.equal(
+		onLoadOlder.mock.callCount(),
+		0,
+		"the released full window has no head-cut run to walk",
+	);
+	// The settled rows are the untraced mount's rows.
+	const settledIds = pane.rowIds();
+	openTrace.fail(SID, "left");
+	const plain = mount(t, { transcript, onLoadOlder });
+	plain.render({ frontend: snapshotFrontend });
+	assert.deepEqual(
+		plain.rowIds(),
+		settledIds,
+		"the released window shows the same rows an unbudgeted mount does",
+	);
+	assert.equal(
+		onLoadOlder.mock.callCount(),
+		0,
+		"the unbudgeted mount dispatches no walk page either",
 	);
 });
 
