@@ -2079,10 +2079,11 @@ export type CloudAnswer = z.infer<typeof cloudAnswer>;
  * rest ride when observed.
  */
 /**
- * The closed surface vocabulary for the open receipt, spelled once and shared
- * with the six `z.enum` values below. Mirrors the server's
- * `interaction_timing.ReceiptSurface`: `desktop` is the Electron app window,
- * `relay-web` the relay's phone web client, `native` the native app.
+ * The closed surface vocabulary for the open receipt, spelled once so the
+ * receipt schema's `z.enum` cannot drift from the contract's own type. Mirrors
+ * the server's `interaction_timing.ReceiptSurface`: `desktop` is the Electron
+ * app window, `relay-web` the relay's phone web client, `native` the native
+ * app.
  */
 export const RECEIPT_SURFACES = ["desktop", "relay-web", "native"] as const;
 export type ReceiptSurface = (typeof RECEIPT_SURFACES)[number];
