@@ -24,7 +24,12 @@
  * pending gate by `request_id`, a queued ask (`ask_id`) by `ask_id`, and a
  * batch approval press (`sessions.answerBatch`) by EVERY `request_id` its one
  * batch intent carries as `target.request_ids` — one gesture, one intent, one
- * receipt. The queued-ask and batch doors call the same `beginAnswerPress` /
+ * receipt. Request matching is EXACT CORRESPONDENCE, never set intersection: a
+ * single-gate / ask press matches only a frame naming that one id, and a batch
+ * press matches only a frame whose `request_ids` equal its snapshot as a set
+ * (or the intent id its reply taught), so overlapping single and batch
+ * gestures never confirm each other's frames and a failed frame kills only its
+ * own token. The queued-ask and batch doors call the same `beginAnswerPress` /
  * `noteAnswerReply` / `abandon` sequence from `ask-answer.ts` (the one choke
  * point every surface's queued-ask submit and batch submit funnels through),
  * so no surface can answer without stamping its click.
@@ -74,9 +79,20 @@ type PendingReceipt = {
 	ackMs?: number;
 	/** Answer presses only: the intent id learned from the 202 reply. */
 	intentId?: string;
-	/** Answer presses only: the gate correlator(s) the frame's target carries. */
-	gateKeys?: readonly string[];
+	/** Answer presses only: the exact correlator(s) the intent frame names. */
+	answerTarget?: AnswerPressTarget;
 };
+
+/**
+ * The exact correlator(s) one answer press resolves, as the `answer_intent`
+ * frame's `target` names them: one `request_id` (a pending gate), one `ask_id`
+ * (a queued ask), or the whole `request_ids` set of the one batch intent
+ * (`sessions.answerBatch`).
+ */
+type AnswerPressTarget =
+	| { kind: "request"; id: string }
+	| { kind: "ask"; id: string }
+	| { kind: "batch"; ids: readonly string[] };
 
 /**
  * The correlator(s) one answer press resolves: a pending gate's `request_id`,
@@ -225,6 +241,42 @@ export interface IntentReceiptTracker {
 }
 
 /**
+ * Whether one `answer_intent` frame's `target` answers a press's own
+ * correlator(s) — EXACT CORRESPONDENCE, never set intersection.
+ *
+ * A single-gate / queued-ask frame names exactly one `request_id` or `ask_id`
+ * and never a batch list; a batch frame names exactly the `request_ids` of its
+ * one intent (equal as a set to the press's snapshot). Matching by intersection
+ * let a frame for one target confirm another gesture's token (two receipts on
+ * one intent id, the other intent unjoined) and let a failed frame for a batch
+ * kill a pending single token for a gate merely named inside it — so each
+ * shape matches only its own shape here.
+ */
+function frameAnswersTarget(
+	target: AnswerPressTarget,
+	frame: AnswerIntentFramePayload["target"],
+): boolean {
+	if (!frame) return false;
+	if (target.kind === "batch") {
+		if (!Array.isArray(frame.request_ids)) return false;
+		const ids = frame.request_ids;
+		if (ids.length !== target.ids.length) return false;
+		const seen = new Set<string>();
+		for (const id of ids) {
+			if (typeof id !== "string" || !target.ids.includes(id) || seen.has(id))
+				return false;
+			seen.add(id);
+		}
+		return true;
+	}
+	if (Array.isArray(frame.request_ids)) return false;
+	if (target.kind === "request") {
+		return frame.request_id === target.id && frame.ask_id === undefined;
+	}
+	return frame.ask_id === target.id && frame.request_id === undefined;
+}
+
+/**
  * Build a tracker around its dependencies (the module's singleton passes the
  * real ones). The internal map is bounded and pruned lazily on every begin.
  */
@@ -336,24 +388,24 @@ export function createIntentReceiptTracker(
 		},
 		beginAnswerPress(sessionId, gate) {
 			if (!SESSION_ID.test(sessionId)) return null;
-			const gateKeys: string[] = [];
+			let answerTarget: AnswerPressTarget | null = null;
 			if (Array.isArray(gate.request_ids)) {
+				const ids: string[] = [];
 				for (const id of gate.request_ids) {
 					if (typeof id !== "string" || !id) continue;
-					if (!gateKeys.includes(id)) gateKeys.push(id);
-					if (gateKeys.length >= MAX_BATCH_KEYS) break;
+					if (!ids.includes(id)) ids.push(id);
+					if (ids.length >= MAX_BATCH_KEYS) break;
+				}
+				if (ids.length > 0) answerTarget = { kind: "batch", ids };
+			}
+			if (answerTarget === null) {
+				if (typeof gate.request_id === "string" && gate.request_id) {
+					answerTarget = { kind: "request", id: gate.request_id };
+				} else if (typeof gate.ask_id === "string" && gate.ask_id) {
+					answerTarget = { kind: "ask", id: gate.ask_id };
 				}
 			}
-			if (gateKeys.length === 0) {
-				const single =
-					typeof gate.request_id === "string" && gate.request_id
-						? gate.request_id
-						: typeof gate.ask_id === "string" && gate.ask_id
-							? gate.ask_id
-							: null;
-				if (single !== null) gateKeys.push(single);
-			}
-			if (gateKeys.length === 0) return null;
+			if (answerTarget === null) return null;
 			let enabled = false;
 			try {
 				enabled = deps.enabled();
@@ -368,7 +420,7 @@ export function createIntentReceiptTracker(
 				kind: "answer",
 				sessionId,
 				clickMs: nowMs,
-				gateKeys,
+				answerTarget,
 			});
 			return token;
 		},
@@ -395,22 +447,12 @@ export function createIntentReceiptTracker(
 		observeAnswerIntentFrame(sessionId, intent) {
 			if (!intent || typeof intent.id !== "string") return;
 			const target = intent.target;
-			const targetRequestIds = Array.isArray(target?.request_ids)
-				? target.request_ids
-				: null;
 			for (const [token, entry] of pending) {
 				if (entry.kind !== "answer" || entry.sessionId !== sessionId) continue;
 				const byId = entry.intentId === intent.id;
-				const keys = entry.gateKeys;
 				const byTarget =
-					keys !== undefined &&
-					((typeof target?.request_id === "string" &&
-						keys.includes(target.request_id)) ||
-						(typeof target?.ask_id === "string" &&
-							keys.includes(target.ask_id)) ||
-						targetRequestIds?.some(
-							(id) => typeof id === "string" && keys.includes(id),
-						) === true);
+					entry.answerTarget !== undefined &&
+					frameAnswersTarget(entry.answerTarget, target);
 				if (!byId && !byTarget) continue;
 				if (intent.state === "applied") {
 					if (validJoinId("answer", intent.id)) {

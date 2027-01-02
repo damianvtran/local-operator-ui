@@ -1397,6 +1397,10 @@ export const answerGateBatch = async (
 					});
 				}
 				onProgress?.(done, total);
+				// Nothing answered (every item failed, or every item was an
+				// already-settled same-epoch 409): the gesture is refused, so drop
+				// its token — a retry must not let two tokens confirm on its intent.
+				if (done === 0) intentReceipts.abandon(receiptToken);
 				if (failed.length === 0) return { status: "sent", done, total };
 				const failureErrors: Record<string, unknown> = {};
 				for (const item of failed) failureErrors[item.request_id] = item.error;
@@ -1427,7 +1431,7 @@ export const answerGateBatch = async (
 			} catch (error) {
 				// The first item's failure: nothing applied, so this gesture has no
 				// intent to confirm (a later item's failure leaves the earlier items'
-				// applied frames to confirm it).
+				// 202 intent id to confirm it).
 				if (done === 0) intentReceipts.abandon(receiptToken);
 				const is422 =
 					error instanceof DesktopControlError && error.status === 422;
@@ -1469,6 +1473,9 @@ export const answerGateBatch = async (
 				};
 			}
 		}
+		// Every item was an already-settled same-epoch 409 skip (none answered):
+		// nothing of this gesture applied, so drop its token (no receipt).
+		if (done === 0) intentReceipts.abandon(receiptToken);
 		return { status: "sent", done, total };
 	} finally {
 		if (proposalIdsByRequest.size > 0 && onProposalsAnswered) {

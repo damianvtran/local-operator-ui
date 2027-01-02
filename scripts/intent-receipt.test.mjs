@@ -49,7 +49,7 @@ const i18nStub = {
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/renderer/src/features/chat/intent-receipt"; export { answerGateBatch, answerQueuedAsk, createSendLock } from "./src/renderer/src/features/chat/ask-answer"; export { desktopRequestSchema, desktopEndpoint, RECEIPT_KINDS, RECEIPT_JOIN_ID_PATTERN } from "./src/shared/desktop-contract"; export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities"; export { streamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
+			'export * from "./src/renderer/src/features/chat/intent-receipt"; export { answerGateBatch, answerQueuedAsk, createSendLock } from "./src/renderer/src/features/chat/ask-answer"; export { DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api"; export { desktopRequestSchema, desktopEndpoint, RECEIPT_KINDS, RECEIPT_JOIN_ID_PATTERN } from "./src/shared/desktop-contract"; export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities"; export { streamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -68,6 +68,7 @@ const {
 	buildIntentReceiptRequest,
 	createIntentReceiptTracker,
 	createSendLock,
+	DesktopControlError,
 	desktopEndpoint,
 	intentReceipts,
 	desktopRequestSchema,
@@ -1086,4 +1087,337 @@ test("the batch answer door posts one receipt joined to the batch intent once ap
 	} finally {
 		host.restore();
 	}
+});
+
+test("a refused batch drops its token so a retry posts one receipt on its own intent", async (t) => {
+	const host = installReceiptHost(t, 1700000000000);
+	try {
+		const SESSION_R = "0a1b2c3d4e5f";
+		const gates = [
+			{ kind: "approval", request_id: "refused-1" },
+			{ kind: "approval", request_id: "refused-2" },
+		];
+		// 200 summary with every item failed: the gesture was refused -> abandon.
+		const refused = await answerGateBatch(
+			{
+				gates,
+				sessionId: SESSION_R,
+				epoch: "epoch-1",
+				verdict: true,
+				lock: createSendLock(),
+				sendBatch: async () => ({
+					epoch: "epoch-1",
+					answered: 0,
+					results: [
+						{
+							request_id: "refused-1",
+							ok: false,
+							status: 422,
+							detail: "still pending",
+						},
+						{
+							request_id: "refused-2",
+							ok: false,
+							status: 422,
+							detail: "still pending",
+						},
+					],
+				}),
+			},
+			async () => {
+				throw new Error("no per-item send expected");
+			},
+		);
+		assert.equal(refused.status, "partial");
+		host.tick(10);
+		// Retry accepted durably: only the retry's token is live.
+		const RETRY_INTENT = "8".repeat(32);
+		const retry = await answerGateBatch(
+			{
+				gates,
+				sessionId: SESSION_R,
+				epoch: "epoch-1",
+				verdict: true,
+				lock: createSendLock(),
+				sendBatch: async () => ({
+					detail: "accepted",
+					state: "pending",
+					intent_id: RETRY_INTENT,
+				}),
+			},
+			async () => {
+				throw new Error("no per-item send expected");
+			},
+		);
+		assert.deepEqual(retry, { status: "sent", done: 0, total: 2 });
+		host.tick(80);
+		intentReceipts.observeAnswerIntentFrame(SESSION_R, {
+			id: RETRY_INTENT,
+			seq: 1,
+			kind: "batch",
+			state: "applied",
+			target: { request_ids: ["refused-1", "refused-2"], epoch: "epoch-1" },
+		});
+		host.tick(0);
+		assert.equal(
+			host.posted.length,
+			1,
+			"exactly ONE receipt for the retried batch",
+		);
+		assert.equal(host.posted[0].joinId, RETRY_INTENT);
+		assert.equal(host.posted[0].clickMs, 1700000000010);
+		assert.equal(host.posted[0].ackMs, 1700000000010);
+		assert.equal(host.posted[0].confirmedMs, 1700000000090);
+	} finally {
+		host.restore();
+	}
+});
+
+test("a batch whose summary was all already-settled 409 skips drops its token", async (t) => {
+	const host = installReceiptHost(t, 1700000000000);
+	try {
+		const SESSION_S = "1a2b3c4d5e6f";
+		// 200 summary: every item is a bare same-epoch 409 (already settled
+		// elsewhere), so nothing of this gesture answered anything.
+		const outcome = await answerGateBatch(
+			{
+				gates: [
+					{ kind: "approval", request_id: "skip-1" },
+					{ kind: "approval", request_id: "skip-2" },
+				],
+				sessionId: SESSION_S,
+				epoch: "epoch-1",
+				verdict: false,
+				lock: createSendLock(),
+				sendBatch: async () => ({
+					epoch: "epoch-1",
+					answered: 0,
+					results: [
+						{ request_id: "skip-1", ok: false, status: 409 },
+						{ request_id: "skip-2", ok: false, status: 409 },
+					],
+				}),
+			},
+			async () => {
+				throw new Error("no per-item send expected");
+			},
+		);
+		assert.deepEqual(outcome, { status: "sent", done: 0, total: 2 });
+		host.tick(60);
+		intentReceipts.observeAnswerIntentFrame(SESSION_S, {
+			id: "9".repeat(32),
+			seq: 1,
+			kind: "batch",
+			state: "applied",
+			target: { request_ids: ["skip-1", "skip-2"], epoch: "epoch-1" },
+		});
+		intentReceipts.observeAnswerIntentFrame(SESSION_S, {
+			id: "a".repeat(32),
+			seq: 2,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "skip-1" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 0, "an all-409 skip posts nothing");
+
+		// The sequential fallback's all-skip case (no batch route, every item a
+		// bare same-epoch 409) drops its token too.
+		const seqOutcome = await answerGateBatch(
+			{
+				gates: [
+					{ kind: "approval", request_id: "seq-1" },
+					{ kind: "approval", request_id: "seq-2" },
+				],
+				sessionId: SESSION_S,
+				epoch: "epoch-1",
+				verdict: false,
+				lock: createSendLock(),
+				getLiveEpoch: () => "epoch-1",
+				sendBatch: async () => {
+					throw new DesktopControlError(404, "Not found");
+				},
+			},
+			async () => {
+				throw new DesktopControlError(409, "already settled");
+			},
+		);
+		assert.deepEqual(seqOutcome, { status: "sent", done: 0, total: 2 });
+		host.tick(30);
+		intentReceipts.observeAnswerIntentFrame(SESSION_S, {
+			id: "b".repeat(32),
+			seq: 3,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "seq-1" },
+		});
+		intentReceipts.observeAnswerIntentFrame(SESSION_S, {
+			id: "c".repeat(32),
+			seq: 4,
+			kind: "batch",
+			state: "applied",
+			target: { request_ids: ["seq-1", "seq-2"] },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 0);
+	} finally {
+		host.restore();
+	}
+});
+
+test("overlapping single and batch gestures confirm only on their own frames", () => {
+	const t = tracker();
+	const single = t.instance.beginAnswerPress(SESSION, { request_id: "ov-a" });
+	const batch = t.instance.beginAnswerPress(SESSION, {
+		request_ids: ["ov-a", "ov-b"],
+	});
+	assert.ok(single);
+	assert.ok(batch);
+	// The single intent's applied frame answers ONLY the single press.
+	t.setNow(1700000000050);
+	const SINGLE_INTENT = "b".repeat(32);
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: SINGLE_INTENT,
+		seq: 1,
+		kind: "answer",
+		state: "applied",
+		target: { request_id: "ov-a" },
+	});
+	t.flush();
+	assert.equal(t.sent.length, 1);
+	assert.equal(t.sent[0].joinId, SINGLE_INTENT);
+	// The batch intent's applied frame answers ONLY the batch press.
+	t.setNow(1700000000210);
+	const BATCH_INTENT = "c".repeat(32);
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: BATCH_INTENT,
+		seq: 2,
+		kind: "batch",
+		state: "applied",
+		target: { request_ids: ["ov-a", "ov-b"], epoch: "epoch-1" },
+	});
+	t.flush();
+	assert.equal(t.sent.length, 2);
+	assert.equal(t.sent[1].joinId, BATCH_INTENT);
+	assert.equal(t.sent[1].confirmedMs, 1700000000210);
+
+	// And a batch frame arriving first does not consume a pending single token.
+	const single2 = t.instance.beginAnswerPress(SESSION, { request_id: "ov-c" });
+	const batch2 = t.instance.beginAnswerPress(SESSION, {
+		request_ids: ["ov-c", "ov-d"],
+	});
+	const BATCH_ID_2 = "d".repeat(32);
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: BATCH_ID_2,
+		seq: 3,
+		kind: "batch",
+		state: "applied",
+		target: { request_ids: ["ov-c", "ov-d"] },
+	});
+	t.flush();
+	assert.equal(t.sent.length, 3);
+	assert.equal(t.sent[2].joinId, BATCH_ID_2);
+	const SINGLE_ID_2 = "e".repeat(32);
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: SINGLE_ID_2,
+		seq: 4,
+		kind: "answer",
+		state: "applied",
+		target: { request_id: "ov-c" },
+	});
+	t.flush();
+	assert.equal(t.sent.length, 4);
+	assert.equal(t.sent[3].joinId, SINGLE_ID_2);
+	assert.ok(single2);
+	assert.ok(batch2);
+});
+
+test("a failed batch frame kills only its own batch token, never a pending single press", () => {
+	const t = tracker();
+	const single = t.instance.beginAnswerPress(SESSION, { request_id: "fb-a" });
+	const batch = t.instance.beginAnswerPress(SESSION, {
+		request_ids: ["fb-a", "fb-b"],
+	});
+	// The batch intent failed: its token dies, the single token survives.
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: "f".repeat(32),
+		seq: 1,
+		kind: "batch",
+		state: "failed",
+		target: { request_ids: ["fb-a", "fb-b"] },
+	});
+	t.setNow(1700000000130);
+	const SINGLE_INTENT = "1".repeat(32);
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: SINGLE_INTENT,
+		seq: 2,
+		kind: "answer",
+		state: "applied",
+		target: { request_id: "fb-a" },
+	});
+	t.flush();
+	assert.equal(t.sent.length, 1, "the pending single press still confirms");
+	assert.equal(t.sent[0].joinId, SINGLE_INTENT);
+
+	// And a failed single frame never kills a pending batch token carrying it.
+	const batch2 = t.instance.beginAnswerPress(SESSION, {
+		request_ids: ["fs-a", "fs-b"],
+	});
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: "2".repeat(32),
+		seq: 3,
+		kind: "answer",
+		state: "failed",
+		target: { request_id: "fs-a" },
+	});
+	const BATCH_ID = "3".repeat(32);
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: BATCH_ID,
+		seq: 4,
+		kind: "batch",
+		state: "applied",
+		target: { request_ids: ["fs-a", "fs-b"] },
+	});
+	t.flush();
+	assert.equal(t.sent.length, 2);
+	assert.equal(t.sent[1].joinId, BATCH_ID);
+	assert.ok(single);
+	assert.ok(batch);
+	assert.ok(batch2);
+});
+
+test("a batch press confirms only on a frame naming its exact request_ids set", () => {
+	const t = tracker();
+	const token = t.instance.beginAnswerPress(SESSION, {
+		request_ids: ["ex-1", "ex-2"],
+	});
+	// A subset / superset / disjoint list or a single-id frame is not its intent.
+	for (const target of [
+		{ request_ids: ["ex-1"] },
+		{ request_ids: ["ex-1", "ex-2", "ex-3"] },
+		{ request_ids: ["ex-3", "ex-4"] },
+		{ request_id: "ex-1" },
+	]) {
+		t.instance.observeAnswerIntentFrame(SESSION, {
+			id: "4".repeat(32),
+			seq: 1,
+			kind: "batch",
+			state: "applied",
+			target,
+		});
+	}
+	t.flush();
+	assert.equal(t.sent.length, 0);
+	// The exact set (order-insensitive) confirms.
+	t.instance.observeAnswerIntentFrame(SESSION, {
+		id: "5".repeat(32),
+		seq: 2,
+		kind: "batch",
+		state: "applied",
+		target: { request_ids: ["ex-2", "ex-1"] },
+	});
+	t.flush();
+	assert.equal(t.sent.length, 1);
+	assert.equal(t.sent[0].joinId, "5".repeat(32));
+	assert.ok(token);
 });
