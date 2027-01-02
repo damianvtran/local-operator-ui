@@ -35,7 +35,7 @@ const i18nStub = {
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/renderer/src/features/chat/open-receipt"; export * from "./src/renderer/src/features/chat/open-trace"; export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract"; export { sendDesktopDiagnostics } from "./src/renderer/src/shared/api/local-operator/desktop-api";',
+			'export * from "./src/renderer/src/features/chat/open-receipt"; export * from "./src/renderer/src/features/chat/open-trace"; export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract"; export { sendDesktopDiagnostics } from "./src/renderer/src/shared/api/local-operator/desktop-api"; export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities"; export { streamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -52,9 +52,12 @@ const {
 	buildOpenReceiptRequest,
 	createOpenReceiptReporter,
 	createOpenTracer,
+	detectReceiptSurface,
 	desktopRequestSchema,
 	desktopEndpoint,
+	recordStreamCapabilityFlags,
 	sendDesktopDiagnostics,
+	streamCapabilityFlags,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
@@ -161,6 +164,198 @@ test("the builder emits only bounded ids, numbers and the closed delivery label"
 		}
 		assert.equal(typeof value, "number", key);
 	}
+});
+
+test("surface rides only through the capability gate, one closed label per surface", () => {
+	const base = buildOpenReceiptRequest(receipt(), settledEnd());
+	assert.ok(base);
+	for (const surface of ["desktop", "relay-web", "native"]) {
+		const request = buildOpenReceiptRequest(receipt(), settledEnd(), {
+			surface,
+			serverSupportsSurface: true,
+		});
+		assert.ok(request);
+		assert.equal(request.surface, surface);
+		// The label is the ONLY difference: every stamp and id stays identical.
+		const { surface: _label, ...rest } = request;
+		assert.deepEqual(rest, base);
+		const parsed = desktopRequestSchema.safeParse(request);
+		assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+		const endpoint = desktopEndpoint(parsed.data);
+		assert.equal(endpoint.body.surface, surface);
+		assert.equal(endpoint.body.stream_id, STREAM);
+	}
+	// An older server (no `receipt_surface` advertisement) gets today's body
+	// exactly: the field must be ABSENT, never null and never a guess.
+	for (const context of [
+		undefined,
+		{},
+		{ surface: "desktop" },
+		{ surface: "desktop", serverSupportsSurface: false },
+		{ serverSupportsSurface: true },
+	]) {
+		const request = buildOpenReceiptRequest(receipt(), settledEnd(), context);
+		assert.ok(request);
+		assert.equal("surface" in request, false, JSON.stringify(context));
+		assert.deepEqual(request, base);
+	}
+	// Out-of-vocabulary labels are dropped before they reach the wire.
+	for (const surface of [
+		"Desktop",
+		"web",
+		"relay_web",
+		"relay web",
+		"",
+		" desktop",
+		"desktop ",
+		1,
+		["desktop"],
+	]) {
+		const request = buildOpenReceiptRequest(receipt(), settledEnd(), {
+			surface,
+			serverSupportsSurface: true,
+		});
+		assert.ok(request);
+		assert.equal("surface" in request, false, String(surface));
+	}
+	// The shared schema keeps the same closed vocabulary the server refuses on.
+	for (const surface of [
+		"web",
+		"Desktop",
+		"relay_web",
+		"free text",
+		["desktop"],
+		1,
+	]) {
+		assert.equal(
+			desktopRequestSchema.safeParse({ ...base, surface }).success,
+			false,
+			String(surface),
+		);
+	}
+	assert.equal(
+		desktopRequestSchema.safeParse({ ...base, surface: "native" }).success,
+		true,
+	);
+});
+
+test("detectReceiptSurface names only the Electron main-process pipeline", () => {
+	const originalWindow = globalThis.window;
+	try {
+		assert.equal(detectReceiptSurface(), undefined, "node has no window");
+		globalThis.window = {};
+		assert.equal(detectReceiptSurface(), undefined, "host without the bridge");
+		globalThis.window = { api: {} };
+		assert.equal(detectReceiptSurface(), undefined, "api without desktop");
+		globalThis.window = {
+			api: { desktop: { request: () => Promise.resolve(null) } },
+		};
+		assert.equal(detectReceiptSurface(), "desktop");
+	} finally {
+		globalThis.window = originalWindow;
+	}
+});
+
+test("the reporter labels the surface from its source, gated and throw-safe", () => {
+	const sent = [];
+	const make = (surfaceSource) =>
+		createOpenReceiptReporter(
+			(request) => sent.push(request),
+			(run) => run(),
+			surfaceSource,
+		);
+	for (const surface of ["desktop", "relay-web", "native"]) {
+		const reporter = make({
+			surface: () => surface,
+			serverSupportsSurface: () => true,
+		});
+		assert.equal(reporter.report(10, receipt(), settledEnd()), true);
+		assert.equal(sent.at(-1).surface, surface);
+	}
+	// Older server: gate closed → the receipt still rides WITHOUT the label.
+	assert.equal(
+		make({
+			surface: () => "desktop",
+			serverSupportsSurface: () => false,
+		}).report(11, receipt(), settledEnd()),
+		true,
+	);
+	assert.equal("surface" in sent.at(-1), false);
+	// Undeterminable surface: omitted even on a capable server.
+	assert.equal(
+		make({
+			surface: () => undefined,
+			serverSupportsSurface: () => true,
+		}).report(12, receipt(), settledEnd()),
+		true,
+	);
+	assert.equal("surface" in sent.at(-1), false);
+	// A throwing source never loses the receipt itself.
+	const throwing = make({
+		surface: () => {
+			throw new Error("host unreadable");
+		},
+		serverSupportsSurface: () => true,
+	});
+	assert.equal(throwing.report(13, receipt(), settledEnd()), true);
+	assert.equal("surface" in sent.at(-1), false);
+	assert.equal(sent.at(-1).op, "interactions.receipt");
+});
+
+test("the default surface source reads the recorded capabilities answer", () => {
+	const originalWindow = globalThis.window;
+	try {
+		const sent = [];
+		recordStreamCapabilityFlags(null);
+		globalThis.window = {
+			api: { desktop: { request: () => Promise.resolve(null) } },
+		};
+		const reporter = createOpenReceiptReporter(
+			(request) => sent.push(request),
+			(run) => run(),
+		);
+		// No capabilities answer recorded yet → fail closed, no label.
+		assert.equal(reporter.report(20, receipt(), settledEnd()), true);
+		assert.equal("surface" in sent.at(-1), false);
+		// A capabilities answer advertising the key enables the label.
+		recordStreamCapabilityFlags({
+			openFrame: true,
+			journalOrder: true,
+			peerJournalSource: true,
+			receiptSurface: true,
+		});
+		assert.equal(reporter.report(21, receipt(), settledEnd()), true);
+		assert.equal(sent.at(-1).surface, "desktop");
+		// An older server's answer (no key) drops the label again.
+		recordStreamCapabilityFlags({
+			openFrame: true,
+			journalOrder: true,
+			peerJournalSource: true,
+		});
+		assert.equal(reporter.report(22, receipt(), settledEnd()), true);
+		assert.equal("surface" in sent.at(-1), false);
+	} finally {
+		globalThis.window = originalWindow;
+		recordStreamCapabilityFlags(null);
+	}
+});
+
+test("streamCapabilityFlags projects features.receipt_surface onto the recorded gate", () => {
+	const capabilities = (features) => ({
+		desktop_contract: 1,
+		desktop_available: true,
+		desktop_auth: "bearer",
+		features,
+	});
+	assert.equal(
+		streamCapabilityFlags(capabilities({ receipt_surface: 1 })).receiptSurface,
+		true,
+	);
+	assert.equal(
+		streamCapabilityFlags(capabilities({ open_frame: 1 })).receiptSurface,
+		false,
+	);
+	assert.equal(streamCapabilityFlags(undefined).receiptSurface, false);
 });
 
 test("the builder refuses non-settled, malformed or unbounded receipts", () => {

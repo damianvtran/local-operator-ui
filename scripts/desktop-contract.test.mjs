@@ -5335,6 +5335,15 @@ test("interactions.receipt maps to the server route and is dropped only in headl
 			delivery: "live",
 		},
 	});
+	// The optional closed `surface` label: accepted for every surface, mapped
+	// verbatim into the snake_case body, and refused outside the vocabulary.
+	for (const surface of ["desktop", "relay-web", "native"]) {
+		const labelled = { ...request, surface };
+		assert.equal(jobsCancelSchema.safeParse(labelled).success, true);
+		const endpoint = desktopEndpoint(labelled);
+		assert.equal(endpoint.body.surface, surface);
+		assert.equal(endpoint.body.stream_id, "a".repeat(32));
+	}
 	// The same strict schema refuses text fields, unknown keys, bad ids and
 	// non-finite/unbounded numbers before any socket opens.
 	for (const bad of [
@@ -5347,6 +5356,12 @@ test("interactions.receipt maps to the server route and is dropped only in headl
 		{ ...request, mainFoldMs: -1 },
 		{ ...request, chars: 1.5 },
 		{ ...request, delivery: "free text" },
+		{ ...request, surface: "web" },
+		{ ...request, surface: "Desktop" },
+		{ ...request, surface: "relay_web" },
+		{ ...request, surface: "free text" },
+		{ ...request, surface: ["desktop"] },
+		{ ...request, surface: 1 },
 		{
 			op: "interactions.receipt",
 			streamId: "a".repeat(32),

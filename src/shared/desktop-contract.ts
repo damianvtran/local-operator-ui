@@ -2056,11 +2056,19 @@ export type CloudAnswer = z.infer<typeof cloudAnswer>;
  * THE RENDERER'S BOUNDED OPEN RECEIPT (`interactions.receipt`).
  *
  * One fire-and-forget POST after a conversation open settles, carrying only
- * numbers, ids and a closed delivery label -- no conversation content, no
- * free text. The desktop main process validates it here and forwards it to
+ * numbers, ids and closed labels -- no conversation content, no free text. The
+ * desktop main process validates it here and forwards it to
  * `POST /v1/desktop/interactions/receipt`, whose pydantic model refuses the
  * same shapes; the server appends one `op:"receipt"` row keyed by `streamId`
  * beside the `op:"switch"` row of the same first-paint open.
+ *
+ * `surface` is the optional closed label naming which surface rendered the
+ * open (`RECEIPT_SURFACES`, the server's `interaction_timing.ReceiptSurface`
+ * vocabulary). It is ADDITIVE on the wire, so an older server — whose model
+ * still keeps `extra="forbid"` — answers 422 to a body that carries it and
+ * the receipt would be dropped; the renderer therefore sends it only when the
+ * connected server advertises `features.receipt_surface` (see
+ * `open-receipt.ts`), and an absent label stays absent on the row.
  *
  * Epoch-ms stamps are bounded to 1e14 (~year 5138) and spans to an hour, so a
  * clock glitch or a hostile value is refused at the transport before any
@@ -2070,6 +2078,15 @@ export type CloudAnswer = z.infer<typeof cloudAnswer>;
  * are the two anchors the derived click->painted->settled number needs; the
  * rest ride when observed.
  */
+/**
+ * The closed surface vocabulary for the open receipt, spelled once so the
+ * receipt schema's `z.enum` cannot drift from the contract's own type. Mirrors
+ * the server's `interaction_timing.ReceiptSurface`: `desktop` is the Electron
+ * app window, `relay-web` the relay's phone web client, `native` the native
+ * app.
+ */
+export const RECEIPT_SURFACES = ["desktop", "relay-web", "native"] as const;
+export type ReceiptSurface = (typeof RECEIPT_SURFACES)[number];
 const receiptEpochMs = z.number().finite().min(0).max(1e14);
 const receiptSpanMs = z.number().finite().min(0).max(3_600_000);
 const interactionReceiptRequest = z
@@ -2096,6 +2113,9 @@ const interactionReceiptRequest = z
 		preloadReadyMs: receiptSpanMs.optional(),
 		chars: z.number().int().min(0).max(100_000_000).optional(),
 		delivery: z.enum(["direct", "live", "replay"]).optional(),
+		/* Only sent once the server advertises `features.receipt_surface`: an
+		 * older route model's `extra="forbid"` would 422 the whole receipt. */
+		surface: z.enum(RECEIPT_SURFACES).optional(),
 	})
 	.strict();
 /** The receipt member of `DesktopRequest`, typed for the payload builder. */

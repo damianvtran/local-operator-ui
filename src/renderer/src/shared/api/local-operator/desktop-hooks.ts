@@ -1416,7 +1416,15 @@ export type DesktopFeature =
 	 * `auth.bedrock.*` ops. Absent ⇒ the provider panel offers only the generic
 	 * API-key path (`auth.key`), which every backend with a `bedrock` row serves.
 	 */
-	| "bedrock_auth";
+	| "bedrock_auth"
+	/**
+	 * The open receipt's optional `surface` label (`receipt_surface` in the
+	 * server's feature map, local-operator #6298). The route keeps
+	 * `extra="forbid"` and an older model answers 422 to a body carrying the
+	 * field — dropping the whole receipt — so the renderer adds `surface` only
+	 * when this key is advertised; absent keeps today's body byte-identical.
+	 */
+	| "receipt_surface";
 
 /**
  * WHY a negotiated feature surface may not be offered.
@@ -1523,6 +1531,7 @@ export function streamCapabilityFlags(
 			"peer_journal_source",
 		),
 		inlineUiProviderLogin: desktopInlineUiProviderLoginEnabled(capabilities),
+		receiptSurface: desktopFeatureEnabled(capabilities, "receipt_surface"),
 	};
 }
 
