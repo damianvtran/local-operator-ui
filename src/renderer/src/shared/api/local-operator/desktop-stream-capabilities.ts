@@ -44,6 +44,14 @@ export type StreamCapabilityFlags = {
 	inlineUiProviderLogin?: boolean;
 	/** `features.condensed_history >= 1`: server-projected collapsed spans + lazy expand. */
 	condensedHistory?: boolean;
+	/**
+	 * Whether the connected server advertises `receipt_surface`: its
+	 * `POST /v1/desktop/interactions/receipt` model accepts the optional
+	 * `surface` label. Absent (an older server keeps `extra="forbid"`) means
+	 * the renderer sends the receipt WITHOUT that field, exactly today's body,
+	 * rather than a 422 that would drop the whole receipt.
+	 */
+	receiptSurface?: boolean;
 };
 
 let recorded: StreamCapabilityFlags | null = null;
@@ -78,6 +86,7 @@ export function recordStreamCapabilityFlags(
 			? { inlineUiProviderLogin: true }
 			: {}),
 		...(flags.condensedHistory === true ? { condensedHistory: true } : {}),
+		...(flags.receiptSurface === true ? { receiptSurface: true } : {}),
 	};
 }
 
