@@ -525,6 +525,9 @@ async function runOnce(variant, mod) {
 	let actEndMs = 0;
 	let microEndMs = 0;
 	let clickGeometry = [];
+	let rowsFirstFrame = 0;
+	let rowsSettled = 0;
+	const countRows = () => container.querySelectorAll("[data-record-id]").length;
 	try {
 		const traceOrigin = performance.now();
 		openTrace.begin(sid, "sidebar");
@@ -551,6 +554,9 @@ async function runOnce(variant, mod) {
 		if (firstFrame.length > 0)
 			await act(async () => {
 				for (const entry of firstFrame) entry.callback(performance.now());
+				// The DOM the first painted frame lays out: the frame's own rAF
+				// callbacks have run and the posted task after its paint has not.
+				rowsFirstFrame = countRows();
 			});
 		for (let round = 0; round < 3; round += 1) {
 			await act(async () => {
@@ -565,6 +571,7 @@ async function runOnce(variant, mod) {
 		}
 		for (let i = 0; i < 4; i += 1)
 			await new Promise((resolve) => setImmediate(resolve));
+		rowsSettled = countRows();
 	} finally {
 		openTrace.fail(sid, "left");
 		const line = logs.find(
@@ -587,10 +594,16 @@ async function runOnce(variant, mod) {
 		microtaskMs,
 		clickGeometry: clickGeometry.length,
 		postRoutedGeometry,
+		rowsFirstFrame,
+		rowsSettled,
 	};
 	for (const key of STAGE_FIELDS) out[key] = num(fields[key]);
 	out.seed = fields.seed;
 	out.subscriptions = streamSubscriptions;
+	out.paint = fields.paint;
+	out.paintRows = num(fields.paintRows);
+	out.paintMounted = num(fields.paintMounted);
+	out.paintFills = fields.paintFills;
 	return out;
 }
 
@@ -624,7 +637,7 @@ for (const variant of VARIANTS) {
 	const painted = m("painted");
 	const leg = (a, b) => median(rows.map((row) => row[b] - row[a]));
 	console.log(
-		`  ${variant.padEnd(4)}: click commit ${fmt(clickCommit)} ms | routed ${fmt(routed)} | post-routed click task ${fmt(leg("routed", "actEndMs"))} | routed->replay ${fmt(leg("routed", "replay"))} | replay->taskEnd ${fmt(leg("replay", "taskEnd"))} | taskEnd->painted ${fmt(leg("taskEnd", "painted"))} | microtask ${fmt(m("microtaskMs"))} ms | click geometry reads ${rows[0].clickGeometry} (post-routed ${rows[0].postRoutedGeometry}) | seed=${rows[0].seed} subs=${rows[0].subscriptions}`,
+		`  ${variant.padEnd(4)}: click commit ${fmt(clickCommit)} ms | routed ${fmt(routed)} | post-routed click task ${fmt(leg("routed", "actEndMs"))} | routed->replay ${fmt(leg("routed", "replay"))} | replay->taskEnd ${fmt(leg("replay", "taskEnd"))} | taskEnd->painted ${fmt(leg("taskEnd", "painted"))} | click->painted ${fmt(painted)} | microtask ${fmt(m("microtaskMs"))} ms | click geometry reads ${rows[0].clickGeometry} (post-routed ${rows[0].postRoutedGeometry}) | first-frame rows ${rows[0].rowsFirstFrame} -> ${rows[0].rowsSettled} settled | paint=${rows[0].paint} paintRows=${rows[0].paint === "-" ? "-" : Math.round(m("paintRows"))} paintMounted=${rows[0].paint === "-" ? "-" : Math.round(m("paintMounted"))} paintFills=${rows[0].paintFills} | seed=${rows[0].seed} subs=${rows[0].subscriptions}`,
 	);
 }
 bootstrapDOM.window.close();

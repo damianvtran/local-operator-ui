@@ -240,7 +240,7 @@ async function loadBundle() {
 	const bundle = await build({
 		stdin: {
 			contents: `
-				export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
+				export { CanonicalTranscript, SWITCH_FIRST_PAINT_ROWS } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
 				export { openTrace } from "./src/renderer/src/features/chat/open-trace";
 				export { useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";
 				export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
@@ -394,6 +394,7 @@ const snapshotFrameJson = (sid) =>
 const bundle = await loadBundle();
 const {
 	CanonicalTranscript,
+	SWITCH_FIRST_PAINT_ROWS,
 	openTrace,
 	useCanonicalSessionStream,
 	useCanonicalSessionsStore,
@@ -479,17 +480,40 @@ async function mountSeed({ traced }) {
 		const rowsAfterClick =
 			container.querySelectorAll("[data-record-id]").length;
 		// Pump the mount frame (the bench's rAF queue) inside act so a state
-		// update the deferred measurement makes lands synchronously.
+		// update the deferred measurement makes lands synchronously. The row
+		// count is read inside the act body, right after the frame's own rAF
+		// callbacks: that is the DOM the first painted frame lays out, before
+		// the posted task after that frame's paint can spend the row budget.
 		geometryReads = [];
 		geometryPhase = "frame";
+		let rowsFirstFrame = 0;
 		const frameCallbacks = rafQueue.splice(0);
 		if (frameCallbacks.length > 0)
 			await act(async () => {
 				for (const entry of frameCallbacks) entry.callback(performance.now());
+				rowsFirstFrame = container.querySelectorAll("[data-record-id]").length;
 			});
 		const frameReads = geometryReads.slice();
 		geometryPhase = "idle";
+		// Drain the task posted after that frame's paint (`afterNextPaint`): the
+		// budget release commits the rest of the window before the next frame.
+		await act(async () => {
+			for (let i = 0; i < 4; i += 1)
+				await new Promise((resolve) => setTimeout(resolve, 0));
+		});
 		const rowsSettled = container.querySelectorAll("[data-record-id]").length;
+		const traceLine = logs.find(
+			(entry) =>
+				entry.includes("[open-trace]") && entry.includes(`session=${sid}`),
+		);
+		const traceFields = traceLine
+			? Object.fromEntries(
+					[...traceLine.matchAll(/([A-Za-z0-9_]+)=([^\s]+)/g)].map((match) => [
+						match[1],
+						match[2],
+					]),
+				)
+			: {};
 		return {
 			container,
 			root,
@@ -497,7 +521,9 @@ async function mountSeed({ traced }) {
 			clickReads,
 			frameReads,
 			rowsAfterClick,
+			rowsFirstFrame,
 			rowsSettled,
+			traceFields,
 			afterRouted: routedReached,
 			restoreConsole() {
 				openTrace.note = originalNote;
@@ -566,5 +592,61 @@ test("a non-traced mount keeps the synchronous mount geometry reads", async () =
 		run.restoreConsole();
 		act(() => run.root.unmount());
 		run.container.remove();
+	}
+});
+
+/*
+ * THE FIRST PAINTED FRAME'S ROW BUDGET, ON THE REAL SEEDED-REPLAY PATH
+ * (perf/first-frame-rows). The click commit mounts only `SWITCH_FIRST_PAINT_ROWS`
+ * rows (#2893); this pins it on the real session hook + prewarm/adopt/replay
+ * path, at the frame boundary: the mount frame's own rAF callbacks (the
+ * deferred mount geometry #2898 moved there, including its synchronous
+ * `flushSync(refresh)` commit) leave the budgeted row set intact, and the rest
+ * of the cached window is committed only by the task posted AFTER that frame's
+ * paint - so the first painted frame lays out the bounded rows and the next
+ * frame lays out the full list. The open trace reports both numbers: the seeded
+ * cache window in `paintRows` (0 here - the harness seeds no paint cache) and
+ * the rows the first commit mounted in `paintMounted`.
+ */
+test("seeded replay: the first painted frame stays within the row budget and the full list lands on the next frame", async () => {
+	const run = await mountSeed({ traced: true });
+	try {
+		assert.equal(
+			run.rowsAfterClick,
+			SWITCH_FIRST_PAINT_ROWS,
+			"the click commit mounts only the first-paint row budget",
+		);
+		assert.equal(
+			run.rowsFirstFrame,
+			SWITCH_FIRST_PAINT_ROWS,
+			"the frame's own rAF callbacks (the deferred mount frame) append nothing: the first painted frame lays out the bounded rows",
+		);
+		assert.equal(
+			run.rowsSettled > SWITCH_FIRST_PAINT_ROWS,
+			true,
+			"the rest of the cached window lands in the task after the first painted frame",
+		);
+		assert.equal(
+			run.traceFields.paintMounted,
+			String(SWITCH_FIRST_PAINT_ROWS),
+			"the open trace reports the rows the first commit mounted",
+		);
+	} finally {
+		run.restoreConsole();
+		act(() => run.root.unmount());
+		run.container.remove();
+	}
+	// The same rows an unbudgeted (untraced) mount commits: nothing lost.
+	const plain = await mountSeed({ traced: false });
+	try {
+		assert.equal(
+			run.rowsSettled,
+			plain.rowsSettled,
+			"the budgeted path settles to the row set an untraced mount commits",
+		);
+	} finally {
+		plain.restoreConsole();
+		act(() => plain.root.unmount());
+		plain.container.remove();
 	}
 });

@@ -143,8 +143,9 @@ const bundle = await build({
 	stdin: {
 		contents:
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\n' +
-			'export { SWITCH_FIRST_PAINT_ROWS } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\n' +
-			'export { openTrace } from "./src/renderer/src/features/chat/open-trace";',
+			'export { SWITCH_FIRST_PAINT_ROWS, SWITCH_FIRST_PAINT_RELEASE_FALLBACK_MS } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\n' +
+			'export { openTrace } from "./src/renderer/src/features/chat/open-trace";\n' +
+			'export { writePaint, __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -182,8 +183,14 @@ const bundlePath = new URL(
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 await stop();
-const { CanonicalTranscript, SWITCH_FIRST_PAINT_ROWS, openTrace } =
-	await import(bundlePath.href);
+const {
+	CanonicalTranscript,
+	SWITCH_FIRST_PAINT_ROWS,
+	SWITCH_FIRST_PAINT_RELEASE_FALLBACK_MS,
+	openTrace,
+	writePaint,
+	__resetPaintCache,
+} = await import(bundlePath.href);
 await unlink(bundlePath);
 
 const SID = "switchrowbudget01";
@@ -700,4 +707,78 @@ test("(f) a deferred switch whose snapshot was NOT in hand at the mount stays un
 	);
 	await flushFirstPaint();
 	assert.deepEqual(pane.rowIds(), expected, "and settles to the same rows");
+});
+
+/*
+ * (h) THE OPEN TRACE'S TWO ROW COUNTS (perf/first-frame-rows). `paintRows` is
+ * the seeded paint-cache window; `paintMounted` is the rows the pane's first
+ * commit actually laid out. The budgeted seeded switch reads 200 and 30 - a
+ * reader cannot mistake the cached window for the rows painted at first paint.
+ */
+test("(h) the trace reports the seeded window and the rows the first commit mounted separately", async (t) => {
+	const rows = oneTurnRows();
+	__resetPaintCache();
+	writePaint(SID, { transcript: transcriptOf(rows) });
+	const lines = [];
+	const warn = console.warn;
+	console.warn = (line) => lines.push(String(line));
+	try {
+		openTrace.begin(SID, "sidebar");
+		const pane = mount(t);
+		pane.render({ frontend: snapshotFrontend });
+		assert.equal(pane.rowIds().length, SWITCH_FIRST_PAINT_ROWS);
+		await flushFirstPaint();
+		openTrace.fail(SID, "left");
+	} finally {
+		console.warn = warn;
+	}
+	__resetPaintCache();
+	const line = lines.find(
+		(entry) =>
+			entry.includes("[open-trace]") && entry.includes(`session=${SID}`),
+	);
+	assert.ok(line, "the switch wrote its open-trace line");
+	const fields = Object.fromEntries(
+		[...line.matchAll(/([A-Za-z0-9_]+)=([^\s]+)/g)].map((match) => [
+			match[1],
+			match[2],
+		]),
+	);
+	assert.equal(fields.paint, "cache", "the seeded cache entry was read");
+	assert.equal(
+		fields.paintRows,
+		String(rows.length),
+		"paintRows stays the seeded cache window",
+	);
+	assert.equal(
+		fields.paintMounted,
+		String(SWITCH_FIRST_PAINT_ROWS),
+		"paintMounted is the bounded rows the first commit laid out",
+	);
+});
+
+/*
+ * (i) THE CLOCK BACKSTOP (perf/first-frame-rows). An invisible window suspends
+ * animation frames, so the painted-frame boundary the budget release waits for
+ * may never arrive. The fallback restores the rest of the window instead of
+ * leaving the pane on the budgeted rows until the window is shown again.
+ */
+test("(i) a switch with no rendered frame restores the rest of the window on the backstop", async (t) => {
+	const rows = oneTurnRows();
+	const expected = rows.map((record) => record.id);
+	openTrace.begin(SID, "sidebar");
+	const pane = mount(t);
+	pane.render({ frontend: snapshotFrontend });
+	assert.equal(pane.rowIds().length, SWITCH_FIRST_PAINT_ROWS);
+	// Run NO frame callbacks: the painted-frame boundary never arrives.
+	await act(async () => {
+		await new Promise((resolve) =>
+			setTimeout(resolve, SWITCH_FIRST_PAINT_RELEASE_FALLBACK_MS + 80),
+		);
+	});
+	assert.deepEqual(
+		pane.rowIds(),
+		expected,
+		"the full window lands without a frame rather than stranding the budgeted rows",
+	);
 });

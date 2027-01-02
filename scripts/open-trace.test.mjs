@@ -173,7 +173,7 @@ test("a full switch reports every stage in ms from the click and settles once", 
 	assert.equal(r.lines.length, 1);
 	assert.equal(
 		r.lines[0],
-		`[open-trace] t=${t} clickEpochMs=${fields(r.lines[0]).clickEpochMs} session=abc123 via=sidebar outcome=settled store=- taskEnd=- freeTask=916 routed=4 request=- snapshot=800 content=900 painted=916 sendable=810 settled=916 paint=- paintAt=- paintRows=- paintBytes=- paintReason=- paintFills=- seed=- seedReason=- replay=- flush=-`,
+		`[open-trace] t=${t} clickEpochMs=${fields(r.lines[0]).clickEpochMs} session=abc123 via=sidebar outcome=settled store=- taskEnd=- freeTask=916 routed=4 request=- snapshot=800 content=900 painted=916 sendable=810 settled=916 paint=- paintAt=- paintRows=- paintMounted=- paintBytes=- paintReason=- paintFills=- seed=- seedReason=- replay=- flush=-`,
 	);
 	assert.ok(Number(fields(r.lines[0]).clickEpochMs) >= beforeClickEpoch);
 	assert.ok(Number(fields(r.lines[0]).clickEpochMs) <= afterClickEpoch);
@@ -369,7 +369,7 @@ test("fail ends only the matching trace", () => {
 
 test("no-content guard: the line is a fixed grammar of ids, labels and numbers", () => {
 	const shape =
-		/^\[open-trace\] t=\d+ clickEpochMs=(\d+(\.\d+)?|-) session=([A-Za-z0-9_-]{1,80}|\?) via=(sidebar|open|native) outcome=(settled|superseded|missing|left|timeout) store=(\d+|-) taskEnd=(\d+|-) freeTask=(\d+|-) routed=(\d+|-) request=(\d+|-) snapshot=(\d+|-) content=(\d+|-) painted=(\d+|-) sendable=(\d+|-) settled=(\d+|-) paint=(cache|none|empty|-) paintAt=(\d+|-) paintRows=(\d+|-) paintBytes=(\d+|-) paintReason=(no-entry|empty-after-trim|evicted|-) paintFills=([01]|-)( seed=([01]|-))?( seedReason=([a-z][a-z-]{1,31}|-))?( replay=(\d+|-))?( flush=(\d+|-))?( by=t\d+)?$/;
+		/^\[open-trace\] t=\d+ clickEpochMs=(\d+(\.\d+)?|-) session=([A-Za-z0-9_-]{1,80}|\?) via=(sidebar|open|native) outcome=(settled|superseded|missing|left|timeout) store=(\d+|-) taskEnd=(\d+|-) freeTask=(\d+|-) routed=(\d+|-) request=(\d+|-) snapshot=(\d+|-) content=(\d+|-) painted=(\d+|-) sendable=(\d+|-) settled=(\d+|-) paint=(cache|none|empty|-) paintAt=(\d+|-) paintRows=(\d+|-) paintMounted=(\d+|-) paintBytes=(\d+|-) paintReason=(no-entry|empty-after-trim|evicted|-) paintFills=([01]|-)( seed=([01]|-))?( seedReason=([a-z][a-z-]{1,31}|-))?( replay=(\d+|-))?( flush=(\d+|-))?( by=t\d+)?$/;
 	const line = formatOpenTraceLine(
 		{
 			token: 7,
@@ -729,7 +729,7 @@ test("a fallback never displaces a real stamp, and never overwrites another", ()
 });
 
 /*
- * THE PAINT FIELDS (`paint=`, `paintAt=`, `paintRows=`, `paintBytes=`,
+ * THE PAINT FIELDS (`paint=`, `paintAt=`, `paintRows=`, `paintMounted=`, `paintBytes=`,
  * `paintReason=`, `paintFills=`). Every stage above is keyed on
  * `frontend?.session_id`, which is null until the snapshot - and a cached paint
  * is exactly the case whose rows are on screen while it is still null. These are
@@ -746,6 +746,7 @@ test("a seeded paint reports its rows, bytes and fill, timed from the click", ()
 		source: "cache",
 		rows: 100,
 		bytes: 241232,
+		mounted: 30,
 	});
 	r.tracer.notePaint("abc123", t, { kind: "fills", fills: true });
 	r.at(1900);
@@ -756,7 +757,12 @@ test("a seeded paint reports its rows, bytes and fill, timed from the click", ()
 	assert.equal(f.outcome, "settled");
 	assert.equal(f.paint, "cache");
 	assert.equal(f.paintAt, "6", "the seed's commit, ms from the click");
-	assert.equal(f.paintRows, "100");
+	assert.equal(f.paintRows, "100", "the seeded cache window");
+	assert.equal(
+		f.paintMounted,
+		"30",
+		"the rows the first commit laid out, not the seeded window",
+	);
 	assert.equal(f.paintBytes, "241232");
 	assert.equal(f.paintReason, "-", "a hit has no reason to explain");
 	assert.equal(f.paintFills, "1");
@@ -928,18 +934,26 @@ test("paint fields are counts and a fixed vocabulary, never text", () => {
 			entrance: "sidebar",
 			start: 0,
 			stages: {},
-			paint: { at: 2.4, source: "cache", rows: 3.6, bytes: 99.2, fills: true },
+			paint: {
+				at: 2.4,
+				source: "cache",
+				rows: 3.6,
+				bytes: 99.2,
+				mounted: 2.5,
+				fills: true,
+			},
 		},
 		"timeout",
 	);
 	assert.match(
 		line,
-		/ paint=cache paintAt=2 paintRows=4 paintBytes=99 paintReason=- paintFills=1 seed=- seedReason=- replay=- flush=-$/,
+		/ paint=cache paintAt=2 paintRows=4 paintMounted=3 paintBytes=99 paintReason=- paintFills=1 seed=- seedReason=- replay=- flush=-$/,
 	);
 	const f = fields(line);
 	for (const key of [
 		"paintAt",
 		"paintRows",
+		"paintMounted",
 		"paintBytes",
 		"paintReason",
 		"paintFills",
@@ -1127,6 +1141,11 @@ test("R1-1: a trace active at the first commit is stamped once, with that run's 
 	assert.equal(pane.stamps[0].token, 3, "the token of the run that stamped");
 	assert.equal(pane.stamps[0].sessionId, "abc");
 	assert.equal(pane.stamps[0].stamp.rows, 3);
+	assert.equal(
+		pane.stamps[0].stamp.mounted,
+		5,
+		"the seed also reports the rows this commit mounted (visibleRows)",
+	);
 	assert.equal(pane.stamps[1].token, 3);
 });
 

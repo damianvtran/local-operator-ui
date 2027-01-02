@@ -139,7 +139,14 @@
  *                for a hit, the commit the seeded rows first painted in, which is
  *                the stage timing a cached paint otherwise has none of.
  *   - `paintRows`, `paintBytes`  the seeded rows and their UTF-8 bytes, as
- *                `paint-cache.ts` measures them; zero for none/empty.
+ *                `paint-cache.ts` measures them; zero for none/empty. These
+ *                describe the CACHE ENTRY that seeded the mount, not the rows
+ *                the first frame laid out.
+ *   - `paintMounted`  rows the pane's FIRST commit actually put on screen (the
+ *                `visible` rows it committed), so a budgeted first paint
+ *                (`SWITCH_FIRST_PAINT_ROWS`) reads differently from the seeded
+ *                window it was cut from: the seeded window is a count in the
+ *                cache, the mounted rows are what the first frame lays out.
  *   - `paintReason`  `no-entry` | `empty-after-trim` | `evicted` on a miss, `-`
  *                on a hit. `evicted` is reported where the cache can tell it;
  *                a note past its short bound reads `no-entry`.
@@ -260,6 +267,8 @@ export type PaintStamp =
 			rows: number;
 			/** UTF-8 bytes of those rows, as `paint-cache.ts` measured them. */
 			bytes: number;
+			/** Rows the pane's first commit mounted on screen (its visible rows). */
+			mounted?: number;
 			reason?: PaintMiss;
 	  }
 	| { kind: "fills"; fills: boolean };
@@ -351,6 +360,7 @@ interface Trace {
 		source?: PaintSource;
 		rows?: number;
 		bytes?: number;
+		mounted?: number;
 		reason?: PaintMiss;
 		fills?: boolean;
 	};
@@ -491,6 +501,7 @@ export function formatOpenTraceLine(
 		`paint=${paint?.source ?? "-"}`, // i18n: ignore developer trace field; paint source kind in the open-trace log line, never rendered as copy
 		`paintAt=${ms(paint?.at)}`, // i18n: ignore developer trace field; paint stage offset in the open-trace log line, never rendered as copy
 		`paintRows=${count(paint?.rows)}`, // i18n: ignore developer trace field; seeded row count in the open-trace log line, never rendered as copy
+		`paintMounted=${count(paint?.mounted)}`, // i18n: ignore developer trace field; rows mounted by the first commit in the open-trace log line, never rendered as copy
 		`paintBytes=${count(paint?.bytes)}`, // i18n: ignore developer trace field; seeded byte count in the open-trace log line, never rendered as copy
 		`paintReason=${paint?.source === "cache" ? "-" : (paint?.reason ?? "-")}`, // i18n: ignore developer trace field; cache-miss kind in the open-trace log line, never rendered as copy
 		`paintFills=${
@@ -654,6 +665,7 @@ export function createOpenTracer(deps: OpenTraceDeps): OpenTracer {
 			paint.source = stamp.source;
 			paint.rows = stamp.rows;
 			paint.bytes = stamp.bytes;
+			if (stamp.mounted !== undefined) paint.mounted = stamp.mounted;
 			paint.reason =
 				stamp.source === "cache"
 					? undefined
@@ -736,7 +748,7 @@ export interface PanePaintDeps {
 	readPaint(sessionId: string): PanePaintEntry | null;
 	/** `paint-cache.ts`'s `paintMissReason`: why an id has no entry, if known. */
 	missReason(sessionId: string): PaintMiss | null;
-	/** Rows this pane has on screen; zero means nothing was painted to measure. */
+	/** Rows this pane has on screen at its first commit; zero means nothing was painted to measure. Reported as `paintMounted` and the gate for the fill measure. */
 	visibleRows: number;
 	/**
 	 * Runs `measure` in the frame after this commit (the pane passes a rAF
@@ -801,6 +813,7 @@ export function tracePanePaint(
 			source: miss === null ? "none" : "empty",
 			rows: 0,
 			bytes: 0,
+			mounted: deps.visibleRows,
 			reason: miss ?? "no-entry",
 		});
 		return;
@@ -810,6 +823,7 @@ export function tracePanePaint(
 		source: "cache",
 		rows: cached.transcript.records.length,
 		bytes: cached.bytes,
+		mounted: deps.visibleRows,
 	});
 	// No rows on screen (filtered out, or a hold): there is no painted height to
 	// compare, and a zero-row commit would report every pane as under-filled.
