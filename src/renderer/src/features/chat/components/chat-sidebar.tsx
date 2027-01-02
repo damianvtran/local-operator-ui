@@ -148,6 +148,7 @@ import {
 	AtSign,
 	Bell,
 	Bot,
+	Calendar,
 	CheckCheck,
 	ChevronDown,
 	ChevronRight,
@@ -235,6 +236,7 @@ import {
 	relativeTime,
 	relativeTimeSentence,
 	sectionRows,
+	showsCloudBirth,
 } from "../chat-list-sections";
 import { FIRST_SEND, type SidebarRow } from "../chat-list-sections";
 import {
@@ -5603,6 +5605,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				)
 			: "";
 		const isCloudRow = row.locality === "cloud";
+		const cloudBirth = showsCloudBirth(row, view.basis);
 		const cloudHost = isCloudRow ? remoteClause(row, null) : "";
 		const remoteUnreachable = remote ? remoteUnreachableClause(row) : "";
 		/*
@@ -5987,6 +5990,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 				    round 1, D2), never fused onto the device clause. */}
 				{remote && <span className="block">{remoteHost}</span>}
 				{isCloudRow && <span className="block">{cloudHost}</span>}
+				{cloudBirth && (
+					<span className="block">
+						{relativeTimeSentence(row, listNow, view.basis)}
+					</span>
+				)}
 				{remoteUnreachable && (
 					<span className="block">{remoteUnreachable}</span>
 				)}
@@ -6146,7 +6154,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 				 */}
 				<span
 					data-session-label-fade=""
-					className="flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8"
+					className={cn(
+						"flex min-w-0 flex-1 items-center gap-1.5 [@media(hover:none)]:pe-8",
+						cloudBirth && "@container/clock",
+					)}
 				>
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
 						<ChatSessionPicture row={row} />
@@ -6287,8 +6298,20 @@ export const ChatSidebar = memo(function ChatSidebar({
 										<span
 											aria-hidden="true"
 											data-session-time
-											className="shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums"
+											className={cn(
+												"shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums",
+												cloudBirth && "inline-flex items-center gap-1",
+											)}
 										>
+											{cloudBirth && (
+												<>
+													{/* Match the Created choice's glyph when a full label would crowd out the title. */}
+													<Calendar className="size-3.5 @min-[240px]/clock:hidden" />
+													<span className="hidden max-w-[32cqi] truncate font-sans text-meta @min-[240px]/clock:block">
+														{t("ui.chat.sidebar_view.created")}
+													</span>
+												</>
+											)}
 											{relativeTime(row, listNow, view.basis)}
 										</span>
 									)}

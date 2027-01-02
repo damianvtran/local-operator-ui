@@ -1646,6 +1646,53 @@ test("the predicate acts only on a non-running → running transition", () => {
 	assert.equal(cloudStreamNeedsRunnerReattach("running", null), false);
 });
 
+test("a Cloud stream status without proof cannot replay a snapshot over a newer list clock", async (t) => {
+	installWindow(t);
+	const store = useCanonicalSessionsStore;
+	const saved = store.getState();
+	store.setState({ cloudCatalogueOwner: "owner" });
+	const hook = await mountHook(t);
+	t.after(() => store.setState(saved));
+	const [channel] = subscribers;
+	const clock = () => store.getState().sessionsById[SESSION].updated_at;
+	const at = (seconds) => new Date(seconds * 1000).toISOString();
+	const born = 1_700_000_000;
+	const raw = {
+		...SUMMARY("running"),
+		created_at: born,
+		last_activity_at: born + 86400,
+	};
+	await hook.push(
+		channel,
+		frame("epoch", 1, {
+			type: "snapshot",
+			session: { ...raw, conversation_activity_at: at(born + 60) },
+			turn_running: false,
+			messages_tail: [],
+		}),
+	);
+	assert.equal(clock(), born + 60);
+	const live = store.getState().cloudSummaries[SESSION];
+	await act(async () =>
+		store
+			.getState()
+			.settleCloudCatalogue([
+				{ ...live, updatedAt: born + 180, activityFallback: false },
+			]),
+	);
+	await hook.push(channel, statusFrame("epoch", 2, "running"));
+	assert.equal(clock(), born + 180);
+	await hook.push(
+		channel,
+		frame("epoch", 3, {
+			type: "session_status",
+			session: { ...raw, conversation_activity_at: at(born + 90) },
+			turn_running: false,
+		}),
+	);
+	assert.equal(clock(), born + 90);
+});
+
 test("changing Cloud authority retires the old stream and its catalogue writes", async (t) => {
 	installWindow(t);
 	const original = useCanonicalSessionsStore.getState();
@@ -2023,11 +2070,13 @@ for (const outcome of [
 		const entered = Promise.withResolvers();
 		const response = Promise.withResolvers();
 		const store = useCanonicalSessionsStore;
-		store.setState({ drafts: {}, cloudRefusals: {} });
-		t.after(() => {
-			store.setState({ drafts: {}, cloudRefusals: {} });
-			clearQueuedCloudUploads(key);
+		const saved = store.getState();
+		store.setState({
+			drafts: {},
+			cloudRefusals: {},
+			cloudCatalogueOwner: "receipt-fixture",
 		});
+		t.after(() => clearQueuedCloudUploads(key));
 		if (outcome === "upload")
 			stageCloudUploadFiles(key, [new File(["fixture"], "file.txt")]);
 		window.api.desktop.request = async (req) => {
@@ -2042,6 +2091,9 @@ for (const outcome of [
 			return response.promise;
 		};
 		const hook = await mountHook(t);
+		// Drop the subscription before restoring the previous account, or
+		// teardown itself starts a fresh stream after the bridge is gone.
+		t.after(() => store.setState(saved));
 		const channel = subscribers[0];
 		await hook.push(channel, snapshot("e1", 1, "running"));
 		let send;
@@ -2062,7 +2114,10 @@ for (const outcome of [
 				outcome === "upload" ? "cloud_sessions.upload" : "cloud_sessions.steer",
 			);
 		});
-		const id = store.getState().drafts[key].admissionRequestId;
+		const { admissionRequestId: id, submittedAt } =
+			store.getState().drafts[key];
+		const clock = () => store.getState().sessionsById[SESSION].updated_at;
+		assert.equal(clock(), 0);
 		const owner = {
 			kind: "user",
 			id: outcome === "exact" ? id : "runner-id",
@@ -2074,6 +2129,11 @@ for (const outcome of [
 		const rows = () => hook.latest().handle.transcript.records;
 		await hook.push(channel, runner(2, false, [owner]));
 		const before = rows();
+		assert.equal(
+			clock(),
+			outcome === "exact" ? submittedAt / 1000 : 0,
+			"only a matching id can prove the clock before HTTP",
+		);
 		let result;
 		await act(async () => {
 			if (outcome === "disconnect")
@@ -2081,7 +2141,7 @@ for (const outcome of [
 			else
 				response.resolve(
 					outcome === "accepted"
-						? { status: 200, body: { ok: true } }
+						? { status: 200, body: { accepted: true } }
 						: outcome === "gateway"
 							? { status: 502, body: {} }
 							: {
@@ -2098,6 +2158,10 @@ for (const outcome of [
 		if (before.length === 1)
 			assert.equal(before[0].mountKey ?? before[0].id, id);
 		assert.equal(result, accepted ? SESSION : null);
+		assert.equal(
+			clock(),
+			["exact", "accepted"].includes(outcome) ? submittedAt / 1000 : 0,
+		);
 		await hook.push(channel, runner(3, false, [owner]));
 		assert.equal(Boolean(store.getState().drafts[key]?.error), !accepted);
 		assert.equal(rows().length, accepted ? 1 : 2);

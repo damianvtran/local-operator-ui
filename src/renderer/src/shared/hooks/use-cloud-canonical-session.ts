@@ -43,6 +43,7 @@ import {
 	cancelCloudUploadAdmission,
 	cloudTitleFromPrompt,
 	confirmCloudEcho,
+	recordCloudPrompt,
 	resetCloudAccess,
 	useCanonicalSessionsStore,
 } from "../store/canonical-sessions-store";
@@ -342,6 +343,14 @@ export function useCloudCanonicalSession(
 						}
 					}
 					resolvePendingSend(sessionId, waiting[at].id);
+					// An exact pending id proves an admission after a lost reply;
+					// matching transcript text alone is not clock evidence.
+					if (
+						mountKey === row.id &&
+						entry.submittedAt &&
+						receipt?.phase === "sending"
+					)
+						recordCloudPrompt(sessionId, entry.submittedAt, accessGeneration);
 					confirmCloudEcho(
 						sessionId,
 						mountKey,
@@ -372,6 +381,9 @@ export function useCloudCanonicalSession(
 			const summary = metadataChanged
 				? normalizeCloudSession({
 						...next.sessionSummary,
+						...(next.sessionSummary === prev.sessionSummary && {
+							conversation_activity_at: undefined,
+						}),
 						session_id: bareId,
 						...(next.status ? { status: next.status } : {}),
 					})

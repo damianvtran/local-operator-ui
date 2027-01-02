@@ -477,7 +477,11 @@ test("catalogue falls back to a same-account merged page on a legacy daemon", as
 	await store.getState().fetchSessions();
 	assert.ok(!requests.some((r) => r.includes("include_cloud")));
 	assert.equal(store.getState().sessions[0]?.session_id, "cloud:legacy");
-	assert.equal(store.getState().sessions[0]?.updated_at, 1_780_000_000);
+	assert.equal(
+		store.getState().sessions[0]?.updated_at,
+		0,
+		"a legacy mtime alone is not activity",
+	);
 	m.beginRadientAuthoritySignOut(client);
 	await store.getState().fetchSessions();
 	assert.deepEqual(store.getState().sessions, []);
@@ -517,10 +521,26 @@ test("catalogue retains mixed-page clocks only within one account and accepts re
 		return [row.created_at, row.updated_at];
 	};
 	await ready();
-	assert.deepEqual(await read({ created_at: born, mtime: old }), [born, old]);
-	assert.deepEqual(await read({ mtime: turn }), [born, turn]);
+	const activity = (at) => ({
+		mtime: turn,
+		conversation_activity_at: new Date(at * 1000).toISOString(),
+	});
+	assert.deepEqual(
+		await read({
+			created_at: born * 1000,
+			mtime: turn,
+			last_activity_at: turn,
+		}),
+		[born, born],
+	);
+	assert.deepEqual(await read({ created_at: born, ...activity(old) }), [
+		born,
+		old,
+	]);
+	assert.deepEqual(await read({ mtime: turn }), [born, old]);
+	assert.deepEqual(await read(activity(turn)), [born, turn]);
 	assert.deepEqual(await read({ mtime: 0 }), [born, turn]);
-	assert.deepEqual(await read({ mtime: old }), [born, old]);
+	assert.deepEqual(await read(activity(old)), [born, old]);
 	signIn("other");
 	await ready();
 	assert.deepEqual(await read({ mtime: 0 }), [0, 0]);
@@ -688,6 +708,48 @@ test("first dedicated blank summary preserves a same-owner merged title", () => 
 	} finally {
 		store.setState(before);
 	}
+});
+
+test("a delayed detail and a remounted cache cannot undo a newer list correction", async (t) => {
+	const id = "cloud:active";
+	const at = 1_790_000_000;
+	const raw = (seconds) => ({
+		session_id: "active",
+		status: "running",
+		conversation_activity_at: new Date(seconds * 1000).toISOString(),
+	});
+	let detail;
+	let release;
+	const entered = Promise.withResolvers();
+	const { client, store, remount } = await mountCatalogue(
+		t,
+		({ pathname }) => {
+			if (pathname.endsWith("cloud-sessions"))
+				return { body: { sessions: [raw(at)] } };
+			if (release) entered.resolve();
+			return release?.promise ?? { body: raw(at) };
+		},
+		() => {
+			detail = m.useCloudSessionDetail("active", true);
+		},
+	);
+	const clock = () => store.getState().sessionsById[id]?.updated_at;
+	await eventually(() => clock() === at && detail.data && !client.isFetching());
+	const refresh = () =>
+		client.refetchQueries({ queryKey: m.cloudKeys.session("active") });
+	release = Promise.withResolvers();
+	const pending = refresh();
+	await entered.promise;
+	store
+		.getState()
+		.settleCloudCatalogue([m.normalizeCloudSession(raw(at - 3600))]);
+	release.resolve({ body: raw(at + 120) });
+	await pending;
+	remount();
+	assert.equal(clock(), at - 3600);
+	release = null;
+	await refresh();
+	assert.equal(clock(), at);
 });
 
 test("the detail and file hooks discard private values on 403 even if a retry then fails transiently", async (t) => {
@@ -1208,16 +1270,23 @@ test("paid receipt: removal during an unconfirmed Send preserves only exact reco
 	const { key, store, ack, calls, replies, paid } = paidFixture(t);
 	await m.reservePreparation(await m.quotePreparation(key));
 	replies["/send"] = { status: 502 };
+	let press = 1_790_000_000_000;
+	t.mock.method(Date, "now", () => press);
 	const attempt = m.admitChatDraft(key, sendInput("first "));
 	store.getState().settleCloudCatalogue([], { complete: true });
 	assert.equal(await attempt, null);
 	assert.equal(paid().phase, "send_unknown");
 	assert.equal(m.canSendPreparedText(paid(), "first"), false);
 	assert.equal(await m.admitChatDraft(key, sendInput("first")), null);
+	press += 120000;
 	replies["/send"] = { body: { ...ack, status: "hibernated" } };
 	assert.equal(
 		await m.admitChatDraft(key, sendInput("first ")),
 		`cloud:${ack.session_id}`,
+	);
+	assert.equal(
+		store.getState().sessionsById[`cloud:${ack.session_id}`].updated_at,
+		1_790_000_000,
 	);
 	assert.deepEqual(calls[2], calls[3]);
 	assert.equal(calls.length, 4);
@@ -1682,6 +1751,171 @@ async function admitWithOpeningEcho(key, text) {
 		if (boundId) m.discardPendingSends(boundId);
 	}
 }
+
+test("Cloud sidebar clocks require confirmation, survive legacy refresh and respect the original press", async (t) => {
+	const store = m.useCanonicalSessionsStore;
+	const original = store.getState();
+	const id = "cloud:clock";
+	t.after(() => {
+		m.discardPendingSends(id);
+		store.setState(original);
+	});
+	const born = 1_700_000_000;
+	let now = (born + 86400) * 1000;
+	t.mock.method(Date, "now", () => now);
+	const list = (extra = {}) =>
+		store.getState().settleCloudCatalogue([
+			m.normalizeCloudSession({
+				session_id: "clock",
+				status: "running",
+				busy: false,
+				created_at: born,
+				last_activity_at: now,
+				...extra,
+			}),
+		]);
+	const row = () => store.getState().sessionsById[id];
+	const send = (text) => m.admitChatDraft(`send:${id}`, sendInput(text), id);
+	m.resetCloudAccess("epoch-a", true, "a");
+	list();
+	store.setState({ activeSessionId: id, activeDraftKey: null });
+	const first = now / 1000;
+	const attempts = [];
+	let reply = { status: 502 };
+	currentHandler = async (req) => {
+		if (req.method === "POST") attempts.push(req.body.request_id);
+		return reply;
+	};
+	assert.equal(await send("retry"), null);
+	assert.equal(row().updated_at, born);
+	now += 60000;
+	reply = { status: 202, body: { accepted: true, command_id: "cmd" } };
+	const retry = send("retry");
+	assert.equal(
+		row().updated_at,
+		born,
+		"optimistic sends are not clock evidence",
+	);
+	assert.equal(await retry, id);
+	assert.equal(attempts.length, 2);
+	assert.ok(attempts[0]);
+	assert.equal(attempts[0], attempts[1]);
+	assert.equal(row().updated_at, first);
+	assert.equal(row().cloud_activity_fallback, false);
+	list();
+	assert.equal(row().updated_at, first);
+	assert.equal(store.getState().activeSessionId, id);
+	list({
+		conversation_activity_at: new Date((first - 60) * 1000).toISOString(),
+	});
+	assert.equal(row().updated_at, first - 60);
+	assert.equal(store.getState().cloudPrompts.get(id), undefined);
+	const delayed = Promise.withResolvers();
+	const dispatched = Promise.withResolvers();
+	currentHandler = async () => {
+		dispatched.resolve();
+		return delayed.promise;
+	};
+	const later = send("new");
+	await dispatched.promise;
+	m.resetCloudAccess("epoch-a", false);
+	assert.equal(row(), undefined);
+	m.resetCloudAccess("epoch-b", true, "b");
+	list();
+	delayed.resolve(reply);
+	assert.equal(await later, null);
+	assert.equal(row().updated_at, born);
+	assert.equal(row().cloud_activity_fallback, true);
+});
+
+test("a cold launch requires a verified account and live membership; correction, denial and removal retire the local press", async (t) => {
+	const store = m.useCanonicalSessionsStore;
+	const initial = store.getState();
+	const account = "fixture-desktop-account";
+	const sid = "fixture-clock-only";
+	const id = `cloud:${sid}`;
+	const key = "lop.cloudPromptSeconds.v1";
+	localStorage.removeItem(key);
+	t.after(() => {
+		m.discardPendingSends(id);
+		localStorage.removeItem(key);
+		store.setState(initial);
+	});
+	const birth = 1_700_000_000;
+	let press = 1_790_000_000_000;
+	t.mock.method(Date, "now", () => press);
+	const list = (patch = {}) =>
+		store.getState().settleCloudCatalogue([
+			m.normalizeCloudSession({
+				session_id: sid,
+				title: "secret title",
+				created_at: birth,
+				last_activity_at: press,
+				...patch,
+			}),
+		]);
+	const clock = () => store.getState().sessionsById[id]?.updated_at;
+	const restart = (owner = account) => {
+		const { merge, partialize } = store.persist.getOptions();
+		const saved = JSON.parse(JSON.stringify(partialize(store.getState())));
+		assert.ok(!saved.cloudPrompts && !saved.cloudSummaries);
+		store.setState(merge(saved, store.getInitialState()), true);
+		m.resetCloudAccess(null, false, null, { profilePending: true });
+		assert.equal(clock(), undefined);
+		m.resetCloudAccess("verified", true, owner);
+		assert.equal(clock(), undefined);
+		list();
+	};
+	restart();
+	currentHandler = async () => ({ status: 202, body: { accepted: true } });
+	const send = async () => {
+		press += 60000;
+		assert.equal(
+			await m.admitChatDraft(`send:${id}`, sendInput("secret body"), id),
+			id,
+		);
+		assert.equal(clock(), press / 1000);
+		const saved = localStorage.getItem(key);
+		assert.equal(JSON.parse(saved).entries.length, 1);
+		for (const privateValue of [account, sid, "secret", "verified"])
+			assert.ok(!saved.includes(privateValue));
+	};
+	await send();
+	restart();
+	assert.equal(clock(), press / 1000);
+	list({
+		conversation_activity_at: new Date((birth + 120) * 1000).toISOString(),
+	});
+	assert.equal(clock(), birth + 120);
+	restart();
+	assert.equal(
+		clock(),
+		birth,
+		"an authoritative correction retired the local estimate",
+	);
+	await send();
+	restart("different-account");
+	assert.equal(clock(), birth);
+	restart();
+	assert.equal(
+		clock(),
+		birth,
+		"changing accounts across cold launches revoked local proof",
+	);
+	m.resetCloudAccess("verified-again", true, account);
+	list();
+	assert.equal(clock(), birth);
+	await send();
+	store.getState().settleCloudCatalogue([], { complete: true });
+	assert.equal(clock(), undefined);
+	restart();
+	assert.equal(clock(), birth);
+	await send();
+	m.resetCloudAccess("verified", false);
+	assert.equal(localStorage.getItem(key), null);
+	restart();
+	assert.equal(clock(), birth);
+});
 
 test("a real terminal steer refusal offers the live tier, never the opposite default", async (t) => {
 	const store = m.useCanonicalSessionsStore;

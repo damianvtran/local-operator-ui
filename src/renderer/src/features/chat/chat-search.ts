@@ -1,3 +1,6 @@
+import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
+import { SESSION_SEARCH_MAX_CHARS } from "../../../../shared/desktop-contract";
+import type { SessionSearchHit } from "../../../../shared/desktop-session-contract";
 /**
  * What a chat-search result does to the sidebar's list: who is admitted, in
  * what order, and why.
@@ -15,9 +18,7 @@
  * why they surfaced. Pure and synchronous, so it is cheap to run on every paint
  * and can be tested without a browser.
  */
-import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
-import { SESSION_SEARCH_MAX_CHARS } from "../../../../shared/desktop-contract";
-import type { SessionSearchHit } from "../../../../shared/desktop-session-contract";
+import { cloudSessionTimes, isCloudSessionRow } from "../../shared/cloud-types";
 
 /**
  * Relevance tiers, mirroring `local_operator.session.session_search`'s
@@ -358,10 +359,18 @@ export function searchChats(
 		 * the row draws without a caption rather than with a wrong one.
 		 */
 		const binding = bindingOf?.(hit.id);
+		const cloud = isCloudSessionRow(hit) ? cloudSessionTimes(hit) : null;
 		const row: CanonicalSessionRow = {
 			session_id: hit.id,
 			title: hit.name,
-			updated_at: hit.mtime,
+			...(cloud
+				? {
+						locality: "cloud",
+						created_at: cloud.createdAt,
+						updated_at: cloud.updatedAt,
+						cloud_activity_fallback: cloud.activityFallback,
+					}
+				: { updated_at: hit.mtime }),
 			...(binding === undefined ? {} : { binding }),
 			...(() => {
 				const known = clientPinned ?? hit.pinned;

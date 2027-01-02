@@ -267,6 +267,8 @@ export type SessionCatalogueRow = {
 	 * normalises rather than casts (`features/mesh/mesh-types.ts`).
 	 */
 	locality?: "local" | "remote" | "cloud";
+	/** Zoned server evidence only; older Cloud projections expose heartbeat mtime. */
+	conversation_activity_at?: string | null;
 	/** Cloud-only discriminator: present on Radient Cloud rows (`locality === "cloud"`). */
 	host_kind?: string;
 	/** Upstream cloud session id for `/v1/desktop/cloud-sessions/...` calls (canonical `session_id` is `cloud:<id>`). */
@@ -373,6 +375,9 @@ export type SessionSearchHit = {
 	id: CanonicalSessionId;
 	name: string;
 	mtime: number;
+	/** Optional on Cloud hits. Older servers' mtime tracks runner liveness. */
+	created_at?: string | number | null;
+	conversation_activity_at?: string | null;
 	forked: boolean;
 	rank: number;
 	body_match: boolean;

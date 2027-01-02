@@ -803,6 +803,9 @@ export function applyCloudSseFrameToState(
 		const status = directStatus ?? summaryTurn.status ?? baseState.status;
 		const mergedSummary = {
 			...(baseState.sessionSummary ?? {}),
+			// A partial status is not a fresh clock observation. Replaying the
+			// last snapshot here would undo a newer list correction or local ACK.
+			conversation_activity_at: undefined,
 			...(summary ?? {}),
 			...(directStatus ? { status: directStatus } : {}),
 			...(directTurn !== null

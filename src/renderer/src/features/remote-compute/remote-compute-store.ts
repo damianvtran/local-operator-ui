@@ -936,6 +936,10 @@ function usePrivateCloudRead<T>(
 	staleTime: number,
 	empty: T,
 	read: (signal: AbortSignal) => Promise<T>,
+	settle?: (
+		value: T,
+		start: ReturnType<typeof useCanonicalSessionsStore.getState>,
+	) => void,
 ) {
 	const client = useQueryClient();
 	const { accountId, token } = useObservedRadientAuthority();
@@ -953,10 +957,12 @@ function usePrivateCloudRead<T>(
 				radientAuthoritySnapshot(client) === token;
 			if (!allowed || !current()) throw new CloudRefusal({ status: 403 });
 			try {
+				const start = useCanonicalSessionsStore.getState();
 				const result = await readForRadientAccount(client, accountId, () =>
 					read(signal),
 				);
 				if (!current()) throw new CloudRefusal({ status: 403 });
+				settle?.(result, start);
 				return result;
 			} catch (error) {
 				if (current() && cloudAccessDenied(error))
@@ -989,6 +995,19 @@ export function useCloudSessionDetail(
 					? body.session
 					: body,
 			);
+		},
+		// Settle an actual read once. Reopening a pane must not replay cached
+		// proof over a newer list observation, local ACK or row removal.
+		(detail, start) => {
+			if (!detail || detail.sessionId !== sessionId) return;
+			const live = useCanonicalSessionsStore.getState();
+			const id = detail.canonicalId;
+			if (
+				start.sessionsById[id] === live.sessionsById[id] &&
+				live.cloudCatalogueEnabled &&
+				live.cloudCatalogueOwner
+			)
+				live.settleCloudCatalogue([detail]);
 		},
 	);
 }

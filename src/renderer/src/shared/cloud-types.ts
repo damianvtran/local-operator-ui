@@ -87,7 +87,7 @@ export type CloudSessionSummary = {
 	/** Epoch seconds; zero means unknown on either canonical row clock. */
 	createdAt: number;
 	updatedAt: number;
-	/** A partial read's birth/metadata fallback cannot replace known activity. */
+	/** Only creation (or no clock) is known; never call it last activity. */
 	activityFallback?: boolean;
 	busy: boolean | null;
 	/** Counts only: a sidebar entry must never cache the card or its binding. */
@@ -436,8 +436,18 @@ export function cloudTimestampSeconds(value: unknown): number | null {
 	return seconds >= 1 && seconds < 253_402_300_800 ? Math.floor(seconds) : null;
 }
 
-/** Polls, pins and settlement can change metadata without any chat activity.
- * Use the same two clocks for the dedicated Cloud list, detail and mixed rows. */
+// Only the additive, zoned server clock proves conversation activity. Older
+// servers can send a fresh last_activity_at (also projected as mtime) every
+// heartbeat, indistinguishable from a real turn even when the VM is idle.
+const CONVERSATION_TIME =
+	/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/i;
+function conversationTime(value: unknown): number | null {
+	return typeof value === "string" && CONVERSATION_TIME.test(value)
+		? cloudTimestampSeconds(value)
+		: null;
+}
+
+/** Keep a known birth as birth, and an undated row undated, on every read. */
 export function cloudSessionTimes(
 	session: Record<string, unknown>,
 	row?: Record<string, unknown> | null,
@@ -445,26 +455,12 @@ export function cloudSessionTimes(
 	const created =
 		cloudTimestampSeconds(session.created_at) ??
 		cloudTimestampSeconds(row?.created_at);
-	const updated =
-		cloudTimestampSeconds(session.updated_at) ??
-		cloudTimestampSeconds(row?.updated_at);
-	const mtime =
-		cloudTimestampSeconds(row?.mtime) ?? cloudTimestampSeconds(session.mtime);
-	// Core projects mtime from these same clocks. An explicit missing activity
-	// means birth or maintenance (even poll time on older daemons), never an
-	// independent event. Only legacy rows can supply a standalone mtime.
-	const projected =
-		"last_activity_at" in session ||
-		(row && "last_activity_at" in row) ||
-		mtime === created ||
-		mtime === updated;
 	const activity =
-		cloudTimestampSeconds(session.last_activity_at) ??
-		cloudTimestampSeconds(row?.last_activity_at) ??
-		(projected ? null : mtime);
+		conversationTime(session.conversation_activity_at) ??
+		conversationTime(row?.conversation_activity_at);
 	return {
 		createdAt: created ?? 0,
-		updatedAt: activity ?? created ?? updated ?? 0,
+		updatedAt: activity ?? created ?? 0,
 		activityFallback: activity === null,
 	};
 }

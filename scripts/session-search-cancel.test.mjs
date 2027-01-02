@@ -208,6 +208,52 @@ const hit = (id, mtime = 10) => ({
 	body_match: true,
 });
 
+test("a delayed search cannot publish old Cloud clocks across a switch or revocation before re-render", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const harness = mountHarness(t, () => useChatSearch("clock", true));
+	const auth = (owner, generation) =>
+		Object.assign(state, {
+			cloudCatalogueOwner: owner,
+			cloudCatalogueEnabled: !!owner,
+			cloudAccessGeneration: generation,
+		});
+	t.after(() => {
+		for (const key of [
+			"cloudCatalogueOwner",
+			"cloudCatalogueEnabled",
+			"cloudAccessGeneration",
+		])
+			Reflect.deleteProperty(state, key);
+	});
+	for (const [i, next] of ["b", null, "a"].entries()) {
+		auth("a", 10 + i * 2);
+		await harness.render({});
+		const pending = requests.at(-1);
+		auth(next, 11 + i * 2);
+		await act(async () => {
+			pending.resolve({
+				query: "clock",
+				sessions: [
+					hit("here"),
+					{
+						...hit("cloud:same"),
+						created_at: 1700000000,
+						conversation_activity_at: "2026-12-31T12:00:00Z",
+					},
+				],
+			});
+			await harness.flush();
+		});
+		assert.deepEqual(answerLog.at(-1).sessions, [hit("here")]);
+		assert.deepEqual(
+			harness.client.getQueryData(
+				chatSearchKey("clock", false, JSON.stringify([10 + i * 2, "a"])),
+			).sessions,
+			[hit("here")],
+		);
+	}
+});
+
 test("mixed search retains local hits but never reuses another account's Cloud matches", async (t) => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	const harness = mountHarness(t, () => useChatSearch("same", true));
