@@ -79,6 +79,11 @@ import {
 } from "../shared/desktop-contract";
 import type { DesktopFeedFrame } from "../shared/desktop-session-contract";
 import {
+	FAST_SNAPSHOT_PARSE_BYTES,
+	detectTopLevelFrameType,
+	extractSnapshotFrontendSlice,
+} from "../shared/stream-frame-scan";
+import {
 	type AttestDialFailure,
 	type AttestDocument,
 	type AttestProvenanceFacts,
@@ -89,11 +94,6 @@ import {
 	dialAttest,
 	sameAttestDocument,
 } from "./app-attest";
-import {
-	FAST_SNAPSHOT_PARSE_BYTES,
-	detectTopLevelFrameType,
-	extractSnapshotFrontendSlice,
-} from "./stream-frame-scan";
 
 /** Core's frame `op` (`AttestService._ask_frame`). */
 export const ASK_ATTEST_FRAME_OP = "ask_attest";

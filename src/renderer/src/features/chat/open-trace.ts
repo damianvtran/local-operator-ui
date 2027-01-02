@@ -91,6 +91,14 @@
  *                only from a stream connection opened under THIS trace (see
  *                `note`'s token), so on A->B->A a late snapshot from the first
  *                A's still-draining connection cannot stamp the second A.
+ *                ON A SEEDED MOUNT the frame is parsed during the mount's own
+ *                render (the prewarm parsed it off the window thread as it
+ *                landed - `snapshot-preparse.ts` - or the seed read parses it
+ *                inline), so the stage is stamped at the seed read, in the same
+ *                commit as `routed`; the covered replay's later note is a no-op.
+ *                It used to stamp at that replay delivery, one passive-effect
+ *                flush after the click commit - ~70 ms late for work already
+ *                done.
  *   - `content`  the first React commit that put a transcript row on the DOM
  *                (the same layout effect as the older `lop:open:first-row`).
  *   - `painted`  the first task AFTER the rendering update that follows

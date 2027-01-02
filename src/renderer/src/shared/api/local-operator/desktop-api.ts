@@ -37,6 +37,10 @@ import {
 	enterSnapshotRenderer,
 } from "../../../../../shared/snapshot-receipt";
 import {
+	detectSnapshotFrameEnvelope,
+	detectTopLevelFrameType,
+} from "../../../../../shared/stream-frame-scan";
+import {
 	parseDelegatedCleanupNotice,
 	useDelegatedCleanupNoticeStore,
 } from "../../store/delegated-cleanup-notice-store";
@@ -45,6 +49,7 @@ import {
 	recordStreamCapabilityFlags,
 	recordedStreamCapabilityFlags,
 } from "./desktop-stream-capabilities";
+import { preparsePrewarmedSnapshot } from "./snapshot-preparse";
 import {
 	type PrewarmedSnapshotPeek,
 	type PrewarmedSnapshotProbe,
@@ -1661,6 +1666,26 @@ export function prewarmSessionStream(
 			}
 			if (event.receipt) event.receipt.bufferedAt = performance.now();
 			record.buffered.push(event);
+			/*
+			 * THE SNAPSHOT IS PARSED OFF THE WINDOW THREAD AS IT LANDS (see
+			 * `snapshot-preparse.ts`). The click's seed read and the replay then take
+			 * the already-parsed frame instead of paying two inline `JSON.parse`s of
+			 * a ~250-800 KB payload inside the switch commit; the reply lands while
+			 * the prewarm waits, before the click. Best-effort only: no Worker, a
+			 * small frame or a malformed one leaves today's inline path untouched.
+			 */
+			if (
+				event.kind === "data" &&
+				typeof event.data === "string" &&
+				detectSnapshotFrameEnvelope(event.data) === true
+			) {
+				try {
+					preparsePrewarmedSnapshot(event.data);
+				} catch {
+					// Parsing ahead of the click is an optimisation; the inline path is
+					// the contract.
+				}
+			}
 		},
 	);
 	if (retired) {
@@ -1722,12 +1747,15 @@ function probePrewarmedSnapshotFor(sessionId: string): PrewarmedSnapshotProbe {
 		// non-string payload refuses the peek outright (agent review round 1).
 		if (event.kind !== "data" || typeof event.data !== "string")
 			return miss("bad-frame");
-		let type: unknown;
-		try {
-			type = (JSON.parse(event.data) as { type?: unknown }).type;
-		} catch {
-			return miss("bad-frame");
-		}
+		/*
+		 * STRUCTURAL, NOT `JSON.parse`: reading the top-level `type` used to parse
+		 * the whole ~250-800 KB snapshot on the window thread inside the click's
+		 * seed read. The shared scanner reads the direct key without allocating
+		 * the payload (the same helper main's observers use); a null scan is the
+		 * unreadable frame JSON.parse used to refuse here.
+		 */
+		const type = detectTopLevelFrameType(event.data);
+		if (type === null) return miss("bad-frame");
 		if (type === "snapshot") {
 			snapshotData = event.data;
 			break;

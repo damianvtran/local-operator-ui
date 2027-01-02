@@ -53,7 +53,7 @@ const bundle = await build({
 				RecentUserInput,
 				askAttestSocketPath,
 			} from "./src/main/ask-attest";
-			export { FAST_SNAPSHOT_PARSE_BYTES } from "./src/main/stream-frame-scan";
+			export { FAST_SNAPSHOT_PARSE_BYTES } from "./src/shared/stream-frame-scan";
 			export { DesktopStreamRelay } from "./src/main/desktop-stream";
 			export { registerDesktopIPC } from "./src/main/desktop-ipc";
 		`,

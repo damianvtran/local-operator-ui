@@ -745,3 +745,46 @@ test("C10 the open trace marks the prewarm seed and the covered replay's deliver
 	);
 	runtime.unmount();
 });
+
+test("C11 the snapshot stage stamps at the seed read, not at the later replay delivery", async () => {
+	resetHarness();
+	const frame = snapshotFrame(12, {
+		entries: [makeDurableEntry("e1", "hello")],
+	});
+	registerPrewarmedSnapshotReader(() => peekOf(frame));
+	const lines = [];
+	const warned = console.warn;
+	console.warn = (line) => lines.push(String(line));
+	let runtime;
+	try {
+		openTrace.begin(SESSION, "sidebar");
+		({ runtime } = mountStream());
+		// A deliberate gap between the mount's seed read and the replay delivery:
+		// the stage is stamped where the snapshot is parsed and in hand (the mount),
+		// not where the covered replay happens to be delivered later.
+		const until = performance.now() + 12;
+		while (performance.now() < until) {
+			// busy wait: the harness has no real timer turn here
+		}
+		deliver(openFrame(12));
+		deliver(frame);
+		openTrace.fail(SESSION, "left");
+	} finally {
+		console.warn = warned;
+	}
+	const line = lines.find((l) => l.startsWith("[open-trace]"));
+	assert.ok(line, "the trace line was logged");
+	const f = Object.fromEntries(
+		line
+			.split(" ")
+			.slice(1)
+			.map((part) => part.split("=")),
+	);
+	assert.match(f.snapshot, /^\d+$/, "the snapshot stage is stamped");
+	assert.match(f.replay, /^\d+$/, "the replay delivery is stamped");
+	assert.ok(
+		Number(f.replay) - Number(f.snapshot) >= 10,
+		`the snapshot stage stamped at the seed read (${f.snapshot}), not at the replay delivery (${f.replay})`,
+	);
+	runtime.unmount();
+});
