@@ -271,7 +271,10 @@ import { CheckpointRail, type CheckpointRailProps } from "./checkpoint-rail";
 import { clippedRowBody } from "./clipped-row";
 import { ConversationLoadingIndicator } from "./conversation-loading-indicator";
 import { visibleRecords } from "./cross-session-visibility";
-import { useDeferredTranscriptMount } from "./deferred-transcript-mount";
+import {
+	isTracedSwitchMount,
+	useDeferredTranscriptMount,
+} from "./deferred-transcript-mount";
 import { isRecordReachable } from "./failed-row-jump";
 import { FoldMedia } from "./fold-media";
 import { type FoldIdentity, foldIdentityFor } from "./fold-open";
@@ -6061,6 +6064,23 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	onReconnect,
 	onStartNewChat,
 }) => {
+	/*
+	 * WHETHER THIS MOUNT IS A TRACED CONVERSATION SWITCH, read once at the pane's
+	 * own mount: a click named this conversation and its open trace is still
+	 * open (`isTracedSwitchMount`). Its first commit runs inside the click task
+	 * (or the snapshot-fold task of a deferred mount), so the forced geometry of
+	 * the opening scroll work (`useScrollPaging`'s mount baseline and tail snap,
+	 * `restoreReader`) is moved out of that task into the next animation frame -
+	 * whose callback still runs BEFORE that frame's style/layout/paint, so the
+	 * first painted frame is unchanged while the switch task stops paying a
+	 * synchronous layout of the fresh pane. Every other mount (restored window,
+	 * side pane, tests) keeps the synchronous layout effect byte-for-byte.
+	 */
+	const switchMount = useRef<boolean | null>(null);
+	if (switchMount.current === null)
+		switchMount.current = isTracedSwitchMount(
+			pagingSessionId ?? frontend?.session_id ?? null,
+		);
 	// The pane's own subscription: the notices, status lines, and condensed bar
 	// summaries below are translated and must repaint when the locale changes.
 	// The value is also a `collapse` dependency because `collapsePlan` caches
@@ -8024,6 +8044,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		containerRef,
 		onJumpToLatest,
 		startPinned: restoredScroll?.pinned !== false,
+		// A traced switch mount defers its first forced geometry to the next
+		// frame (still before that frame paints); every other mount is unchanged.
+		deferMountLayout: switchMount.current === true,
 		startSlotRef,
 		cachedStartReserve: showOlderHistoryReserve,
 		startMarkerEnabled:
@@ -10843,7 +10866,32 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	]);
 	// Measure the saved anchor only after the send floor above is in place: it
 	// changes the extent the restore's own clamp and tail fallback read.
-	useLayoutEffect(restoreReader);
+	// A traced switch mount schedules it at the next frame's start instead of
+	// inside the switch commit's task: the rAF callback runs before that frame's
+	// layout/paint, so the first frame with rows still paints at the saved place,
+	// and the click task no longer forces a layout of the rows it just wrote.
+	const restoreRan = useRef(false);
+	useLayoutEffect(() => {
+		if (restoreRan.current) {
+			restoreReader();
+			return;
+		}
+		if (
+			switchMount.current !== true ||
+			typeof requestAnimationFrame !== "function"
+		) {
+			restoreRan.current = true;
+			restoreReader();
+			return;
+		}
+		const id = requestAnimationFrame(() => {
+			restoreRan.current = true;
+			restoreReader();
+		});
+		return () => {
+			if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+		};
+	});
 
 	const openBarRef = useRef(openBar);
 	openBarRef.current = openBar;

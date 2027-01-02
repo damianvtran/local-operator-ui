@@ -47,13 +47,69 @@ export type PrewarmedSnapshotReader = (
 	sessionId: string,
 ) => PrewarmedSnapshotPeek | null;
 
+/**
+ * Why a held prewarm could not hand the pane a snapshot to seed from. These are
+ * the closed labels the open trace prints as `seedReason=`, so live data can
+ * answer which rule refused a `seed=0` switch instead of guessing between them.
+ *
+ * `no-record` - no prewarm is held for this conversation at all (never opened,
+ * or already retired); `adopted` - the record was already claimed by a
+ * subscriber; `ended` - its transport died; `delta-resume` - it is a
+ * zero-snapshot resume prewarm; `no-snapshot` - the record is held but its
+ * snapshot has not arrived yet; `buffer-prefix` - a state-bearing frame was
+ * buffered before the snapshot (the replay path must fold it first); `bad-frame`
+ * - an unreadable/non-data frame sits in the buffer.
+ */
+export type PrewarmedSnapshotProbeRefusal =
+	| "no-record"
+	| "adopted"
+	| "ended"
+	| "delta-resume"
+	| "no-snapshot"
+	| "buffer-prefix"
+	| "bad-frame";
+
+export type PrewarmedSnapshotProbe =
+	| { ok: true; peek: PrewarmedSnapshotPeek }
+	| { ok: false; reason: PrewarmedSnapshotProbeRefusal };
+
+export type PrewarmedSnapshotProbeReader = (
+	sessionId: string,
+) => PrewarmedSnapshotProbe;
+
 let snapshotReader: PrewarmedSnapshotReader | null = null;
+let snapshotProbeReader: PrewarmedSnapshotProbeReader | null = null;
+/*
+ * WHICH READER IS THE CURRENT ONE. Both registrations share this seam, and a
+ * bundle can carry the real transport's probe beside a test's plain peek stub
+ * (a fixture replaces the transport module, but a transitive module can still
+ * drag the real one in). The reader registered LAST is the one in force - in
+ * the app that is always the probe (registered right after the peek in
+ * `desktop-api.ts`), in a stub bundle it is the stub's own reader.
+ */
+let registrationSeq = 0;
+let snapshotReaderSeq = 0;
+let snapshotProbeReaderSeq = 0;
 
 /** Register `desktop-api.ts`'s snapshot peek for the prewarm slot. */
 export function registerPrewarmedSnapshotReader(
 	reader: PrewarmedSnapshotReader | null,
 ): void {
 	snapshotReader = reader;
+	snapshotReaderSeq = ++registrationSeq;
+}
+
+/**
+ * Register the reason-bearing probe beside the peek. The peek stays the
+ * contract every existing stub registers; the probe is what the trace labels
+ * a refusal with, and a bundle that only registered a plain peek is read
+ * through that peek with the generic `no-record` reason for a miss.
+ */
+export function registerPrewarmedSnapshotProbe(
+	reader: PrewarmedSnapshotProbeReader | null,
+): void {
+	snapshotProbeReader = reader;
+	snapshotProbeReaderSeq = ++registrationSeq;
 }
 
 /**
@@ -73,6 +129,30 @@ export function peekPrewarmedSnapshot(
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * The same read as `peekPrewarmedSnapshot`, with the reason when there is no
+ * snapshot to seed from. Never throws.
+ */
+export function probePrewarmedSnapshot(
+	sessionId: string,
+): PrewarmedSnapshotProbe {
+	if (!sessionId) return { ok: false, reason: "no-record" };
+	if (
+		snapshotProbeReader !== null &&
+		snapshotProbeReaderSeq > snapshotReaderSeq
+	) {
+		try {
+			return snapshotProbeReader(sessionId);
+		} catch {
+			return { ok: false, reason: "bad-frame" };
+		}
+	}
+	const peek = peekPrewarmedSnapshot(sessionId);
+	return peek === null
+		? { ok: false, reason: "no-record" }
+		: { ok: true, peek };
 }
 
 const UI_PREFERENCES_STORAGE_KEY = "ui-preferences-storage";

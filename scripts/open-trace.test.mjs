@@ -173,7 +173,7 @@ test("a full switch reports every stage in ms from the click and settles once", 
 	assert.equal(r.lines.length, 1);
 	assert.equal(
 		r.lines[0],
-		`[open-trace] t=${t} clickEpochMs=${fields(r.lines[0]).clickEpochMs} session=abc123 via=sidebar outcome=settled store=- taskEnd=- freeTask=916 routed=4 request=- snapshot=800 content=900 painted=916 sendable=810 settled=916 paint=- paintAt=- paintRows=- paintBytes=- paintReason=- paintFills=- seed=- replay=- flush=-`,
+		`[open-trace] t=${t} clickEpochMs=${fields(r.lines[0]).clickEpochMs} session=abc123 via=sidebar outcome=settled store=- taskEnd=- freeTask=916 routed=4 request=- snapshot=800 content=900 painted=916 sendable=810 settled=916 paint=- paintAt=- paintRows=- paintBytes=- paintReason=- paintFills=- seed=- seedReason=- replay=- flush=-`,
 	);
 	assert.ok(Number(fields(r.lines[0]).clickEpochMs) >= beforeClickEpoch);
 	assert.ok(Number(fields(r.lines[0]).clickEpochMs) <= afterClickEpoch);
@@ -369,7 +369,7 @@ test("fail ends only the matching trace", () => {
 
 test("no-content guard: the line is a fixed grammar of ids, labels and numbers", () => {
 	const shape =
-		/^\[open-trace\] t=\d+ clickEpochMs=(\d+(\.\d+)?|-) session=([A-Za-z0-9_-]{1,80}|\?) via=(sidebar|open|native) outcome=(settled|superseded|missing|left|timeout) store=(\d+|-) taskEnd=(\d+|-) freeTask=(\d+|-) routed=(\d+|-) request=(\d+|-) snapshot=(\d+|-) content=(\d+|-) painted=(\d+|-) sendable=(\d+|-) settled=(\d+|-) paint=(cache|none|empty|-) paintAt=(\d+|-) paintRows=(\d+|-) paintBytes=(\d+|-) paintReason=(no-entry|empty-after-trim|evicted|-) paintFills=([01]|-)( seed=([01]|-))?( replay=(\d+|-))?( flush=(\d+|-))?( by=t\d+)?$/;
+		/^\[open-trace\] t=\d+ clickEpochMs=(\d+(\.\d+)?|-) session=([A-Za-z0-9_-]{1,80}|\?) via=(sidebar|open|native) outcome=(settled|superseded|missing|left|timeout) store=(\d+|-) taskEnd=(\d+|-) freeTask=(\d+|-) routed=(\d+|-) request=(\d+|-) snapshot=(\d+|-) content=(\d+|-) painted=(\d+|-) sendable=(\d+|-) settled=(\d+|-) paint=(cache|none|empty|-) paintAt=(\d+|-) paintRows=(\d+|-) paintBytes=(\d+|-) paintReason=(no-entry|empty-after-trim|evicted|-) paintFills=([01]|-)( seed=([01]|-))?( seedReason=([a-z][a-z-]{1,31}|-))?( replay=(\d+|-))?( flush=(\d+|-))?( by=t\d+)?$/;
 	const line = formatOpenTraceLine(
 		{
 			token: 7,
@@ -934,7 +934,7 @@ test("paint fields are counts and a fixed vocabulary, never text", () => {
 	);
 	assert.match(
 		line,
-		/ paint=cache paintAt=2 paintRows=4 paintBytes=99 paintReason=- paintFills=1 seed=- replay=- flush=-$/,
+		/ paint=cache paintAt=2 paintRows=4 paintBytes=99 paintReason=- paintFills=1 seed=- seedReason=- replay=- flush=-$/,
 	);
 	const f = fields(line);
 	for (const key of [
@@ -984,8 +984,54 @@ test("replay fields: seed bit and replay/flush marks, first write wins and token
 			},
 			"timeout",
 		),
-		/ seed=0 replay=12 flush=12$/,
+		/ seed=0 seedReason=- replay=12 flush=12$/,
 	);
+});
+
+test("seedReason: a seed=0 connect prints its one-label refusal, seeded and absent ones do not", () => {
+	const r = rig();
+	const t = r.tracer.begin("abc123", "sidebar");
+	r.at(100);
+	r.tracer.noteReplay("abc123", t, {
+		kind: "seed",
+		seeded: false,
+		refusal: "no-snapshot",
+	});
+	// First write wins: a later write cannot relabel the refusal.
+	r.at(120);
+	r.tracer.noteReplay("abc123", t, {
+		kind: "seed",
+		seeded: false,
+		refusal: "negotiation",
+	});
+	r.tracer.fail("abc123", "left");
+	assert.equal(fields(r.lines[0]).seedReason, "no-snapshot");
+	// A seeded connect never prints a refusal label.
+	const seeded = formatOpenTraceLine(
+		{
+			token: 1,
+			sessionId: "abc123",
+			entrance: "sidebar",
+			start: 0,
+			stages: {},
+			replay: { seed: true, refusal: "no-snapshot" },
+		},
+		"timeout",
+	);
+	assert.match(seeded, / seed=1 seedReason=- replay=- flush=-$/);
+	// Anything outside the closed label shape prints `-`, never free text.
+	const odd = formatOpenTraceLine(
+		{
+			token: 1,
+			sessionId: "abc123",
+			entrance: "sidebar",
+			start: 0,
+			stages: {},
+			replay: { seed: false, refusal: "not a label" },
+		},
+		"timeout",
+	);
+	assert.match(odd, / seed=0 seedReason=- replay=- flush=-$/);
 });
 
 /*

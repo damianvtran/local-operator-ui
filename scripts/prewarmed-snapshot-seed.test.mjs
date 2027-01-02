@@ -56,8 +56,8 @@ const coreBundle = await build({
 		contents: `
 			export { prewarmSessionStream, discardPrewarmedStream, subscribeDesktopStream } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 			export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";
-			export { peekPrewarmedSnapshot } from "./src/renderer/src/shared/api/local-operator/stream-prewarm-seam";
-			export { parsePrewarmedSnapshotFrame, buildPrewarmedSnapshotSeed, prewarmedSnapshotCovered, seedHeldFromTranscript, snapshotPageIsPaintedTail } from "./src/renderer/src/shared/hooks/prewarmed-snapshot-seed";
+			export { peekPrewarmedSnapshot, probePrewarmedSnapshot } from "./src/renderer/src/shared/api/local-operator/stream-prewarm-seam";
+			export { parsePrewarmedSnapshotFrame, buildPrewarmedSnapshotSeed, tryBuildPrewarmedSnapshotSeed, prewarmedSnapshotCovered, seedHeldFromTranscript, snapshotPageIsPaintedTail, subordinateColdMetadata } from "./src/renderer/src/shared/hooks/prewarmed-snapshot-seed";
 			export { EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
 		`,
 		resolveDir: process.cwd(),
@@ -94,8 +94,11 @@ const {
 	subscribeDesktopStream,
 	recordStreamCapabilityFlags,
 	peekPrewarmedSnapshot,
+	probePrewarmedSnapshot,
 	parsePrewarmedSnapshotFrame,
 	buildPrewarmedSnapshotSeed,
+	tryBuildPrewarmedSnapshotSeed,
+	subordinateColdMetadata,
 	prewarmedSnapshotCovered,
 	seedHeldFromTranscript,
 	snapshotPageIsPaintedTail,
@@ -372,19 +375,135 @@ test("B2 parse refuses a foreign or unverifiable snapshot frame", () => {
 	);
 });
 
-test("B3 build refuses cold, attaching, empty and cursor-missing snapshots", () => {
-	const buildSeed = (frame) =>
+test("B3 build seeds cold and attaching snapshots (flush parity) and refuses empty/cursor-missing with labels", () => {
+	const buildSeed = (frame, extra = {}) =>
 		buildPrewarmedSnapshotSeed({
 			sessionId: SESSION,
 			frame,
 			projection: "raw",
 			baseTranscript: EMPTY_TRANSCRIPT,
 			peerSource: false,
+			...extra,
 		});
-	assert.equal(buildSeed(snapshotFrame(12, { cold: true })), null);
-	assert.equal(buildSeed(snapshotFrame(12, { attaching: true })), null);
+	const labelled = (frame, extra = {}) =>
+		tryBuildPrewarmedSnapshotSeed({
+			sessionId: SESSION,
+			frame,
+			projection: "raw",
+			baseTranscript: EMPTY_TRANSCRIPT,
+			peerSource: false,
+			...extra,
+		});
+	// A cold snapshot is no longer refused: it seeds with the fold's own fields.
+	const cold = buildSeed(snapshotFrame(12, { cold: true }));
+	assert.ok(cold, "a cold snapshot is seedable");
+	assert.equal(cold.cold, true);
+	assert.equal(cold.attaching, false);
+	assert.equal(cold.hydrated, true);
+	assert.equal(cold.paintBusy, false);
+	assert.equal(cold.cachedFrontend, null);
+	// A bare `attaching` flag is NOT published as attaching: the fold publishes
+	// `attaching` only for `cold && attaching`, and the seed mirrors it.
+	const attachingOnly = buildSeed(snapshotFrame(12, { attaching: true }));
+	assert.ok(attachingOnly);
+	assert.equal(attachingOnly.cold, false);
+	assert.equal(attachingOnly.attaching, false);
+	// cold + attaching keeps the paint's busy claim and cached frontend, and
+	// carries blank header metadata from the cached frontend (fold parity).
+	const cachedFrontend = {
+		conversation_title: "Cached title",
+		cwd: "~/prior-cwd",
+	};
+	const coldAttachingFrame = snapshotFrame(12, {
+		cold: true,
+		attaching: true,
+		frontendOverrides: { conversation_title: "", cwd: "" },
+	});
+	const coldAttaching = buildSeed(coldAttachingFrame, {
+		cachedFrontend,
+		paintBusy: true,
+	});
+	assert.ok(coldAttaching);
+	assert.equal(coldAttaching.cold, true);
+	assert.equal(coldAttaching.attaching, true);
+	assert.equal(coldAttaching.paintBusy, true);
+	assert.equal(coldAttaching.cachedFrontend, cachedFrontend);
+	assert.equal(coldAttaching.frontend.conversation_title, "Cached title");
+	assert.equal(coldAttaching.frontend.cwd, "~/prior-cwd");
+	assert.deepEqual(
+		subordinateColdMetadata(
+			cachedFrontend,
+			coldAttachingFrame.payload.frontend.snapshot,
+			true,
+		),
+		{ conversation_title: "Cached title", cwd: "~/prior-cwd" },
+	);
+	// A cold snapshot with streaming false does not keep the paint's busy claim.
+	const coldSettled = buildSeed(
+		snapshotFrame(12, { cold: true, attaching: true }),
+		{
+			cachedFrontend,
+			paintBusy: true,
+		},
+	);
+	assert.equal(
+		coldSettled.paintBusy,
+		true,
+		"streaming false keeps busy while cold+attaching",
+	);
+	// The refused shapes name their label.
+	assert.deepEqual(labelled(snapshotFrame(12, { entries: [] })), {
+		refusal: "page-empty",
+	});
+	assert.deepEqual(labelled(snapshotFrame(12, { cursorMissing: true })), {
+		refusal: "cursor-missing",
+	});
 	assert.equal(buildSeed(snapshotFrame(12, { entries: [] })), null);
 	assert.equal(buildSeed(snapshotFrame(12, { cursorMissing: true })), null);
+});
+
+test("A-probe: the seed read's peek refusal carries its one-label reason", () => {
+	const rig = desktopRig();
+	// No prewarm held at all.
+	assert.deepEqual(probePrewarmedSnapshot(SESSION), {
+		ok: false,
+		reason: "no-record",
+	});
+	// A held prewarm whose snapshot has not arrived yet.
+	prewarmSessionStream(SESSION, { slot: "click" });
+	assert.deepEqual(probePrewarmedSnapshot(SESSION), {
+		ok: false,
+		reason: "no-snapshot",
+	});
+	// The snapshot arrives: the probe answers ok with the same peek.
+	emit(rig.handlers[0], openFrame(10));
+	emit(rig.handlers[0], snapshotFrame(12));
+	const probe = probePrewarmedSnapshot(SESSION);
+	assert.equal(probe.ok, true);
+	assert.equal(peekPrewarmedSnapshot(SESSION).data, probe.peek.data);
+	discardPrewarmedStream(SESSION);
+	// A state-bearing frame ahead of the snapshot refuses with its own label.
+	prewarmSessionStream(SESSION, { slot: "click" });
+	emit(rig.handlers[1], openFrame(10));
+	emit(rig.handlers[1], eventFrame(11));
+	emit(rig.handlers[1], snapshotFrame(12));
+	assert.deepEqual(probePrewarmedSnapshot(SESSION), {
+		ok: false,
+		reason: "buffer-prefix",
+	});
+	discardPrewarmedStream(SESSION);
+	// A delta-resume prewarm is refused with its own label.
+	prewarmSessionStream(SESSION, {
+		slot: "hover",
+		epoch: "cached-ep",
+		afterSeq: 3,
+		deltaResume: true,
+	});
+	assert.deepEqual(probePrewarmedSnapshot(SESSION), {
+		ok: false,
+		reason: "delta-resume",
+	});
+	discardPrewarmedStream(SESSION);
 });
 
 test("B4 build folds the snapshot into the snapshot-applied seed", () => {

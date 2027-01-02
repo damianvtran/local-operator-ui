@@ -47,7 +47,10 @@ import {
 } from "./desktop-stream-capabilities";
 import {
 	type PrewarmedSnapshotPeek,
+	type PrewarmedSnapshotProbe,
+	type PrewarmedSnapshotProbeRefusal,
 	registerPrewarmSessionStream,
+	registerPrewarmedSnapshotProbe,
 	registerPrewarmedSnapshotReader,
 } from "./stream-prewarm-seam";
 
@@ -1701,26 +1704,29 @@ registerPrewarmSessionStream(prewarmSessionStream);
  *    a different contract (the cached frontend promotion owns it), and seeding
  *    a snapshot from it would change the negotiation the adopter sends.
  */
-function peekPrewarmedSnapshotFor(
-	sessionId: string,
-): PrewarmedSnapshotPeek | null {
-	if (!sessionId) return null;
+function probePrewarmedSnapshotFor(sessionId: string): PrewarmedSnapshotProbe {
+	const miss = (reason: PrewarmedSnapshotProbeRefusal) =>
+		({ ok: false, reason }) as const;
+	if (!sessionId) return miss("no-record");
 	const record =
 		prewarmed?.sessionId === sessionId
 			? prewarmed
 			: (hoverPrewarms.get(sessionId) ?? null);
-	if (!record || record.ended || record.live !== null) return null;
-	if (record.deltaResume === true) return null;
+	if (!record) return miss("no-record");
+	if (record.ended) return miss("ended");
+	if (record.live !== null) return miss("adopted");
+	if (record.deltaResume === true) return miss("delta-resume");
 	let snapshotData: string | null = null;
 	for (const event of record.buffered) {
 		// Only `open` then `snapshot`, all as data frames: an error, an end, or a
 		// non-string payload refuses the peek outright (agent review round 1).
-		if (event.kind !== "data" || typeof event.data !== "string") return null;
+		if (event.kind !== "data" || typeof event.data !== "string")
+			return miss("bad-frame");
 		let type: unknown;
 		try {
 			type = (JSON.parse(event.data) as { type?: unknown }).type;
 		} catch {
-			return null;
+			return miss("bad-frame");
 		}
 		if (type === "snapshot") {
 			snapshotData = event.data;
@@ -1729,18 +1735,29 @@ function peekPrewarmedSnapshotFor(
 		// Only the opening `open` frame(s) may precede the snapshot; a replayed
 		// event (or any other state-bearing frame) means there is state to fold
 		// before it, which is the replay path's job rather than a seed's.
-		if (type !== "open") return null;
+		if (type !== "open") return miss("buffer-prefix");
 	}
-	if (snapshotData === null) return null;
+	if (snapshotData === null) return miss("no-snapshot");
 	return {
-		data: snapshotData,
-		negotiation: { ...record.negotiation },
-		...(record.epoch !== undefined ? { epoch: record.epoch } : {}),
-		...(record.afterSeq !== undefined ? { afterSeq: record.afterSeq } : {}),
+		ok: true,
+		peek: {
+			data: snapshotData,
+			negotiation: { ...record.negotiation },
+			...(record.epoch !== undefined ? { epoch: record.epoch } : {}),
+			...(record.afterSeq !== undefined ? { afterSeq: record.afterSeq } : {}),
+		},
 	};
 }
 
+function peekPrewarmedSnapshotFor(
+	sessionId: string,
+): PrewarmedSnapshotPeek | null {
+	const probe = probePrewarmedSnapshotFor(sessionId);
+	return probe.ok ? probe.peek : null;
+}
+
 registerPrewarmedSnapshotReader(peekPrewarmedSnapshotFor);
+registerPrewarmedSnapshotProbe(probePrewarmedSnapshotFor);
 
 /**
  * Why a prewarm could not serve `args`.

@@ -544,10 +544,24 @@ test("(d) the click-time reading place is restored across the deferral even when
 	pane.render({ frontend: snapshotFrontend, restoredScroll: null });
 	const scroller = pane.containerRef.current;
 	assert.ok(scroller, "the pane scroller is mounted");
+	// A traced switch mount defers the first forced-geometry work (`restoreReader`
+	// and the paging mount's geometry baseline) out of the mount commit's task
+	// into the next animation frame - a callback that still runs BEFORE that
+	// frame paints - so the commit that mounted the rows has not written yet.
+	assert.notEqual(
+		scroller.scrollTop,
+		258,
+		"the restore is deferred out of the switch commit",
+	);
+	// Drain the frame's animation callbacks (the rAF the deferral rides on).
+	for (let round = 0; round < 4 && rafQueue.length > 0; round += 1) {
+		const batch = rafQueue.splice(0);
+		for (const entry of batch) entry.callback(performance.now());
+	}
 	assert.equal(
 		scroller.scrollTop,
 		258,
-		"the saved reading place was restored from the click-time prop",
+		"the saved reading place was restored from the click-time prop at the next frame",
 	);
 });
 
