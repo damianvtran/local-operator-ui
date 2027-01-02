@@ -539,8 +539,29 @@ const WINDOW_STEP = 60;
  * The budget never drops the rows between a saved reading place and the tail:
  * a scrolled-up return has to find its anchor in the first commit for
  * `restoreReader` to restore it (see `restoredRowIndex`).
+ *
+ * The rows the first commit actually mounted are reported on the open trace as
+ * `paintMounted` (the seeded window's own count stays in `paintRows`), so the
+ * two numbers cannot be read for one another: a budgeted first frame reads
+ * `paintRows=200 paintMounted=30`, which is the budget working, not the full
+ * window laid out at paint time (perf/first-frame-rows).
  */
 export const SWITCH_FIRST_PAINT_ROWS = 30;
+/**
+ * THE PAINTED-FRAME BOUNDARY'S CLOCK BACKSTOP (perf/first-frame-rows).
+ *
+ * The budget is spent in the first task AFTER the frame that paints the click
+ * commit (`afterNextPaint`: a rAF callback, then a posted message - the same
+ * boundary `painted` is stamped on). A frame callback needs frames, and an
+ * invisible renderer (a hidden or occluded window) suspends them: a switch
+ * made while the window is not painting would otherwise leave the pane on the
+ * budgeted rows until it is shown again. After this bound the painted-frame
+ * boundary has had its chance, so the rest of the window is restored anyway.
+ * It sits well past a loaded machine's frame (the frame after the click
+ * measured 56-62 ms on the operator's logs) and below the 500 ms open target,
+ * so a visible switch always takes the painted-frame path.
+ */
+export const SWITCH_FIRST_PAINT_RELEASE_FALLBACK_MS = 250;
 /**
  * Upper bound on automatic live-tail window retention so long open sessions
  * keep already-visible turns mounted across live appends/span expansions while
@@ -7469,14 +7490,28 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * before that frame's layout and paint, so the append would land in the
 	 * first painted frame and the commit would be paid on the same task the
 	 * budget exists to keep light. `afterNextPaint` (rAF, then a posted message)
-	 * is the app's own scheduler for this boundary - see `open-trace.ts`.
+	 * is the app's own scheduler for this boundary - see `open-trace.ts` - and
+	 * is the boundary `painted` is stamped on: the trace's painted frame is the
+	 * frame that shows the budgeted rows, and the append commits after it and
+	 * paints on the next frame. The clock backstop restores the window when no
+	 * frame is rendered at all (an invisible window suspends rAF).
 	 */
 	useLayoutEffect(() => {
 		if (!switchFirstPaintPending) return;
 		let cancelled = false;
-		let timer: ReturnType<typeof setTimeout> | null = null;
+		let released = false;
+		let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+		const clearFallback = () => {
+			if (fallbackTimer !== null) {
+				clearTimeout(fallbackTimer);
+				fallbackTimer = null;
+			}
+		};
 		const release = () => {
-			if (!cancelled) setSwitchFirstPaintSpent(true);
+			if (cancelled || released) return;
+			released = true;
+			clearFallback();
+			setSwitchFirstPaintSpent(true);
 		};
 		const post = (callback: () => void) => {
 			if (typeof MessageChannel === "function") {
@@ -7487,7 +7522,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				};
 				channel.port2.postMessage(null);
 			} else {
-				timer = setTimeout(callback, 0);
+				setTimeout(callback, 0);
 			}
 		};
 		if (typeof requestAnimationFrame === "function") {
@@ -7496,12 +7531,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				(callback) => requestAnimationFrame(() => callback()),
 				post,
 			);
+			fallbackTimer = setTimeout(
+				release,
+				SWITCH_FIRST_PAINT_RELEASE_FALLBACK_MS,
+			);
 		} else {
 			post(release);
 		}
 		return () => {
 			cancelled = true;
-			if (timer !== null) clearTimeout(timer);
+			clearFallback();
 		};
 	}, [switchFirstPaintPending]);
 	/*
