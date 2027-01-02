@@ -10920,6 +10920,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// prompt without revising the window's measurement cache.
 		void domWindow.promptIndex;
 		void sendFloorRevision;
+		// Measure a changed history reserve before resize delivery invalidates
+		// the shallower column observers that drive paging and tail follow.
+		void compactStartSlot;
 		const column = contentRef.current;
 		const entries = entriesRef.current;
 		if (!column) return;
@@ -11024,6 +11027,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		sendFloorRevision,
 		domWindow.promptIndex,
 		syncTailLayout,
+		compactStartSlot,
 	]);
 	// Measure the saved anchor only after the send floor above is in place: it
 	// changes the extent the restore's own clamp and tail fallback read.

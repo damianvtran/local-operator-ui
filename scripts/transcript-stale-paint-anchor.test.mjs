@@ -1926,6 +1926,48 @@ test("m1: A -> explicit New chat -> A resets windowSize while reconnect gaps sta
 	);
 });
 
+test("a send that expands the history reserve commits the corrected floor before resize delivery", (t) => {
+	const { container, containerRef, confirm, unmount } = mount(SHORT);
+	t.after(unmount);
+	const content = column(container);
+	const entries = content.querySelector("[data-lo-transcript-entries]");
+	const slot = content.querySelector("[data-lo-older-history-slot]");
+	const sent = () => entries.querySelector('[data-record-id="mine"]');
+	const reserve = () => (slot.classList.contains("hidden") ? 0 : 44);
+	Object.defineProperty(slot, "offsetHeight", { get: reserve });
+	Object.defineProperties(containerRef.current, {
+		clientHeight: { value: 800 },
+		scrollHeight: { get: () => (sent() ? 850 : 500) + reserve() },
+	});
+	const original = window.Element.prototype.getBoundingClientRect;
+	t.mock.method(window.Element.prototype, "getBoundingClientRect", function () {
+		const rect = original.call(this);
+		if (this === content) return { ...rect, top: 0 };
+		if (this === entries) return { ...rect, bottom: 850 + reserve() };
+		if (
+			this.hasAttribute("data-lo-transition-phase") &&
+			this.contains(sent())
+		) {
+			return { ...rect, top: 750 + reserve() };
+		}
+		return rect;
+	});
+	assert.ok(deliverResize([content]) > 0);
+	assert.equal(
+		reserve(),
+		0,
+		"the pre-send transcript fits without the reserve",
+	);
+
+	confirm({}, [...SHORT, { ...userRecord("mine"), local: true }]);
+	assert.equal(reserve(), 44, "the new row makes the history reserve expand");
+	// The column is itself observed by the pager. Correcting its floor in the
+	// slot's resize callback would make that shallower observation undeliverable.
+	assert.equal(content.style.minHeight, "calc(75% + 794px)");
+	assert.ok(deliverResize([slot, entries]) > 0);
+	assert.equal(content.style.minHeight, "calc(75% + 794px)");
+});
+
 test("a send-floor resize callback syncs the minimum in its delivery and stays connected without a loop (round 1 L6)", async (t) => {
 	const { container, confirm, unmount } = mount(SHORT);
 	t.after(unmount);
