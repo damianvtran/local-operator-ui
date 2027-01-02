@@ -360,6 +360,15 @@ export type ScrollPagingOptions = {
 	 * review round 1 D2/L5).
 	 */
 	sendFloor?: { readonly current: { readonly top: number } | null };
+	/**
+	 * Defer THIS mount's first forced-geometry work (the session reset's offset
+	 * baseline and the opening tail snap) out of the mount commit's task into the
+	 * next animation frame. A traced conversation switch sets it: that commit is
+	 * the click task the snapshot IPC waits behind, and a rAF callback still runs
+	 * BEFORE that frame's style/layout/paint, so the first painted frame keeps
+	 * the tail position. Later effect runs in the same pane stay synchronous.
+	 */
+	deferMountLayout?: boolean;
 };
 
 type DisclosureOwner = string | HTMLButtonElement;
@@ -545,6 +554,7 @@ export function useScrollPaging({
 	rowCount,
 	paintedRows,
 	sendFloor,
+	deferMountLayout = false,
 }: ScrollPagingOptions): ScrollPagingHandle {
 	const state = useRef<PagingState>(initialPagingState());
 	// Bumped by the session-change reset below; see the guard on the ask's outcome.
@@ -637,6 +647,43 @@ export function useScrollPaging({
 	// real post-load commit even when `snapWindowToRunBoundary` absorbs the entire
 	// landed page (`hiddenRows === 0`), avoiding an 8-rAF (~167 ms/page) stall.
 	const commitSeq = useRef(0);
+	/*
+	 * THE MOUNT'S DEFERRED GEOMETRY (`deferMountLayout`, a traced switch mount).
+	 * Both fragments below are queued onto ONE animation frame: the first drains
+	 * them at the start of the next frame, before that frame would paint, so the
+	 * layout read/write they perform is not forced inside the mount commit's
+	 * task (the click task, which the snapshot IPC waited behind). The flag is
+	 * spent after the mount commit's own effect run; every later run of either
+	 * effect is synchronous, exactly as before.
+	 */
+	const deferMountGeometry = useRef(deferMountLayout === true);
+	const deferredMountWork = useRef<Array<() => void>>([]);
+	const mountFrame = useRef<number | null>(null);
+	const deferToMountFrame = useCallback((work: () => void) => {
+		if (typeof requestAnimationFrame !== "function") {
+			work();
+			return;
+		}
+		deferredMountWork.current.push(work);
+		if (mountFrame.current !== null) return;
+		mountFrame.current = requestAnimationFrame(() => {
+			mountFrame.current = null;
+			const queued = deferredMountWork.current.splice(0);
+			for (const run of queued) run();
+		});
+	}, []);
+	useEffect(
+		() => () => {
+			if (
+				mountFrame.current !== null &&
+				typeof cancelAnimationFrame === "function"
+			)
+				cancelAnimationFrame(mountFrame.current);
+			mountFrame.current = null;
+			deferredMountWork.current = [];
+		},
+		[],
+	);
 
 	// Latest values for the rAF pump, which must not be re-created per render.
 	const live = useRef({
@@ -2168,9 +2215,17 @@ export function useScrollPaging({
 		state.current = initialPagingState();
 		sessionEpoch.current += 1;
 		pinnedRef.current = startPinned;
-		const el = containerRef.current;
-		lastObservedTop.current = el ? el.scrollTop : 0;
-		lastObservedRange.current = el ? scrollRange(el) : 0;
+		const sampleMountBaseline = () => {
+			const el = containerRef.current;
+			lastObservedTop.current = el ? el.scrollTop : 0;
+			lastObservedRange.current = el ? scrollRange(el) : 0;
+		};
+		if (
+			deferMountGeometry.current &&
+			typeof requestAnimationFrame === "function"
+		)
+			deferToMountFrame(sampleMountBaseline);
+		else sampleMountBaseline();
 		lastReaderDirection.current = null;
 		clearReaderSettle();
 		ownWritePosition.current = null;
@@ -2222,15 +2277,31 @@ export function useScrollPaging({
 
 	// Pre-paint tail snap on mount, view switches, content appearance, and row
 	// arrivals — strictly dependency-scoped so per-token streaming renders never
-	// force layout inside an unconditional commit effect.
+	// force layout inside an unconditional commit effect. A traced switch mount
+	// runs the mount commit's own snap at the next frame's start instead (see
+	// `deferMountGeometry`); every later run stays synchronous.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: intentionally triggered on view/content/row changes only
-	useLayoutEffect(syncTailLayout, [
+	useLayoutEffect(() => {
+		if (deferMountGeometry.current) {
+			deferMountGeometry.current = false;
+			if (typeof requestAnimationFrame === "function") {
+				deferToMountFrame(() => {
+					if (navigating.current) return;
+					if (!flying.current && pinnedRef.current) writeLayout("tail");
+				});
+				return;
+			}
+		}
+		syncTailLayout();
+	}, [
 		sessionKey,
 		viewEpoch,
 		rowCount,
 		hiddenRows,
 		contentKey,
 		syncTailLayout,
+		deferToMountFrame,
+		writeLayout,
 	]);
 
 	const hasOpeningRows = rowCount > 0;

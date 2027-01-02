@@ -37,6 +37,17 @@ import { openTrace } from "../open-trace";
  */
 export const TRANSCRIPT_DEFER_DEADLINE_MS = 80;
 
+/**
+ * Whether `target`'s pane is being mounted by a traced conversation switch
+ * (the click that opened this trace named this conversation and the trace is
+ * still open). The placeholder decision reads it once at the mount's own
+ * render; the pane's first-mount forced-geometry work reads it too, to run in
+ * the next frame instead of inside the switch commit's task.
+ */
+export function isTracedSwitchMount(target: string | null): boolean {
+	return target !== null && openTrace.activeSessionId() === target;
+}
+
 export interface DeferredTranscriptMountInput {
 	/** The conversation this pane is for (route id, or the snapshot's own id). */
 	target: string | null;
@@ -67,7 +78,7 @@ export function useDeferredTranscriptMount({
 		 * keeps a later trace for the same id (a return visit) from turning an
 		 * already-mounted transcript back into a placeholder.
 		 */
-		const traced = target !== null && openTrace.activeSessionId() === target;
+		const traced = isTracedSwitchMount(target);
 		decision.current = traced && !snapshotInHand;
 	}
 	const deferred = decision.current === true;
