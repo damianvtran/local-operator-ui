@@ -1206,7 +1206,7 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 		if (!surface) {
 			if (strictTarget)
 				return (
-					<output className="p-3 text-ink-muted text-sm">
+					<output className="p-3 text-ink-muted text-body-sm">
 						{t("ui.chat.ask_bar.console_unavailable")}
 					</output>
 				);
