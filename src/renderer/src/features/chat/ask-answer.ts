@@ -1285,7 +1285,9 @@ export const answerGateBatch = async (
 	 * ONE answer intent on the server (`kind:"batch"`), so the receipt joins that
 	 * intent's id once its applied `answer_intent` frame is observed (matched by
 	 * `target.request_ids`); on the sequential fallback (no batch route /
-	 * capability) the first item's intent is the one it joins.
+	 * capability) each item applies as its own single-intent frame, and the
+	 * gesture confirms once every snapshot id has applied, joining the first
+	 * applied item's intent.
 	 */
 	const receiptToken = intentReceipts.beginAnswerPress(sessionId, {
 		request_ids: snapshot.map((gate) => gate.request_id),

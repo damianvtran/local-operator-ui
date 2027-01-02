@@ -29,7 +29,13 @@
  * press matches only a frame whose `request_ids` equal its snapshot as a set
  * (or the intent id its reply taught), so overlapping single and batch
  * gestures never confirm each other's frames and a failed frame kills only its
- * own token. The queued-ask and batch doors call the same `beginAnswerPress` /
+ * own token. On the SEQUENTIAL FALLBACK (no batch route, so each snapshot item
+ * posts its own `sessions.answer` and applies as a single-intent frame) the
+ * batch token accumulates those single-id applied frames and confirms ONCE,
+ * when every snapshot id has applied — joining the first applied member's
+ * intent that no other token already joined, at the completing frame's stamp.
+ * Failed single-id frames never kill a batch token (only its own exact batch
+ * frame does). The queued-ask and batch doors call the same `beginAnswerPress` /
  * `noteAnswerReply` / `abandon` sequence from `ask-answer.ts` (the one choke
  * point every surface's queued-ask submit and batch submit funnels through),
  * so no surface can answer without stamping its click.
@@ -81,6 +87,13 @@ type PendingReceipt = {
 	intentId?: string;
 	/** Answer presses only: the exact correlator(s) the intent frame names. */
 	answerTarget?: AnswerPressTarget;
+	/**
+	 * Batch presses only: snapshot ids whose single-intent applied frame was
+	 * observed (the sequential fallback, one per item), in arrival order with
+	 * the intent id that applied them. The token confirms once every id of its
+	 * snapshot set is present here.
+	 */
+	batchApplied?: Array<{ requestId: string; intentId: string }>;
 };
 
 /**
@@ -285,6 +298,30 @@ export function createIntentReceiptTracker(
 ): IntentReceiptTracker {
 	const pending = new Map<string, PendingReceipt>();
 	let nextToken = 0;
+	/*
+	 * Join ids a posted receipt already claims, bounded oldest-first. A batch
+	 * fallback completes from its members' applied frames and prefers a member
+	 * intent no other receipt already joined, so overlapping gestures never post
+	 * two receipts on one server row.
+	 */
+	const usedJoinIds = new Set<string>();
+	function rememberJoinId(joinId: string): void {
+		if (usedJoinIds.has(joinId)) return;
+		usedJoinIds.add(joinId);
+		if (usedJoinIds.size > MAX_PENDING) {
+			const oldest = usedJoinIds.values().next().value;
+			if (oldest !== undefined) usedJoinIds.delete(oldest);
+		}
+	}
+
+	function pickBatchJoinId(
+		applied: readonly { intentId: string }[],
+	): string | null {
+		for (const member of applied) {
+			if (!usedJoinIds.has(member.intentId)) return member.intentId;
+		}
+		return applied.length > 0 ? applied[0].intentId : null;
+	}
 
 	function dropStale(nowMs: number): void {
 		for (const [token, entry] of pending) {
@@ -328,6 +365,7 @@ export function createIntentReceiptTracker(
 			surface: surfaceForRequest(),
 		});
 		if (request === null) return;
+		rememberJoinId(joinId);
 		deps.schedule(() => {
 			try {
 				deps.transport(request);
@@ -447,19 +485,45 @@ export function createIntentReceiptTracker(
 		observeAnswerIntentFrame(sessionId, intent) {
 			if (!intent || typeof intent.id !== "string") return;
 			const target = intent.target;
+			const batchFramed = Array.isArray(target?.request_ids);
 			for (const [token, entry] of pending) {
 				if (entry.kind !== "answer" || entry.sessionId !== sessionId) continue;
+				const answerTarget = entry.answerTarget;
+				if (answerTarget === undefined) continue;
 				const byId = entry.intentId === intent.id;
-				const byTarget =
-					entry.answerTarget !== undefined &&
-					frameAnswersTarget(entry.answerTarget, target);
-				if (!byId && !byTarget) continue;
-				if (intent.state === "applied") {
-					if (validJoinId("answer", intent.id)) {
-						confirm(token, entry, intent.id, deps.now());
+				const byTarget = frameAnswersTarget(answerTarget, target);
+				if (byId || byTarget) {
+					if (intent.state === "applied") {
+						if (validJoinId("answer", intent.id)) {
+							confirm(token, entry, intent.id, deps.now());
+						}
+					} else if (intent.state === "failed") {
+						pending.delete(token);
 					}
-				} else if (intent.state === "failed") {
-					pending.delete(token);
+					continue;
+				}
+				// A batch press's SEQUENTIAL FALLBACK: the batch route was absent, so
+				// each snapshot item applied as its own single-intent frame. Record
+				// the member id and confirm the gesture ONCE, when every snapshot id
+				// has applied; a failed single-id frame never kills this token.
+				if (
+					answerTarget.kind !== "batch" ||
+					intent.state !== "applied" ||
+					batchFramed ||
+					typeof target?.request_id !== "string" ||
+					!answerTarget.ids.includes(target.request_id) ||
+					!validJoinId("answer", intent.id)
+				)
+					continue;
+				if (entry.batchApplied === undefined) entry.batchApplied = [];
+				const applied = entry.batchApplied;
+				if (applied.some((member) => member.requestId === target.request_id))
+					continue;
+				applied.push({ requestId: target.request_id, intentId: intent.id });
+				if (applied.length < answerTarget.ids.length) continue;
+				const joinId = pickBatchJoinId(applied);
+				if (joinId !== null) {
+					confirm(token, entry, joinId, deps.now());
 				}
 			}
 		},

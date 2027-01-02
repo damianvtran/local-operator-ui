@@ -1421,3 +1421,204 @@ test("a batch press confirms only on a frame naming its exact request_ids set", 
 	assert.equal(t.sent[0].joinId, "5".repeat(32));
 	assert.ok(token);
 });
+
+test("a successful sequential fallback batch confirms once every item applied", async (t) => {
+	const host = installReceiptHost(t, 1700000000000);
+	try {
+		const SESSION_F = "2b3c4d5e6f70";
+		const gates = [
+			{ kind: "approval", request_id: "fallback-1" },
+			{ kind: "approval", request_id: "fallback-2" },
+		];
+		const sent = [];
+		// No sendBatch (batch capability absent): each item posts its own
+		// sessions.answer and settles inside the grace with a sync 200 that
+		// carries NO intent id.
+		const outcome = await answerGateBatch(
+			{
+				gates,
+				sessionId: SESSION_F,
+				epoch: "epoch-1",
+				verdict: true,
+				lock: createSendLock(),
+			},
+			async (request) => {
+				sent.push(request.requestId);
+				return { detail: "approved", consent_bearing: null };
+			},
+		);
+		assert.deepEqual(outcome, { status: "sent", done: 2, total: 2 });
+		assert.deepEqual(sent, ["fallback-1", "fallback-2"]);
+		assert.equal(host.posted.length, 0, "the ACK alone never posts");
+
+		host.tick(70);
+		const FIRST_INTENT = "6".repeat(32);
+		const SECOND_INTENT = "7".repeat(32);
+		// Only one of the two items applied: not the gesture's applied state yet.
+		intentReceipts.observeAnswerIntentFrame(SESSION_F, {
+			id: FIRST_INTENT,
+			seq: 1,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "fallback-1" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 0, "a partial member set posts nothing");
+		// The completing item's applied frame confirms the gesture ONCE, joined to
+		// the first applied member's intent and stamped at the completing frame.
+		host.tick(140);
+		intentReceipts.observeAnswerIntentFrame(SESSION_F, {
+			id: SECOND_INTENT,
+			seq: 2,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "fallback-2" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 1);
+		assert.deepEqual(host.posted[0], {
+			op: "interactions.receipt",
+			kind: "answer",
+			joinId: FIRST_INTENT,
+			sessionId: SESSION_F,
+			clickMs: 1700000000000,
+			ackMs: 1700000000000,
+			confirmedMs: 1700000000210,
+			surface: "desktop",
+		});
+		// Repeated member frames are single-shot.
+		intentReceipts.observeAnswerIntentFrame(SESSION_F, {
+			id: FIRST_INTENT,
+			seq: 1,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "fallback-1" },
+		});
+		intentReceipts.observeAnswerIntentFrame(SESSION_F, {
+			id: SECOND_INTENT,
+			seq: 2,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "fallback-2" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 1);
+	} finally {
+		host.restore();
+	}
+});
+
+test("a partial sequential fallback batch posts nothing when a member fails", async (t) => {
+	const host = installReceiptHost(t, 1700000000000);
+	try {
+		const SESSION_P = "3c4d5e6f7081";
+		const outcome = await answerGateBatch(
+			{
+				gates: [
+					{ kind: "approval", request_id: "partial-1" },
+					{ kind: "approval", request_id: "partial-2" },
+				],
+				sessionId: SESSION_P,
+				epoch: "epoch-1",
+				verdict: false,
+				lock: createSendLock(),
+			},
+			async (request) => {
+				if (request.requestId === "partial-2") {
+					throw new DesktopControlError(
+						422,
+						"still pending",
+						undefined,
+						undefined,
+						undefined,
+						{
+							still_pending: true,
+						},
+					);
+				}
+				return { detail: "denied", consent_bearing: null };
+			},
+		);
+		assert.equal(outcome.status, "partial");
+		assert.equal(outcome.done, 1);
+		host.tick(50);
+		// Member 1 applied; member 2's single-intent failure frame must not kill
+		// the batch token, and the incomplete set never posts a receipt.
+		intentReceipts.observeAnswerIntentFrame(SESSION_P, {
+			id: "8".repeat(32),
+			seq: 1,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "partial-1" },
+		});
+		intentReceipts.observeAnswerIntentFrame(SESSION_P, {
+			id: "9".repeat(32),
+			seq: 2,
+			kind: "answer",
+			state: "failed",
+			target: { request_id: "partial-2" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 0);
+	} finally {
+		host.restore();
+	}
+});
+
+test("an overlapping single press and fallback batch never post on one join id", async (t) => {
+	const host = installReceiptHost(t, 1700000000000);
+	try {
+		const SESSION_O = "4d5e6f708192";
+		// A pending single-gate press for the same gate the batch fallback answers.
+		const single = intentReceipts.beginAnswerPress(SESSION_O, {
+			request_id: "ovf-a",
+		});
+		assert.ok(single);
+		const outcome = await answerGateBatch(
+			{
+				gates: [
+					{ kind: "approval", request_id: "ovf-a" },
+					{ kind: "approval", request_id: "ovf-b" },
+				],
+				sessionId: SESSION_O,
+				epoch: "epoch-1",
+				verdict: true,
+				lock: createSendLock(),
+			},
+			async () => ({ detail: "approved", consent_bearing: null }),
+		);
+		assert.deepEqual(outcome, { status: "sent", done: 2, total: 2 });
+		const SHARED_INTENT = "a".repeat(32);
+		const MEMBER_INTENT = "b".repeat(32);
+		host.tick(40);
+		// The single press's applied frame answers it (its join) and is also one
+		// of the fallback batch's members.
+		intentReceipts.observeAnswerIntentFrame(SESSION_O, {
+			id: SHARED_INTENT,
+			seq: 1,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "ovf-a" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 1);
+		assert.equal(host.posted[0].joinId, SHARED_INTENT);
+		// The batch's completing member frame confirms the batch ONCE on its own
+		// member intent, never on the join the single press already claimed.
+		host.tick(60);
+		intentReceipts.observeAnswerIntentFrame(SESSION_O, {
+			id: MEMBER_INTENT,
+			seq: 2,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "ovf-b" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 2);
+		assert.equal(host.posted[1].joinId, MEMBER_INTENT);
+		assert.notEqual(host.posted[1].joinId, host.posted[0].joinId);
+		assert.equal(host.posted[1].confirmedMs, 1700000000100);
+	} finally {
+		host.restore();
+	}
+});
