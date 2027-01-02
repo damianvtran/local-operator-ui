@@ -18,7 +18,8 @@ const bundle = await build({
 	format: "esm",
 	platform: "node",
 	jsx: "automatic",
-	external: ["react"],
+	// react-dom too: `use-scroll-paging` imports `flushSync` from it.
+	external: ["react", "react-dom"],
 	alias: {
 		"@shared": "./src/renderer/src/shared",
 		"@features": "./src/renderer/src/features",

@@ -8863,7 +8863,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			);
 		};
 		document.addEventListener("selectionchange", read);
-		read();
+		/*
+		 * A traced switch mount skips the mount-time read: in Blink
+		 * `Selection.toString()` can force the selection layout pass over the pane
+		 * the click commit just wrote, in the click task after `routed`. A freshly
+		 * mounted pane
+		 * cannot hold the reader's selection yet (the departed pane's nodes are
+		 * gone), so the initial `false` is already the answer; every later change
+		 * arrives through `selectionchange`.
+		 */
+		if (switchMount.current !== true) read();
 		return () => document.removeEventListener("selectionchange", read);
 	}, [containerRef]);
 

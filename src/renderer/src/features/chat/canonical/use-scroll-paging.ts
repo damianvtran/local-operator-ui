@@ -12,6 +12,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { LoadOlderOutcome } from "./load-older";
 import type { OlderHistoryState } from "./older-history-slot";
 import {
@@ -657,6 +658,21 @@ export function useScrollPaging({
 	 * effect is synchronous, exactly as before.
 	 */
 	const deferMountGeometry = useRef(deferMountLayout === true);
+	/*
+	 * THE OTHER TWO MOUNT GEOMETRY READS (perf/post-routed-work). The click task's
+	 * post-`routed` layout and passive effects used to read layout twice more: the
+	 * reserve effect's `refresh()` (the scroller's clientHeight and the start
+	 * slot's scroll extent/rects, in the layout phase) and the scroll-listener
+	 * effect's initial `distanceFromTop()` baseline (in the passive flush). Both
+	 * forced a synchronous style/layout of the rows the click commit had just
+	 * written, in the very task the open trace's `taskEnd` measures. Each is now
+	 * queued onto the same mount frame `deferToMountFrame` already drains at the
+	 * start of the next frame, before that frame paints - the baseline after the
+	 * restore, both in the frame whose own layout the tail snap pays for anyway.
+	 * Spent on the first run of each effect; every later run stays synchronous.
+	 */
+	const deferReserveMount = useRef(deferMountLayout === true);
+	const deferListenerBaseline = useRef(deferMountLayout === true);
 	const deferredMountWork = useRef<Array<() => void>>([]);
 	const mountFrame = useRef<number | null>(null);
 	const deferToMountFrame = useCallback((work: () => void) => {
@@ -2496,7 +2512,15 @@ export function useScrollPaging({
 		// attributed to the reader only inside this window. See the header.
 		let dragUntil = 0;
 		let markerPointerId: number | null = null;
-		let lastFromTop = distanceFromTop(el);
+		let lastFromTop = 0;
+		if (deferListenerBaseline.current) {
+			deferListenerBaseline.current = false;
+			deferToMountFrame(() => {
+				lastFromTop = distanceFromTop(el);
+			});
+		} else {
+			lastFromTop = distanceFromTop(el);
+		}
 
 		// Input only opens a sample, even at the current clamp: a pending reveal
 		// can move that clamp during the native animation. A restored view that
@@ -3057,6 +3081,7 @@ export function useScrollPaging({
 		armReaderSettle,
 		clearReaderSettle,
 		containerRef,
+		deferToMountFrame,
 		input,
 		layout,
 		measureHeld,
@@ -3296,7 +3321,20 @@ export function useScrollPaging({
 		const observer = new ResizeObserver(refresh);
 		observer.observe(el);
 		if (slot.parentElement) observer.observe(slot.parentElement);
-		refresh();
+		if (deferReserveMount.current) {
+			deferReserveMount.current = false;
+			/*
+			 * A traced switch mount measures the start slot on the mount frame, not in
+			 * the click task. `flushSync` keeps the compact-slot decision in the frame
+			 * that paints: the state lands before that frame's style/layout/paint, so
+			 * the first painted frame is the one an unbudgeted mount produced.
+			 */
+			deferToMountFrame(() => {
+				flushSync(refresh);
+			});
+		} else {
+			refresh();
+		}
 		return () => {
 			observer.disconnect();
 			borrowedStart.current = null;
