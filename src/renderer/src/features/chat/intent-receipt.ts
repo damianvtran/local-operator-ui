@@ -34,8 +34,14 @@
  * batch token accumulates those single-id applied frames and confirms ONCE,
  * when every snapshot id has applied — joining the first applied member's
  * intent that no other token already joined, at the completing frame's stamp.
- * Failed single-id frames never kill a batch token (only its own exact batch
- * frame does). The queued-ask and batch doors call the same `beginAnswerPress` /
+ * Accumulation is STRICTLY fallback-scoped: only member ids this gesture
+ * actually POSTed one by one (`noteAnswerMemberSent`) count, so a batch-route
+ * token (whose one batch intent was accepted, with or without a learned 202
+ * intent id) is never completed by foreign single-id frames naming its gates,
+ * and confirms only from its own intent id or an exact batch frame naming its
+ * set. Failed single-id frames never kill a batch token (only its own exact
+ * batch frame does, which abandons it). The queued-ask and batch doors call the
+ * same `beginAnswerPress` /
  * `noteAnswerReply` / `abandon` sequence from `ask-answer.ts` (the one choke
  * point every surface's queued-ask submit and batch submit funnels through),
  * so no surface can answer without stamping its click.
@@ -87,6 +93,12 @@ type PendingReceipt = {
 	intentId?: string;
 	/** Answer presses only: the exact correlator(s) the intent frame names. */
 	answerTarget?: AnswerPressTarget;
+	/**
+	 * Batch presses only: snapshot ids this gesture actually POSTed one by one
+	 * (the sequential fallback). Empty for a batch-route token, which is how
+	 * member accumulation is kept fallback-only.
+	 */
+	batchSent?: string[];
 	/**
 	 * Batch presses only: snapshot ids whose single-intent applied frame was
 	 * observed (the sequential fallback, one per item), in arrival order with
@@ -242,6 +254,13 @@ export interface IntentReceiptTracker {
 	beginAnswerPress(sessionId: string, gate: AnswerPressGate): string | null;
 	/** The sessions.answer reply arrived: records the ack / intent id, confirms if applied. */
 	noteAnswerReply(token: string | null, reply: unknown): void;
+	/**
+	 * The sequential fallback (batch route absent or 404) is about to POST this
+	 * member's own `sessions.answer`. Only ids recorded here may complete a
+	 * batch token from single-intent applied frames — a batch-route token never
+	 * records any, so foreign single-id frames can never complete it.
+	 */
+	noteAnswerMemberSent(token: string | null, requestId: string): void;
 	/** A live `answer_intent` feed frame arrived: confirms on `applied`. */
 	observeAnswerIntentFrame(
 		sessionId: string,
@@ -482,6 +501,15 @@ export function createIntentReceiptTracker(
 				confirm(token, entry, entry.intentId, nowMs);
 			}
 		},
+		noteAnswerMemberSent(token, requestId) {
+			if (token === null || !requestId) return;
+			const entry = pending.get(token);
+			if (!entry || entry.answerTarget?.kind !== "batch") return;
+			if (!entry.answerTarget.ids.includes(requestId)) return;
+			const sent = entry.batchSent ?? [];
+			if (!sent.includes(requestId)) sent.push(requestId);
+			entry.batchSent = sent;
+		},
 		observeAnswerIntentFrame(sessionId, intent) {
 			if (!intent || typeof intent.id !== "string") return;
 			const target = intent.target;
@@ -512,6 +540,7 @@ export function createIntentReceiptTracker(
 					batchFramed ||
 					typeof target?.request_id !== "string" ||
 					!answerTarget.ids.includes(target.request_id) ||
+					!entry.batchSent?.includes(target.request_id) ||
 					!validJoinId("answer", intent.id)
 				)
 					continue;

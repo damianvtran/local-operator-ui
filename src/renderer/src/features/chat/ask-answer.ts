@@ -1426,6 +1426,10 @@ export const answerGateBatch = async (
 				approved: verdict,
 			};
 			try {
+				// This member is the gesture's own POST (sequential fallback): record
+				// it before sending so an applied frame that races the reply still
+				// counts, while a batch-route token records no members at all.
+				intentReceipts.noteAnswerMemberSent(receiptToken, item.request_id);
 				await withBusyResends(() => observeReply(send(request)));
 				done += 1;
 				answeredRequestIds.add(item.request_id);

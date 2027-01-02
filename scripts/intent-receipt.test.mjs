@@ -1622,3 +1622,139 @@ test("an overlapping single press and fallback batch never post on one join id",
 		host.restore();
 	}
 });
+
+test("a batch-route token is never completed by foreign single-id frames", async (t) => {
+	const host = installReceiptHost(t, 1700000000000);
+	try {
+		const SESSION_BR = "5e6f708192a3";
+		const BATCH_INTENT = "b".repeat(32);
+		const outcome = await answerGateBatch(
+			{
+				gates: [
+					{ kind: "approval", request_id: "br-1" },
+					{ kind: "approval", request_id: "br-2" },
+				],
+				sessionId: SESSION_BR,
+				epoch: "epoch-1",
+				verdict: true,
+				lock: createSendLock(),
+				sendBatch: async () => ({
+					detail: "accepted",
+					state: "pending",
+					intent_id: BATCH_INTENT,
+				}),
+			},
+			async () => {
+				throw new Error("no per-item send expected");
+			},
+		);
+		assert.deepEqual(outcome, { status: "sent", done: 0, total: 2 });
+		// Foreign single-intent applied frames naming the same gates: the batch
+		// route was accepted, so these are NOT this gesture's members.
+		host.tick(80);
+		intentReceipts.observeAnswerIntentFrame(SESSION_BR, {
+			id: "1".repeat(32),
+			seq: 1,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "br-1" },
+		});
+		intentReceipts.observeAnswerIntentFrame(SESSION_BR, {
+			id: "2".repeat(32),
+			seq: 2,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "br-2" },
+		});
+		host.tick(0);
+		assert.equal(
+			host.posted.length,
+			0,
+			"foreign single-id frames never complete a batch-route token",
+		);
+		// Its own batch intent failing abandons the token; a later applied frame
+		// for that intent posts nothing either.
+		intentReceipts.observeAnswerIntentFrame(SESSION_BR, {
+			id: BATCH_INTENT,
+			seq: 3,
+			kind: "batch",
+			state: "failed",
+			target: { request_ids: ["br-1", "br-2"], epoch: "epoch-1" },
+		});
+		intentReceipts.observeAnswerIntentFrame(SESSION_BR, {
+			id: BATCH_INTENT,
+			seq: 4,
+			kind: "batch",
+			state: "applied",
+			target: { request_ids: ["br-1", "br-2"], epoch: "epoch-1" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 0);
+	} finally {
+		host.restore();
+	}
+});
+
+test("a batch-route 202 whose intent fails posts nothing and leaves no token", async (t) => {
+	const host = installReceiptHost(t, 1700000000000);
+	try {
+		const SESSION_BF = "6f708192a3b4";
+		const BATCH_INTENT = "c".repeat(32);
+		const outcome = await answerGateBatch(
+			{
+				gates: [
+					{ kind: "approval", request_id: "bf-1" },
+					{ kind: "approval", request_id: "bf-2" },
+				],
+				sessionId: SESSION_BF,
+				epoch: "epoch-1",
+				verdict: false,
+				lock: createSendLock(),
+				sendBatch: async () => ({
+					detail: "accepted",
+					state: "pending",
+					intent_id: BATCH_INTENT,
+				}),
+			},
+			async () => {
+				throw new Error("no per-item send expected");
+			},
+		);
+		assert.deepEqual(outcome, { status: "sent", done: 0, total: 2 });
+		host.tick(100);
+		intentReceipts.observeAnswerIntentFrame(SESSION_BF, {
+			id: BATCH_INTENT,
+			seq: 1,
+			kind: "batch",
+			state: "failed",
+			target: { request_ids: ["bf-1", "bf-2"], epoch: "epoch-1" },
+		});
+		// Foreign single-id applied frames and a stray applied batch frame for the
+		// same intent must all post nothing: the failed frame took the token.
+		intentReceipts.observeAnswerIntentFrame(SESSION_BF, {
+			id: "3".repeat(32),
+			seq: 2,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "bf-1" },
+		});
+		intentReceipts.observeAnswerIntentFrame(SESSION_BF, {
+			id: "4".repeat(32),
+			seq: 3,
+			kind: "answer",
+			state: "applied",
+			target: { request_id: "bf-2" },
+		});
+		intentReceipts.observeAnswerIntentFrame(SESSION_BF, {
+			id: BATCH_INTENT,
+			seq: 4,
+			kind: "batch",
+			state: "applied",
+			target: { request_ids: ["bf-1", "bf-2"], epoch: "epoch-1" },
+		});
+		host.tick(0);
+		assert.equal(host.posted.length, 0);
+	} finally {
+		host.restore();
+	}
+});
