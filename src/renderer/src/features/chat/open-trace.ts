@@ -153,6 +153,12 @@
  *   - `seed`    `1` when this open's pane mounted from a prewarmed snapshot seed
  *               (`readPrewarmSnapshotSeed`), `0` when its connect had no seed,
  *               `-` when no connect stamped the trace.
+ *   - `seedReason` the ONE label naming why a `seed=0` connect had no seed
+ *               (`no-record`, `adopted`, `ended`, `delta-resume`, `no-snapshot`,
+ *               `buffer-prefix`, `bad-frame`, `negotiation`, `cursor`, `parse`,
+ *               `no-frontend`, `no-history`, `cursor-missing`, `page-empty`),
+ *               `-` when seeded or when no seed read ran. Closed vocabulary,
+ *               printed only as a sanitized token.
  *   - `replay`  when the prewarmed replay's covered snapshot was delivered, ms
  *               from the click (`-` when no covered replay arrived).
  *   - `flush`   when the pending batch carrying that covered snapshot was
@@ -257,7 +263,7 @@ export type PaintStamp =
  * connect had a prewarmed snapshot seed at all.
  */
 export type ReplayStamp =
-	| { kind: "seed"; seeded: boolean }
+	| { kind: "seed"; seeded: boolean; refusal?: string }
 	| { kind: "delivered" }
 	| { kind: "flushed" };
 
@@ -289,6 +295,17 @@ export const OPEN_TRACE_PREFIX = "[open-trace]";
  * `?` so a caller handing in the wrong string can never leak text into the log.
  */
 const SESSION_ID_SHAPE = /^[A-Za-z0-9_-]{1,80}$/;
+/** A refusal label is printed only in this shape (closed vocabulary upstream). */
+const SEED_REASON_SHAPE = /^[a-z][a-z-]{1,31}$/;
+
+/** The `seedReason=` field: the refusal label on a `seed=0` connect, else `-`. */
+function seedReasonLabel(replay: Trace["replay"]): string {
+	if (!replay || replay.seed === undefined || replay.seed) return "-";
+	const reason = replay.refusal;
+	return typeof reason === "string" && SEED_REASON_SHAPE.test(reason)
+		? reason
+		: "-";
+}
 const ENTRANCES: readonly OpenEntrance[] = ["sidebar", "open", "native"];
 
 export interface OpenTraceDeps {
@@ -344,6 +361,8 @@ interface Trace {
 	 */
 	replay?: {
 		seed?: boolean;
+		/** One-label refusal reason when `seed` is false (see `seedReason=`). */
+		refusal?: string;
 		delivered?: number;
 		flushed?: number;
 	};
@@ -480,6 +499,7 @@ export function formatOpenTraceLine(
 		 * covered snapshot is applied in the delivery task.
 		 */
 		`seed=${replay?.seed === undefined ? "-" : replay.seed ? "1" : "0"}`, // i18n: ignore developer trace field; prewarm seed bit in the open-trace log line, never rendered as copy
+		`seedReason=${seedReasonLabel(replay)}`, // i18n: ignore developer trace field; one-label prewarm seed refusal reason in the open-trace log line, never rendered as copy
 		`replay=${ms(replay?.delivered)}`, // i18n: ignore developer trace field; covered replay delivery offset in the open-trace log line, never rendered as copy
 		`flush=${ms(replay?.flushed)}`, // i18n: ignore developer trace field; covered replay flush offset in the open-trace log line, never rendered as copy
 	];
@@ -640,7 +660,11 @@ export function createOpenTracer(deps: OpenTraceDeps): OpenTracer {
 			if (trace.replay === undefined) trace.replay = {};
 			const replay = trace.replay;
 			if (stamp.kind === "seed") {
-				if (replay.seed === undefined) replay.seed = stamp.seeded;
+				if (replay.seed === undefined) {
+					replay.seed = stamp.seeded;
+					if (!stamp.seeded && stamp.refusal !== undefined)
+						replay.refusal = stamp.refusal;
+				}
 				return;
 			}
 			if (stamp.kind === "delivered") {

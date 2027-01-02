@@ -132,7 +132,7 @@ import {
 	subscribeDesktopStream,
 } from "@shared/api/local-operator/desktop-api";
 import { recordedStreamCapabilityFlags } from "@shared/api/local-operator/desktop-stream-capabilities";
-import { peekPrewarmedSnapshot } from "@shared/api/local-operator/stream-prewarm-seam";
+import { probePrewarmedSnapshot } from "@shared/api/local-operator/stream-prewarm-seam";
 import { useAsideStore } from "@shared/store/aside-store";
 /*
  * Read at APPLY TIME rather than subscribed to (U7): the stopped-turn fact is
@@ -263,13 +263,18 @@ import {
 } from "../../features/chat/canonical/session-failure-notice";
 /* The child-pulse rule (§ 5.3): the event set, the id rule and the bump. */
 import {
+	type PrewarmSeedRefusal,
 	type PrewarmedSnapshotSeed,
-	buildPrewarmedSnapshotSeed,
 	parsePrewarmedSnapshotFrame,
 	prewarmedSnapshotCovered,
 	reusedPrewarmedSnapshotFrame,
 	snapshotPageIsPaintedTail,
+	subordinateColdMetadata,
+	subordinateOccupancy,
+	tryBuildPrewarmedSnapshotSeed,
 } from "./prewarmed-snapshot-seed";
+/* Re-exported at the hook's own seam (its suites import it here). */
+export { subordinateColdMetadata } from "./prewarmed-snapshot-seed";
 import { applySubagentPulse, seedSubagentPulses } from "./subagent-pulse";
 
 /**
@@ -289,86 +294,6 @@ import { applySubagentPulse, seedSubagentPulses } from "./subagent-pulse";
  * on screen — a defect that would look like the model stuttering, and one the
  * authoritative settle would then hide at the end of the answer.
  */
-
-/**
- * The occupancy a COLD or ATTACHING snapshot may install over a painted one.
- *
- * WHY THIS EXISTS. A session has two legitimate sources of the context reading,
- * and they are not equally current:
- *
- * - the LIVE owner's state, carried by `frontend.update` frames and by a
- *   snapshot served once the facade is attached. This is the authority.
- * - the DURABLE journal, which is what a COLD facade can read (the newest
- *   receipt persisted in `transcript.jsonl`), and what an ATTACHING facade is
- *   still serving while its sync to the owner is in flight (`payload.cold` /
- *   `payload.attaching` in `utils/desktop_sessions.py`).
- *
- * The second source is honest about what the journal knows, and it is exactly
- * what a first open should paint. It is NOT a statement about the current turn:
- * messages reach the journal at the owner's own boundaries, so during a turn the
- * journal can sit at the length the conversation had at an earlier message while
- * the live reading has moved on. A reconnect (or a re-target) that lands in that
- * window therefore hands the pane an OLDER number, and before this rule the
- * snapshot arm replaced the painted reading with it wholesale - a backwards
- * step on a readout the operator watches, and the reason a long conversation's
- * context number flickered between an earlier value and the current one.
- *
- * The rule is deliberately narrow, in both directions:
- *
- * - ONLY a `cold`/`attaching` snapshot is subordinate. A snapshot from an
- *   ATTACHED owner is authoritative and may legitimately go DOWN (a compaction
- *   shrinks the conversation), so it is never second-guessed here. The same is
- *   true of `frontend.update`: compaction and off-record accruals both move the
- *   reading, and the owner's clock orders those frames itself.
- * - It never BLANKS: an absent incoming reading keeps the painted one, because
- *   "we do not know yet" is not a state that may erase the last known value.
- * - It never RAISES a stale figure over a newer one either: when the journal's
- *   reading is the higher of the two (another viewer's turns are durable
- *   already), the snapshot's number wins.
- *
- * `last_usage` travels WITH the carried reading: the strip and the cost chip
- * read the pair, and a numerator carried beside a different receipt would state
- * one reading two ways (the defect `session-cost.ts` calls out).
- */
-function subordinateOccupancy(
-	painted: CanonicalFrontendState | null | undefined,
-	incoming: CanonicalFrontendState,
-	subordinate: boolean,
-): Partial<CanonicalFrontendState> {
-	if (!subordinate || !painted) return {};
-	const before = painted.context_tokens;
-	if (typeof before !== "number" || !Number.isFinite(before) || before <= 0)
-		return {};
-	const after = incoming.context_tokens;
-	if (typeof after === "number" && Number.isFinite(after) && after >= before)
-		return {};
-	return {
-		context_tokens: before,
-		context_is_estimate:
-			painted.context_is_estimate ?? incoming.context_is_estimate,
-		context_window: painted.context_window ?? incoming.context_window,
-		// NULL, not the incoming receipt: a number carried beside a receipt from
-		// another reading would state the pair two ways. The field is nullable
-		// for exactly this "we have the count, not its receipt" case.
-		last_usage: painted.last_usage ?? null,
-	};
-}
-
-/**
- * Header and composer metadata fields that a cold/attaching snapshot may emit
- * as blank `""` while the live owner runtime is still binding.
- */
-const COLD_ATTACHING_STRING_FIELDS = [
-	"cwd",
-	"conversation_title",
-	"active_agent",
-	"active_team",
-	"goal",
-] as const;
-
-function nonEmptyString(value: unknown): string | null {
-	return typeof value === "string" && value.length > 0 ? value : null;
-}
 
 /** A restamped projection of a known closed turn cannot revive its clock or controls. */
 function turnReadingsForPaint(
@@ -396,35 +321,6 @@ function turnReadingsForPaint(
  */
 function isCloudStreamSession(sessionId: string | null | undefined): boolean {
 	return typeof sessionId === "string" && sessionId.startsWith("cloud:");
-}
-
-export function subordinateColdMetadata(
-	prior: CanonicalFrontendState | null | undefined,
-	incoming: CanonicalFrontendState,
-	subordinate: boolean,
-): Partial<CanonicalFrontendState> {
-	if (!subordinate || !prior) return {};
-	const carried: Partial<CanonicalFrontendState> = {};
-	for (const key of COLD_ATTACHING_STRING_FIELDS) {
-		if (nonEmptyString(incoming[key]) !== null) continue;
-		const prev = nonEmptyString(prior[key]);
-		if (prev !== null) carried[key] = prev;
-	}
-	if (nonEmptyString(incoming.approval_mode) === null) {
-		const prevMode = nonEmptyString(prior.approval_mode);
-		if (prevMode !== null) {
-			carried.approval_mode = prevMode;
-			if (nonEmptyString(incoming.approval_provenance) === null) {
-				const prevProv = nonEmptyString(prior.approval_provenance);
-				if (prevProv !== null) carried.approval_provenance = prevProv;
-			}
-			if (nonEmptyString(incoming.approval_global_mode) === null) {
-				const prevGlobal = nonEmptyString(prior.approval_global_mode);
-				if (prevGlobal !== null) carried.approval_global_mode = prevGlobal;
-			}
-		}
-	}
-	return carried;
 }
 
 function applyAsideDeltas(frames: DesktopSessionFrame[]): void {
@@ -3387,11 +3283,24 @@ export function useCanonicalSessionStream(
 	 * cold/attaching/empty/unverified snapshot, or a buffer with state-bearing
 	 * frames before the snapshot all leave today's paint-seed + replay path.
 	 */
+	/*
+	 * The seed read's outcome: a seed, or the ONE label naming why not. The
+	 * label is printed by the open trace (`seedReason=`, see open-trace.ts) so
+	 * the live log answers which rule refused a `seed=0` switch instead of
+	 * leaving it to inference between the peek, the negotiation compare, the
+	 * cursor compare, the parse and the build.
+	 */
 	const readPrewarmSnapshotSeed = useCallback(
-		(targetSessionId: string): PrewarmedSnapshotSeed | null => {
-			const peek = peekPrewarmedSnapshot(targetSessionId);
-			if (peek === null) return null;
-			if (peek.deltaResume === true) return null;
+		(
+			targetSessionId: string,
+		):
+			| { seed: PrewarmedSnapshotSeed; refusal: null }
+			| { seed: null; refusal: PrewarmSeedRefusal } => {
+			const probe = probePrewarmedSnapshot(targetSessionId);
+			if (!probe.ok) return { seed: null, refusal: probe.reason };
+			const peek = probe.peek;
+			if (peek.deltaResume === true)
+				return { seed: null, refusal: "delta-resume" };
 			const capabilities = recordedStreamCapabilityFlags();
 			const condensed = condensedQueryArgs();
 			const inlineUi =
@@ -3421,30 +3330,45 @@ export function useCanonicalSessionStream(
 					(wanted.displayMode !== held.displayMode ||
 						wanted.hideCrossSession !== held.hideCrossSession))
 			)
-				return null;
+				return { seed: null, refusal: "negotiation" };
 			// The cursor this pane's first connect() will send is the paint cache's,
 			// so the held prewarm is adopted only if its own request cursor matches.
 			const resume = readPaintCursor(seedPaintRef.current ?? null);
-			if ((resume?.epoch ?? undefined) !== peek.epoch) return null;
-			if ((resume?.afterSeq ?? undefined) !== peek.afterSeq) return null;
+			if ((resume?.epoch ?? undefined) !== peek.epoch)
+				return { seed: null, refusal: "cursor" };
+			if ((resume?.afterSeq ?? undefined) !== peek.afterSeq)
+				return { seed: null, refusal: "cursor" };
 			const frame = parsePrewarmedSnapshotFrame(targetSessionId, peek.data);
-			if (frame === null) return null;
-			return buildPrewarmedSnapshotSeed({
+			if (frame === null) return { seed: null, refusal: "parse" };
+			const built = tryBuildPrewarmedSnapshotSeed({
 				sessionId: targetSessionId,
 				frame,
 				projection: currentProjection(),
 				baseTranscript: seedPaintRef.current?.transcript ?? EMPTY_TRANSCRIPT,
 				peerSource: wanted.peerJournalSource === true,
+				// The paint seed's own claims, as the flush's snapshot arm reads them
+				// on a first connection: the cached frontend is the cold/attaching
+				// metadata carry witness, and the paint's busy claim is kept while
+				// `cold && attaching`.
+				cachedFrontend: seedPaintRef.current?.cachedFrontend ?? null,
+				paintBusy: paintSeed(targetSessionId, seedPaintRef.current ?? null)
+					.busy,
 			});
+			if ("refusal" in built) return { seed: null, refusal: built.refusal };
+			return { seed: built.seed, refusal: null };
 		},
 		[condensedQueryArgs, currentProjection, peerDeclarable],
 	);
+	/** Why the mount had no prewarmed snapshot seed, when a seed read ran. */
+	const prewarmSeedRefusalRef = useRef<PrewarmSeedRefusal | null>(null);
 	const prewarmSnapshotSeedRef = useRef<
 		PrewarmedSnapshotSeed | null | undefined
 	>(undefined);
 	if (prewarmSnapshotSeedRef.current === undefined) {
-		prewarmSnapshotSeedRef.current =
+		const read =
 			enabled && sessionId ? readPrewarmSnapshotSeed(sessionId) : null;
+		prewarmSnapshotSeedRef.current = read?.seed ?? null;
+		prewarmSeedRefusalRef.current = read?.refusal ?? null;
 	}
 	/**
 	 * The mount whose initial state already IS the prewarmed snapshot: the
@@ -3594,9 +3518,11 @@ export function useCanonicalSessionStream(
 			heldFrontend: snapshotSeed.frontend,
 			// The readings are the owner's own snapshot now, not a cached display
 			// copy: the cache's sanitized frontend is retired exactly as the
-			// snapshot arm retires it.
-			cachedFrontend: null,
-			contextCarried: false,
+			// snapshot arm retires it - except for a cold+attaching snapshot, which
+			// keeps the paint seed's cached frontend while the attach is in flight
+			// (the flush arm's `coldAttaching` retention).
+			cachedFrontend: snapshotSeed.cachedFrontend,
+			contextCarried: snapshotSeed.contextCarried,
 			history: snapshotSeed.history,
 			cold: snapshotSeed.cold,
 			attaching: snapshotSeed.attaching,
@@ -3608,7 +3534,7 @@ export function useCanonicalSessionStream(
 				: snapshotSeed.transcript,
 			stale: false,
 			paintScroll: null,
-			paintBusy: false,
+			paintBusy: snapshotSeed.paintBusy,
 			paintComplete: null,
 			cachedOpenFrame: null,
 			cachedHasMore: false,
@@ -7648,6 +7574,12 @@ export function useCanonicalSessionStream(
 			openTrace.noteReplay(sessionId, openTraceToken, {
 				kind: "seed",
 				seeded: prewarmSeedForConnect !== null,
+				// The one-label reason a `seed=0` switch had no seed (open trace's
+				// `seedReason=`), so the live log names the refusing rule.
+				...(prewarmSeedForConnect === null &&
+				prewarmSeedRefusalRef.current !== null
+					? { refusal: prewarmSeedRefusalRef.current }
+					: {}),
 			});
 			/*
 			 * EVERY NEW CONNECTION ASKS THE OWNER AGAIN, whoever opened it (Try again,

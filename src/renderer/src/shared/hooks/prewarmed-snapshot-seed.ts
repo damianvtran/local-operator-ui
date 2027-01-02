@@ -51,16 +51,24 @@ import { seedSubagentPulses } from "./subagent-pulse";
  * keeps the bookkeeping that is not view state (label gaps, walk triggers,
  * diff bindings, page-born ids), so nothing that is not view state is lost.
  *
- * WHAT IT DELIBERATELY REFUSES - every refusal returns `null`, leaving today's
- * replay path byte-for-byte intact:
- *  - a cold or attaching snapshot: their carried readings/metadata are rules
- *    about a PRIOR painted frontend, which this mount does not have;
+ * WHAT IT DELIBERATELY REFUSES - every refusal returns a labelled reason,
+ * leaving today's replay path byte-for-byte intact:
  *  - a page that is not usable/proving (`cursor_missing`, empty): the snapshot
  *    arm keeps the cached rows and owes a `/history` reconcile, and a seeded
  *    view with `hydrated: false` would repeat that decision outside the flush;
- *  - an unverified identity (frame/payload session ids disagreeing with the
- *    pane's): the snapshot arm would publish `verifiedSessionId: null` and the
- *    pane keeps waiting for its own answer.
+ *  - a snapshot without a frontend/history payload to fold.
+ *
+ * COLD AND ATTACHING SNAPSHOTS ARE SEEDED (perf/switch-click-cost). They used
+ * to be refused because their carried readings/metadata are rules about a PRIOR
+ * painted frontend - but the flush arm itself applies them to a first connection
+ * with no prior frontend (only the paint seed's `cachedFrontend` as the metadata
+ * witness, and the paint's busy claim kept while `cold && attaching`), so the
+ * seed mirrors that arm exactly: `ownerAuthority` is withdrawn for a cold or
+ * attaching snapshot, the metadata carry reads the paint seed's cached frontend,
+ * `attaching` is published only for `cold && attaching` (as the fold does), and
+ * `cachedFrontend`/`paintBusy` behave as they do there. The live trace showed
+ * these were the snapshots a prewarmed switch was refusing to seed from while
+ * the replay then folded them one commit later.
  */
 export type PrewarmedSnapshotSeed = {
 	/** The snapshot frame's own receipt cursor: the state this seed already covers. */
@@ -72,6 +80,12 @@ export type PrewarmedSnapshotSeed = {
 	hydrated: boolean;
 	cold: boolean;
 	attaching: boolean;
+	/** Whether `frontend` carries readings kept from a prior frontend (flush parity). */
+	contextCarried: boolean;
+	/** The paint's busy claim kept while `cold && attaching`, as the fold keeps it. */
+	paintBusy: boolean;
+	/** The paint seed's cached frontend, retained only while `cold && attaching`. */
+	cachedFrontend: CanonicalFrontendState | null;
 	ownerEpoch: string;
 	verifiedSessionId: string | null;
 	subagentPulses: Record<string, number>;
@@ -79,6 +93,27 @@ export type PrewarmedSnapshotSeed = {
 	deliveredProjection: HistoryProjection | null;
 	openFrame: OpenFrameFacts | null;
 };
+
+/**
+ * The one-label refusal reasons the open trace prints as `seedReason=` when a
+ * mount has no prewarmed snapshot seed. Closed vocabulary: peek reasons come
+ * from `stream-prewarm-seam`, the rest are decided here or at the read site.
+ */
+export type PrewarmSeedRefusal =
+	| "no-record"
+	| "adopted"
+	| "ended"
+	| "delta-resume"
+	| "no-snapshot"
+	| "buffer-prefix"
+	| "bad-frame"
+	| "negotiation"
+	| "cursor"
+	| "parse"
+	| "no-frontend"
+	| "no-history"
+	| "cursor-missing"
+	| "page-empty";
 
 type SnapshotFrame = Extract<DesktopSessionFrame, { type: "snapshot" }>;
 
@@ -146,7 +181,10 @@ function parseSnapshotFrame(
 		| undefined;
 	if (!payload || typeof payload !== "object") return null;
 	const innerId = payload.frontend?.snapshot?.session_id;
-	if (innerId !== sessionId) return null;
+	// The flush arm folds a snapshot whose frontend omits the id (an older
+	// projection over the scoped stream) with `identityVerified: false`; the
+	// seed mirrors that tolerance and publishes `verifiedSessionId: null` for it.
+	if (innerId !== undefined && innerId !== sessionId) return null;
 	if (typeof frame.payload?.history?.cursor_missing !== "boolean") return null;
 	return frame as SnapshotFrame;
 }
@@ -287,27 +325,31 @@ export function snapshotPageIsPaintedTail(
  * is the paint-seeded transcript the snapshot arm would have merged over
  * (`paintSeed`'s transcript, i.e. the cached paint's rows or the empty one).
  */
-export function buildPrewarmedSnapshotSeed(input: {
+export function tryBuildPrewarmedSnapshotSeed(input: {
 	sessionId: string;
 	frame: SnapshotFrame;
 	projection: HistoryProjection;
 	baseTranscript: TranscriptState;
 	/** The pane's own `peerJournalSource` negotiation for this subscription. */
 	peerSource: boolean;
+	/** The paint seed's cached frontend (the cold/attaching metadata carry witness). */
+	cachedFrontend?: CanonicalFrontendState | null;
+	/** The paint seed's busy claim (`paintSeed`'s `busy`), kept while `cold && attaching`. */
+	paintBusy?: boolean;
 	now?: number;
-}): PrewarmedSnapshotSeed | null {
+}): { seed: PrewarmedSnapshotSeed } | { refusal: PrewarmSeedRefusal } {
 	const { sessionId, frame, projection } = input;
 	const snapshot = frame.payload;
-	if (!snapshot || typeof snapshot !== "object") return null;
-	if (snapshot.cold === true || snapshot.attaching === true) return null;
+	if (!snapshot || typeof snapshot !== "object") return { refusal: "parse" };
 	const snapshotFrontend = snapshot.frontend?.snapshot;
-	if (!snapshotFrontend || typeof snapshotFrontend !== "object") return null;
+	if (!snapshotFrontend || typeof snapshotFrontend !== "object")
+		return { refusal: "no-frontend" };
 	const history = snapshot.history;
-	if (!history || typeof history !== "object") return null;
-	if (history.cursor_missing) return null;
+	if (!history || typeof history !== "object") return { refusal: "no-history" };
+	if (history.cursor_missing) return { refusal: "cursor-missing" };
 	const pageProvesHistory =
 		history.entries.length > 0 || (history.collapsed_segments?.length ?? 0) > 0;
-	if (!pageProvesHistory) return null;
+	if (!pageProvesHistory) return { refusal: "page-empty" };
 	const cursor: DesktopStreamCursor = { epoch: frame.epoch, seq: frame.seq };
 	const base = input.baseTranscript ?? EMPTY_TRANSCRIPT;
 	// The snapshot arm's page flags, mirrored (agent review round 1, MAJOR 2): the
@@ -320,9 +362,14 @@ export function buildPrewarmedSnapshotSeed(input: {
 		snapshot,
 		seedHeldFromTranscript(base),
 	);
+	const cold = snapshot.cold === true;
+	// The flush publishes `attaching` only for `cold && attaching` (the durable
+	// cold facade that still has a dial in flight), never for a bare flag.
+	const coldAttaching = cold && snapshot.attaching === true;
 	// The snapshot fold, in the order the flush applies it: the durable page over
 	// the painted rows (authoritative, the frame's own cursor as read witness),
-	// then the live seed at that cursor.
+	// then the live seed at that cursor. `ownerAuthority` mirrors the arm: a
+	// cold/attaching snapshot is the DURABLE reading and never the live owner.
 	let transcript = applyHistoryPage(base, history, {
 		expandingSpans: new Map(),
 		authoritative: true,
@@ -338,12 +385,30 @@ export function buildPrewarmedSnapshotSeed(input: {
 		cursor,
 		{
 			ownerAuthority:
+				!cold &&
+				snapshot.attaching !== true &&
 				Boolean(snapshot.frontend.epoch) &&
 				snapshot.frontend.epoch === snapshotFrontend.epoch,
 		},
 	);
+	// The fold's carrying rules, with the prior frontend a fresh mount has: none
+	// for the occupancy reading (`subordinateOccupancy` yields nothing without
+	// one, so `contextCarried` is false), the paint seed's cached frontend for
+	// the cold metadata carry (the third argument the fold reads).
+	const carriedReading = subordinateOccupancy(
+		null,
+		snapshotFrontend,
+		cold || snapshot.attaching === true,
+	);
+	const carriedMetadata = subordinateColdMetadata(
+		input.cachedFrontend ?? null,
+		snapshotFrontend,
+		coldAttaching,
+	);
 	const frontend: CanonicalFrontendState = {
 		...snapshotFrontend,
+		...carriedReading,
+		...carriedMetadata,
 		attention: mergeCompletionAttention(
 			undefined,
 			snapshotFrontend.attention,
@@ -351,20 +416,118 @@ export function buildPrewarmedSnapshotSeed(input: {
 		),
 	};
 	return {
-		cursor,
-		transcript,
-		frontend,
-		history,
-		pageProvesHistory,
-		hydrated: true,
-		cold: false,
-		attaching: false,
-		ownerEpoch: snapshot.frontend.epoch,
-		verifiedSessionId: sessionId,
-		subagentPulses: seedSubagentPulses(snapshotFrontend.live_events),
-		deliveredProjection: deliveredHistoryProjection(history, projection),
-		openFrame: openFrameFacts(history),
+		seed: {
+			cursor,
+			transcript,
+			frontend,
+			history,
+			pageProvesHistory,
+			hydrated: true,
+			cold,
+			attaching: coldAttaching,
+			contextCarried: Object.keys(carriedReading).length > 0,
+			paintBusy:
+				coldAttaching && snapshotFrontend.streaming !== true
+					? input.paintBusy === true
+					: false,
+			cachedFrontend: coldAttaching ? (input.cachedFrontend ?? null) : null,
+			ownerEpoch: snapshot.frontend.epoch,
+			// Identity proof, as the flush's `source.identityVerified` computes it:
+			// both the frame's and the frontend's own id must name this session.
+			verifiedSessionId:
+				frame.session_id === sessionId &&
+				snapshotFrontend.session_id === sessionId
+					? sessionId
+					: null,
+			subagentPulses: seedSubagentPulses(snapshotFrontend.live_events),
+			deliveredProjection: deliveredHistoryProjection(history, projection),
+			openFrame: openFrameFacts(history),
+		},
 	};
+}
+
+/**
+ * Build the snapshot-applied seed for a prewarmed frame, or `null` when the
+ * frame is not seedable. Kept as the terse form for callers that only need the
+ * seed; `tryBuildPrewarmedSnapshotSeed` carries the refusal label the open
+ * trace prints.
+ */
+export function buildPrewarmedSnapshotSeed(
+	input: Parameters<typeof tryBuildPrewarmedSnapshotSeed>[0],
+): PrewarmedSnapshotSeed | null {
+	const built = tryBuildPrewarmedSnapshotSeed(input);
+	return "seed" in built ? built.seed : null;
+}
+
+/**
+ * Readings a cold/attaching snapshot must not walk back - the same
+ * `subordinateOccupancy` / `subordinateColdMetadata` pair the flush's snapshot
+ * arm applies (moved here so the seed fold and the flush read ONE rule).
+ */
+export function subordinateOccupancy(
+	painted: CanonicalFrontendState | null | undefined,
+	incoming: CanonicalFrontendState,
+	subordinate: boolean,
+): Partial<CanonicalFrontendState> {
+	if (!subordinate || !painted) return {};
+	const before = painted.context_tokens;
+	if (typeof before !== "number" || !Number.isFinite(before) || before <= 0)
+		return {};
+	const after = incoming.context_tokens;
+	if (typeof after === "number" && Number.isFinite(after) && after >= before)
+		return {};
+	return {
+		context_tokens: before,
+		context_is_estimate:
+			painted.context_is_estimate ?? incoming.context_is_estimate,
+		context_window: painted.context_window ?? incoming.context_window,
+		// NULL, not the incoming receipt: a number carried beside a receipt from
+		// another reading would state the pair two ways. The field is nullable
+		// for exactly this "we have the count, not its receipt" case.
+		last_usage: painted.last_usage ?? null,
+	};
+}
+
+/** Header and composer metadata fields a cold/attaching snapshot may emit as blank `""`. */
+const COLD_ATTACHING_STRING_FIELDS = [
+	"cwd",
+	"conversation_title",
+	"active_agent",
+	"active_team",
+	"goal",
+] as const;
+
+function nonEmptyString(value: unknown): string | null {
+	return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+export function subordinateColdMetadata(
+	prior: CanonicalFrontendState | null | undefined,
+	incoming: CanonicalFrontendState,
+	subordinate: boolean,
+): Partial<CanonicalFrontendState> {
+	if (!subordinate || !prior) return {};
+	const carried: Partial<CanonicalFrontendState> = {};
+	for (const key of COLD_ATTACHING_STRING_FIELDS) {
+		if (nonEmptyString(incoming[key]) !== null) continue;
+		const prev = nonEmptyString(prior[key]);
+		if (prev !== null) carried[key] = prev;
+	}
+	if (nonEmptyString(incoming.approval_mode) === null) {
+		const prevMode = nonEmptyString(prior.approval_mode);
+		if (prevMode !== null) {
+			carried.approval_mode = prevMode;
+			if (nonEmptyString(incoming.approval_provenance) === null) {
+				const prevProv = nonEmptyString(prior.approval_provenance);
+				if (prevProv !== null) carried.approval_provenance = prevProv;
+			}
+			if (nonEmptyString(incoming.approval_global_mode) === null) {
+				const prevGlobal = nonEmptyString(prior.approval_global_mode);
+				if (prevGlobal !== null) carried.approval_global_mode = prevGlobal;
+			}
+		}
+	}
+	return carried;
 }
 
 /**
