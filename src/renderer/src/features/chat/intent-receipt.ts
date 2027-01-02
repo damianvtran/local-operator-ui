@@ -279,12 +279,12 @@ export function createIntentReceiptTracker(
 			if (!enabled) return;
 			const nowMs = deps.now();
 			dropStale(nowMs);
-			const token = `settings:${requestId}`;
+			const token = `settings:${requestId}`; // i18n: ignore internal pending-map key, never rendered
 			pending.delete(token);
 			pending.set(token, { kind, sessionId, clickMs: nowMs });
 		},
 		noteSettingsReply(sessionId, kind, requestId, slot) {
-			const token = `settings:${requestId}`;
+			const token = `settings:${requestId}`; // i18n: ignore internal pending-map key, never rendered
 			const entry = pending.get(token);
 			if (!entry || entry.sessionId !== sessionId || entry.kind !== kind)
 				return;
@@ -303,7 +303,7 @@ export function createIntentReceiptTracker(
 			if (!intent || (kind !== "model" && kind !== "effort")) return;
 			const requestId = intent.request_id;
 			if (typeof requestId !== "string") return;
-			const token = `settings:${requestId}`;
+			const token = `settings:${requestId}`; // i18n: ignore internal pending-map key, never rendered
 			const entry = pending.get(token);
 			if (!entry || entry.sessionId !== sessionId || entry.kind !== kind)
 				return;
@@ -333,7 +333,7 @@ export function createIntentReceiptTracker(
 			if (!enabled) return null;
 			const nowMs = deps.now();
 			dropStale(nowMs);
-			const token = `answer:${nextToken++}`;
+			const token = `answer:${nextToken++}`; // i18n: ignore internal pending-map key, never rendered
 			pending.set(token, {
 				kind: "answer",
 				sessionId,

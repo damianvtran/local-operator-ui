@@ -87,6 +87,7 @@ import {
 	CHAT_MEASURE,
 } from "../../chat-measure";
 import { composerField } from "../../composer-field";
+import { intentReceipts } from "../../intent-receipt";
 import { interruptTurn, sessionInterruptEnabled } from "../../interrupt-turn";
 import { openConversation } from "../../open-conversation";
 import { PickerOutlet } from "../../pickers/picker-registry";
@@ -563,6 +564,9 @@ function SideSession({
 		const active = targetGate ?? gate;
 		if (!active) return;
 		setGateAnswer(null);
+		// The press is the click: tracked like chat-page's answerWithOption and
+		// reported once the answer's applied state is observed.
+		const receiptToken = intentReceipts.beginAnswerPress(sessionId, active);
 		const result = await answer(() =>
 			answerGateOption(
 				{
@@ -573,9 +577,21 @@ function SideSession({
 					lock,
 					onProposalsAnswered,
 				},
-				(request) => desktopResult(request),
+				(request) => {
+					const reply = desktopResult(request);
+					if (receiptToken !== null) {
+						reply.then(
+							(value) => intentReceipts.noteAnswerReply(receiptToken, value),
+							() => {},
+						);
+					}
+					return reply;
+				},
 			),
 		);
+		if (receiptToken !== null && result?.status !== "sent") {
+			intentReceipts.abandon(receiptToken);
+		}
 		if (result?.status === "sent") {
 			setGateAnswer({
 				key: gateKeyOf(active),
