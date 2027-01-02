@@ -1,4 +1,7 @@
 {
+	"ui.chat.ask_bar.console_open": "Abrir o console",
+	"ui.chat.ask_bar.console_hint": "Responda à solicitação no console e depois confirme aqui. Nunca digite senhas no chat.",
+	"ui.chat.ask_bar.console_unavailable": "Esta solicitação não está disponível. Peça ao agente para verificar o console.",
 	"ui.chat.ask_bar.region_label": "Perguntas do agente",
 	"ui.chat.ask_bar.prev_question": "Pergunta anterior",
 	"ui.chat.ask_bar.next_question": "Próxima pergunta",

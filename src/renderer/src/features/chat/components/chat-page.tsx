@@ -190,6 +190,7 @@ import {
 } from "../ask-answer";
 import {
 	askBrowserHandoffOf,
+	askConsoleHandoffOf,
 	askSelectionRevision,
 	askWindowForeground,
 	openAskBrowserHandoff,
@@ -574,7 +575,8 @@ function SessionPanel({
 			if (!isCurrent()) return;
 			const actionable = rows.filter(
 				(row) =>
-					askBrowserHandoffOf(row, sessionId) &&
+					(askBrowserHandoffOf(row, sessionId) ||
+						askConsoleHandoffOf(row, sessionId)) &&
 					!autoAttempts.current.has(row.ask_id),
 			);
 			// One winner per accepted flush, never a queue that pops another tab on

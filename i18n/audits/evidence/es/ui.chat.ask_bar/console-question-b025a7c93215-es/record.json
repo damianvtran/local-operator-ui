@@ -1,0 +1,39 @@
+{
+	"auditor": "i18n-auditor",
+	"session": "b025a7c93215",
+	"model": "openai/gpt-6.3-astra",
+	"fallback": null,
+	"instance": "console-question-b025a7c93215-es",
+	"date": "2027-01-01",
+	"locale": "es",
+	"namespace": "ui.chat.ask_bar",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "c5784287ae79",
+		"model": "openai/gpt-6.3-astra",
+		"fallback": null
+	},
+	"independent": true,
+	"keys": [
+		"ui.chat.ask_bar.console_open",
+		"ui.chat.ask_bar.console_hint",
+		"ui.chat.ask_bar.console_unavailable"
+	],
+	"sha256": {
+		"en": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+		"es": "9db98b253f6f76fb8f2fe425602877a790ce2dafdc1f3bf49d4d636a90e8ae26",
+		"context": "9f733cae7958c2efd8e1c192a5c8c0dab482e84800b37eba0bf07597ec8dab2c"
+	},
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.chat.ask_bar.json",
+		"es": "src/i18n/catalogues/es/ui.chat.ask_bar.json",
+		"context": "src/i18n/catalogues/en/ui.chat.ask_bar.context.json"
+	},
+	"core_sha256": {
+		"i18n/glossary.md": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+		"i18n/style-guides/es.md": "4a6f6270f028e5f5fbca7156a8f5099077f92585db94c14653482e9b188248a6"
+	},
+	"status": "passed",
+	"findings": [],
+	"note": "Checked Console pane terminology, confirmation order, categorical password prohibition, unavailable prompt recovery, register, parity and bidi safety. No format arguments or size caps. Text audit only."
+}

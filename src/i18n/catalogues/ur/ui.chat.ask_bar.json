@@ -1,4 +1,7 @@
 {
+	"ui.chat.ask_bar.console_open": "کنسول کھولیں",
+	"ui.chat.ask_bar.console_hint": "کنسول میں پرامپٹ کا جواب دیں، پھر یہاں تصدیق کریں۔ چیٹ میں کبھی بھی پاس ورڈ درج نہ کریں۔",
+	"ui.chat.ask_bar.console_unavailable": "یہ پرامپٹ دستیاب نہیں ہے۔ ایجنٹ سے کہیں کہ کنسول چیک کرے۔",
 	"ui.chat.ask_bar.region_label": "ایجنٹ کے سوالات",
 	"ui.chat.ask_bar.prev_question": "پچھلا سوال",
 	"ui.chat.ask_bar.next_question": "اگلا سوال",

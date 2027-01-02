@@ -1,4 +1,16 @@
 {
+	"ui.chat.ask_bar.console_open": {
+		"role": "Button to show the exact terminal in Canvas for the pending question",
+		"tone": "concise and direct"
+	},
+	"ui.chat.ask_bar.console_hint": {
+		"role": "Instruction above confirmation options. Console is the name of the terminal panel.",
+		"tone": "concise and direct"
+	},
+	"ui.chat.ask_bar.console_unavailable": {
+		"role": "Status after the terminal cannot be opened. Do not direct users to enter anything in chat.",
+		"tone": "concise and direct"
+	},
 	"ui.chat.ask_bar.region_label": {
 		"role": "ARIA landmark label for the sequential above-composer Ask Bar",
 		"tone": "short noun phrase",

@@ -1043,6 +1043,7 @@ export const AskRow = ({
 							}
 						>
 							<AskQuestionField
+								choicesOnly={ask.console_handoff !== undefined}
 								dictation={dictation}
 								key={question.id}
 								question={question}

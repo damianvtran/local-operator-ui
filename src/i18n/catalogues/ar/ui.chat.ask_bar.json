@@ -1,4 +1,7 @@
 {
+	"ui.chat.ask_bar.console_open": "فتح الطرفية",
+	"ui.chat.ask_bar.console_hint": "استجب للطلب في الطرفية، ثم أكّد هنا. لا تُدخل كلمات المرور في المحادثة أبدًا.",
+	"ui.chat.ask_bar.console_unavailable": "هذا الطلب غير متاح. اطلب من الوكيل التحقق من الطرفية.",
 	"ui.chat.ask_bar.region_label": "أسئلة الوكيل",
 	"ui.chat.ask_bar.prev_question": "السؤال السابق",
 	"ui.chat.ask_bar.next_question": "السؤال التالي",

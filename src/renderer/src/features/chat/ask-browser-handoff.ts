@@ -5,12 +5,14 @@ import {
 	refreshBrowserProjection,
 	subscribeBrowserProjection,
 } from "@features/browser/model/browser-projection-store";
+import { readConsoleSnapshot } from "@features/console/model/console-surfaces";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	panelIdentityOfView,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import {
+	CONSOLE_CANVAS_TAB,
 	type CanvasBrowserHandoff,
 	type RightCanvasTab,
 	createBrowserCanvasTab,
@@ -77,9 +79,63 @@ export function askBrowserHandoffOf(
 	sessionId: string,
 	now = Date.now(),
 ) {
-	return eligibleAsk(ask, sessionId, now)
+	return eligibleAsk(ask, sessionId, now) && ask.console_handoff === undefined
 		? parseBrowserHandoff(ask.browser_handoff)
 		: null;
+}
+
+const CONSOLE_DIGEST = /^sha256:[a-f0-9]{64}$/;
+export function askConsoleHandoffOf(
+	ask: PendingAsk | undefined,
+	sessionId: string,
+	now = Date.now(),
+) {
+	if (
+		!eligibleAsk(ask, sessionId, now) ||
+		ask.browser_handoff !== undefined ||
+		typeof ask.console_handoff !== "string" ||
+		!CONSOLE_DIGEST.test(ask.console_handoff) ||
+		ask.questions.length !== 1
+	)
+		return null;
+	const q = ask.questions[0];
+	return q &&
+		!q.secret &&
+		!q.multi &&
+		!q.command &&
+		Array.isArray(q.options) &&
+		q.options.length >= 2 &&
+		q.options.every(
+			(option) => typeof option?.label === "string" && option.label.trim(),
+		)
+		? ask.console_handoff
+		: null;
+}
+
+// A public Ask carries only a fingerprint. Resolve against this host's live,
+// owner-scoped listing, never by title, position or the last active terminal.
+async function consoleSurfaceForAsk(sessionId: string, digest: string) {
+	const state = readConsoleSnapshot(
+		await window.api?.console?.state(sessionId),
+	);
+	if (!state.available) return null;
+	const candidates = state.surfaces.filter(
+		(row) => row.sessionId === sessionId && row.running && row.live,
+	);
+	const matches = await Promise.all(
+		candidates.map(async ({ surface }) => {
+			const hash = await crypto.subtle.digest(
+				"SHA-256",
+				new TextEncoder().encode(surface),
+			);
+			const hex = Array.from(new Uint8Array(hash), (byte) =>
+				byte.toString(16).padStart(2, "0"),
+			).join("");
+			return `sha256:${hex}` === digest ? surface : null;
+		}),
+	);
+	const found = matches.filter(Boolean);
+	return found.length === 1 ? found[0] : null;
 }
 
 export function browserTabForHandoff(
@@ -389,10 +445,13 @@ export async function openAskBrowserHandoff(
 	services = deps,
 ): Promise<boolean> {
 	const { sessionId, ask, readAsk, fleet, route, automatic } = request;
+	const digest = askConsoleHandoffOf(ask, sessionId);
+	if (ask.console_handoff !== undefined && (!digest || route)) return false;
 	let target = askBrowserHandoffOf(ask, sessionId);
 	// A rendered question may precede its metadata. Only a positive gesture can
 	// wait on that same Ask; invalid, paired or foreign hints are terminal.
 	if (
+		!digest &&
 		!target &&
 		!(
 			automatic?.selection &&
@@ -417,6 +476,7 @@ export async function openAskBrowserHandoff(
 			(!hasStamp && current !== ask)
 		)
 			return false;
+		if (digest) return askConsoleHandoffOf(current, sessionId) === digest;
 		const currentTarget = askBrowserHandoffOf(current, sessionId);
 		if (!target)
 			return (
@@ -549,6 +609,62 @@ export async function openAskBrowserHandoff(
 	armExpiry();
 	let presented = false;
 	try {
+		if (digest) {
+			// Opening a prompt must not create a new shell, deliver input or move the
+			// keyboard. A user's subsequent surface choice always wins the async read.
+			const before = useUiPreferencesStore.getState();
+			const canReveal = () => {
+				const ui = useUiPreferencesStore.getState();
+				return (
+					!signal.aborted &&
+					stillValid() &&
+					inForeground() &&
+					ui.consoleAskTarget === before.consoleAskTarget &&
+					ui.consoleActiveSurface === before.consoleActiveSurface &&
+					!ui.consoleOpenIntent &&
+					!ui.consoleCommandIntent &&
+					!(
+						automatic &&
+						document.activeElement?.closest(
+							'[data-right-canvas], [role="dialog"]',
+						)
+					)
+				);
+			};
+			const [surface, fresh] = await Promise.all([
+				consoleSurfaceForAsk(sessionId, digest),
+				fleet?.refreshAsk() ??
+					(chatGesture
+						? services.refreshChatAsk(sessionId, ask.ask_id, signal)
+						: undefined),
+			]);
+			if (
+				!surface ||
+				!canReveal() ||
+				!inSource() ||
+				((fleet || chatGesture) && !matchesAsk(fresh))
+			)
+				return false;
+			if (fleet && !inOwnerChat()) {
+				entered = true;
+				committingOwner = true;
+				const opened = fleet.openConversation();
+				committingOwner = false;
+				if (
+					!(await opened) ||
+					!canReveal() ||
+					!inOwnerChat() ||
+					!matchesAsk(await fleet.refreshAsk())
+				)
+					return false;
+			}
+			if (!canReveal() || !inOwnerChat()) return false;
+			useUiPreferencesStore.setState({
+				consoleAskTarget: { sessionId, surface, digest },
+			});
+			useCanvasStore.getState().openCanvasTab(sessionId, CONSOLE_CANVAS_TAB);
+			return true;
+		}
 		if (!target) {
 			target = await new Promise<ReturnType<typeof askBrowserHandoffOf>>(
 				(resolve) => {

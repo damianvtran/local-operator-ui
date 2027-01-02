@@ -6851,10 +6851,11 @@ export function useCanonicalSessionStream(
 									: [];
 								const rows = changes.asks.filter(
 									(row) =>
-										row?.browser_handoff &&
+										(row?.browser_handoff || row?.console_handoff) &&
 										!previous.some(
 											(known) =>
-												known?.ask_id === row.ask_id && known.browser_handoff,
+												known?.ask_id === row.ask_id &&
+												(known.browser_handoff || known.console_handoff),
 										),
 								);
 								if (rows.length) liveAsks = { rows, deliver: source.deliver };

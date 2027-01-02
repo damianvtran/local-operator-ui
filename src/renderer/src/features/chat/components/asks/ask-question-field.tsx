@@ -6,7 +6,7 @@
  * - `AskQuestionMarkdown` + `ProposalReviewNotice`
  * - `AskCommandRow` placement
  * - `AskMark` (radio circle vs checkbox square) + `AskRecommendedBadge`
- * - Single-select, multi-select, unconditional `Other` + `AskAnswerField`
+ * - Single-select, multi-select, non-Console `Other` + `AskAnswerField`
  * - Free-text-only `AskAnswerField`
  * - Secret masked `<input type="password" data-ask-secret={question.id}>`
  * - Dismiss reason vocabulary & approval placement contract
@@ -149,6 +149,8 @@ function ChoiceKeycap({ shortcut }: { shortcut?: string }) {
 
 export type AskQuestionFieldProps = {
 	question: PendingAskQuestion;
+	/** A Console confirmation never accepts prompt contents as an answer. */
+	choicesOnly?: boolean;
 	/** This question's draft cell: the ticked labels and, last, the `Other` text. */
 	selected: string[];
 	secret: string;
@@ -195,11 +197,12 @@ export type AskQuestionFieldProps = {
 
 /**
  * One question's full control set: prose + optional proposal notice, optional
- * command row, secret masked input, single/multi option list + unconditional
+ * command row, secret masked input, single/multi option list + optional
  * `Other`, or always-open free-text field.
  */
 export const AskQuestionField = ({
 	question,
+	choicesOnly = false,
 	selected,
 	secret,
 	secretPlaceholder,
@@ -230,10 +233,11 @@ export const AskQuestionField = ({
 	// Revealing the editor isn't a selection. In particular, askTicks must read
 	// the Other that wrote the cell, not a remembered text equal to a radio label.
 	const [previewOther, setPreviewOther] = useState(false);
-	const showOther = other.open || previewOther;
+	const showOther = !choicesOnly && (other.open || previewOther);
 	const keys = focusOtherShortcut && !disabled ? "1234567890" : "";
 	const otherKey = keys ? (keys[options.length] ?? "O") : undefined;
 	useImperativeHandle(focusOtherShortcut, () => () => {
+		if (choicesOnly) return;
 		if (showOther) return focusAtEnd(otherField.current);
 		focusOtherRef.current = question.id;
 		setPreviewOther(true);
@@ -331,7 +335,7 @@ export const AskQuestionField = ({
 					{questionContent}
 				</AskScrollBody>
 			)}
-			{command ? (
+			{command && !choicesOnly ? (
 				<AskCommandRow
 					hint={command.hint}
 					placement={command.placement}
@@ -340,7 +344,7 @@ export const AskQuestionField = ({
 					enabled={!disabled}
 				/>
 			) : null}
-			{question.secret ? (
+			{question.secret && !choicesOnly ? (
 				<input
 					data-ask-secret={question.id}
 					type="password"
@@ -372,46 +376,48 @@ export const AskQuestionField = ({
 							{optionRows}
 						</div>
 					)}
-					<button
-						type="button"
-						data-ask-option-other=""
-						aria-keyshortcuts={otherKey}
-						disabled={disabled}
-						aria-pressed={multi ? other.open : undefined}
-						aria-checked={multi ? undefined : other.open}
-						role={multi ? "checkbox" : "radio"}
-						onClick={() => {
-							if (multi && other.open) {
-								writeOther({ ...other, open: false });
-								return;
-							}
-							if (showOther) focusAtEnd(otherField.current);
-							else focusOtherRef.current = question.id;
-							if (!other.open) writeOther({ ...other, open: true });
-						}}
-						className={cn(
-							"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
-							other.open ? "bg-row-selected" : "hover:bg-row-hover",
-							disabled ? "text-ink-dim" : "text-ink",
-						)}
-					>
-						<AskMark chosen={other.open} multi={multi} />
-						<span className="min-w-0 flex-1">
-							<span className="block">{t("ui.chat.asks.other_label")}</span>{" "}
-							{showOther ? null : (
-								<span className="block text-ink-muted text-meta">
-									{otherPrompt()}
-								</span>
+					{!choicesOnly && (
+						<button
+							type="button"
+							data-ask-option-other=""
+							aria-keyshortcuts={otherKey}
+							disabled={disabled}
+							aria-pressed={multi ? other.open : undefined}
+							aria-checked={multi ? undefined : other.open}
+							role={multi ? "checkbox" : "radio"}
+							onClick={() => {
+								if (multi && other.open) {
+									writeOther({ ...other, open: false });
+									return;
+								}
+								if (showOther) focusAtEnd(otherField.current);
+								else focusOtherRef.current = question.id;
+								if (!other.open) writeOther({ ...other, open: true });
+							}}
+							className={cn(
+								"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
+								other.open ? "bg-row-selected" : "hover:bg-row-hover",
+								disabled ? "text-ink-dim" : "text-ink",
 							)}
-						</span>
-						{other.open ? (
-							<Check
-								aria-hidden="true"
-								className="mt-[3px] size-3.5 shrink-0 text-accent"
-							/>
-						) : null}
-						<ChoiceKeycap shortcut={otherKey} />
-					</button>
+						>
+							<AskMark chosen={other.open} multi={multi} />
+							<span className="min-w-0 flex-1">
+								<span className="block">{t("ui.chat.asks.other_label")}</span>{" "}
+								{showOther ? null : (
+									<span className="block text-ink-muted text-meta">
+										{otherPrompt()}
+									</span>
+								)}
+							</span>
+							{other.open ? (
+								<Check
+									aria-hidden="true"
+									className="mt-[3px] size-3.5 shrink-0 text-accent"
+								/>
+							) : null}
+							<ChoiceKeycap shortcut={otherKey} />
+						</button>
+					)}
 					{showOther ? (
 						<div className="pt-1 pe-1 pb-1 ps-8">
 							<AskAnswerField
@@ -430,7 +436,7 @@ export const AskQuestionField = ({
 						</div>
 					) : null}
 				</div>
-			) : (
+			) : choicesOnly ? null : (
 				<AskAnswerField
 					questionId={question.id}
 					fieldRef={otherField}
