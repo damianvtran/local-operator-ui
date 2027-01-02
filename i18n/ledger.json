@@ -3960,32 +3960,58 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "54c4d117d012aa317ac9f55c89040acb81b54c78f79a99354b8eda17ae259f68",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "9db98b253f6f76fb8f2fe425602877a790ce2dafdc1f3bf49d4d636a90e8ae26",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "mchrome-r1-es",
+					"instance": "console-question-b025a7c93215-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-es.json",
-					"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/console-question-b025a7c93215-es.json",
+					"receipt_sha256": "98340488fd790905b6422885d20a6db497b2f2e8d2f3626e87730c421d1ad0ea",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "54c4d117d012aa317ac9f55c89040acb81b54c78f79a99354b8eda17ae259f68",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-es.json",
+							"receipt_sha256": "416a8c8d100e57be951f4f32ca3e7d76255f4389cae4c68d7caf4e66ce594586",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
@@ -27314,32 +27340,58 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "7ebf7235b74430d82441d80ea1ad4000e722737e86ae4e1731beff8b876339ac",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "b47fe774de7b0dde5c9aaeef2a933249604c114f4b834a443f5ce6647f6eb9e1",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "mchrome-r1-fr",
+					"instance": "console-question-b025a7c93215-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-fr.json",
-					"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/console-question-b025a7c93215-fr.json",
+					"receipt_sha256": "d70bcdd40318b1f8dbdec38c949dc23820ce3574441eb6ee45cb5c1add5ff182",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "7ebf7235b74430d82441d80ea1ad4000e722737e86ae4e1731beff8b876339ac",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-fr.json",
+							"receipt_sha256": "837d569a7ab9b04c05baa7643f66ac4fed2342af6741b772fac0d9e2099bc793",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
@@ -51307,32 +51359,58 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "bc267a3898e7b0e931949489213b8615a6efcc25b7eed49338b83e41832b2b36",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "42cd9bc48fbffdda8375cf8f9f258dc8eee843316c46cca4792debca4d3eeb6f",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "mchrome-r1-hi",
+					"instance": "console-question-b025a7c93215-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-hi.json",
-					"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/console-question-b025a7c93215-hi.json",
+					"receipt_sha256": "19344b47cb33918106ebcf3c393f31a40ddd9d290d1251d89c598b0f32758815",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "bc267a3898e7b0e931949489213b8615a6efcc25b7eed49338b83e41832b2b36",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-hi.json",
+							"receipt_sha256": "105dc82d96b12df16a8ac2cd707f7e9e358ce635b3fda253b92949729b47ee84",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
@@ -74893,32 +74971,58 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "46b8171b23fc83e4f1f22731f9e064e94743964e40d581b76cabe1b442a7474a",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "2c40f4ae772776485617db386568ec2f62e311be3e9be9f350ca5e71ba21ebd0",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "mchrome-r1-ru",
+					"instance": "console-question-b025a7c93215-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-ru.json",
-					"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/console-question-b025a7c93215-ru.json",
+					"receipt_sha256": "9b75f1c6443d48836ddd8644ea6f9223a2bca6e4716d446cfd486d43baa6203c",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "46b8171b23fc83e4f1f22731f9e064e94743964e40d581b76cabe1b442a7474a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-ru.json",
+							"receipt_sha256": "c650180415e92d6c4bb3e3d8e868e6d5abed9619d89ad7e12efd63eb813c9ff1",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
@@ -98363,32 +98467,58 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "78f692ccdca004961cc40cc61ea62aa547d057abea7ec524be683ef5f585c6fa",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "be59873faa37178178ba47919af8df01f25be8671458e860d41d3d8e26361a8d",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "mchrome-r2-ur",
+					"instance": "console-question-b025a7c93215-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r2-ur.json",
-					"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/console-question-b025a7c93215-ur.json",
+					"receipt_sha256": "09c329e998ac5f7e81d0b7e63f9ad5843897c78998a169acd18911cf6fe0aecd",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "78f692ccdca004961cc40cc61ea62aa547d057abea7ec524be683ef5f585c6fa",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r2-ur.json",
+							"receipt_sha256": "2cc51587e8af153adce29952842b2db3ac00494f5d5cd1b71c5d2bd3f2125633",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -121903,32 +122033,58 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "21a11d836be4eef031010cca3e7b179ef4e629b3d13d69eb8ffad30c5fd32bf9",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "e33c3b2631bf1bb0364fddb7ef0bd21cf769321336c7c6c4a3f5f2969ad4e5f2",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "mchrome-r2-vi",
+					"instance": "console-question-b025a7c93215-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r2-vi.json",
-					"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/console-question-b025a7c93215-vi.json",
+					"receipt_sha256": "c340dd51365bf0bc131a0bc3b002964f7f6840446dc542c62ad2cd6dd6667f84",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "21a11d836be4eef031010cca3e7b179ef4e629b3d13d69eb8ffad30c5fd32bf9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "mchrome-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r2-vi.json",
+							"receipt_sha256": "479da420c17d0de8d8cdfe49656ca8927287da9c6a6cc9f6dff7646b10b19e96",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
@@ -146161,32 +146317,58 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "bf860e8d88700a8bfee7bb01f7f34eddbab50381b02020a5cc455e3e8c430212",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "6f90372b39fa91dc8cf3c1ee7688ba1dac949c12bb543804a54df7f743a27c79",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon",
-				"date": "2026-12-08"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-4-neon",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "mchrome-r1-zh-CN",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
+					"result": "clean",
+					"instance": "console-question-b025a7c93215-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
-					"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
-					"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+					"receipt": "i18n/receipts/console-question-b025a7c93215-zh-CN.json",
+					"receipt_sha256": "6082b894fe3f7975c9b35ac78f210ca48a97443f8a353d2875ece82faa103b71",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "bf860e8d88700a8bfee7bb01f7f34eddbab50381b02020a5cc455e3e8c430212",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-4-neon",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "mchrome-r1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/mchrome-r1-zh-CN.json",
+							"receipt_sha256": "5d35bcb631c13de59f3dbe66d56251a7275dcd65919bdda283eee6497e8c121e",
+							"scope": "Minimal chrome redesign i18n delta (8 namespaces, 138 keys)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
@@ -170614,29 +170796,30 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "f5a2caf0c6e7bf9e20cb122e039bc706e83b1f34981fd7d53252f1ff4f701053",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "4ff4aedc2bbe7d929e7f86d450a7469743d2ac1a5bceaab917b9f905734d7919",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_chat_ask_bar",
+					"instance": "console-question-b025a7c93215-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_ask_bar.json",
-					"receipt_sha256": "a01a5e85cff4ef15cdb02270b79816c08b9502f8cbb313bf1692e7ae260decdf",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 51b5fcd67ead… certified by d500b4018780-ui-ar-ui_chat_ask_bar.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/console-question-b025a7c93215-ar.json",
+					"receipt_sha256": "d655d48e79700857bd2e2695ea7e1f3b7a3211995b64a317508ff72810e1e336",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
 			"status": "audited",
@@ -170660,6 +170843,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_chat_ask_bar.json",
 							"receipt_sha256": "477cc683eedd9dd9ef7ff861369ffc0e7dae5d6d296d36e0c3f94141e51e1b8f",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "f5a2caf0c6e7bf9e20cb122e039bc706e83b1f34981fd7d53252f1ff4f701053",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_chat_ask_bar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_ask_bar.json",
+							"receipt_sha256": "a01a5e85cff4ef15cdb02270b79816c08b9502f8cbb313bf1692e7ae260decdf",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 51b5fcd67ead… certified by d500b4018780-ui-ar-ui_chat_ask_bar.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -182528,29 +182734,30 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "f9a9b1ebbf50adff8832884b3ffb24b963a509c504b754d2a6f930f2e5556dd5",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "fcc509fb785867fb2e260f4fc225986bb80835149fd99a765d2089c6b67551e6",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_chat_ask_bar",
+					"instance": "console-question-b025a7c93215-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_ask_bar.json",
-					"receipt_sha256": "e21b7047c7badcda3e09f15ad31d80f84924bd3404150cf2406696d2414438fd",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 aeaa8e11fdc1… certified by d500b4018780-ui-ko-ui_chat_ask_bar.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/console-question-b025a7c93215-ko.json",
+					"receipt_sha256": "fbed07556c2fa691750c90a399f090a120ef16b399172429a805e16c449f5e9b",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
 			"status": "audited",
@@ -182574,6 +182781,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_chat_ask_bar.json",
 							"receipt_sha256": "cff3faf57943c6e1c9b642c58b340312ce9719ce516be7f11dbf20fcbbed9d4f",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "f9a9b1ebbf50adff8832884b3ffb24b963a509c504b754d2a6f930f2e5556dd5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_chat_ask_bar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_ask_bar.json",
+							"receipt_sha256": "e21b7047c7badcda3e09f15ad31d80f84924bd3404150cf2406696d2414438fd",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 aeaa8e11fdc1… certified by d500b4018780-ui-ko-ui_chat_ask_bar.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -194506,29 +194736,30 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "3356b1fd504e9d2aa67ca023f9c6b04ac6ca08bb46c8f7bff319a85dd73b852c",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "52ef7352fed564efa4719e19e1ca462cccfa7210f5ac158237a18371d59125ca",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_chat_ask_bar",
+					"instance": "console-question-b025a7c93215-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_ask_bar.json",
-					"receipt_sha256": "c6342155acd3662ffe0937376c82e3eb30cf86aff9994dd0e59e4e3890a6772c",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 5c07a93a0bf3… certified by d500b4018780-ui-pt-ui_chat_ask_bar.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/console-question-b025a7c93215-pt.json",
+					"receipt_sha256": "ae14de73275e4cdb3b8602dec197f662e705f9a413b89328a8943ed328fd9bc4",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
 			"status": "audited",
@@ -194552,6 +194783,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_chat_ask_bar.json",
 							"receipt_sha256": "5197a77d4a1cf4e860c12d0c072c2dbb89c3f6beb2ed93c4fa616c9548517280",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "3356b1fd504e9d2aa67ca023f9c6b04ac6ca08bb46c8f7bff319a85dd73b852c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_chat_ask_bar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_ask_bar.json",
+							"receipt_sha256": "c6342155acd3662ffe0937376c82e3eb30cf86aff9994dd0e59e4e3890a6772c",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 5c07a93a0bf3… certified by d500b4018780-ui-pt-ui_chat_ask_bar.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -206351,29 +206605,30 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.ask_bar",
-			"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
-			"target_sha256": "2b13aa4da874af757efee58351a94143f8a9c316d0e31889a41de04efea455b7",
+			"source_sha256": "5641d1eb5dbd284a7294cde153f6c751f75f97b73ca69826295f63d8cc5c2492",
+			"target_sha256": "7bbde448dec93a9fd6115aa5ef164dceff245e4c49efbc3fef18194975233580",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2027-01-01",
+				"note": "Console question delta; translator session c5784287ae79."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2027-01-01",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_chat_ask_bar",
+					"instance": "console-question-b025a7c93215-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_ask_bar.json",
-					"receipt_sha256": "fbefe2133d8eaf505fa9a7514ffb68ec3ed0abcbd1085617fa94546b58ee52eb",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 85c6878036b0… certified by d500b4018780-ui-uk-ui_chat_ask_bar.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/console-question-b025a7c93215-uk.json",
+					"receipt_sha256": "697a2bfa9b365151ffccc386d2992e33a8abfb47cf2c4dcad34ebf919e9dc446",
+					"scope": "console_open, console_hint, console_unavailable"
 				}
 			],
 			"status": "audited",
@@ -206397,6 +206652,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_chat_ask_bar.json",
 							"receipt_sha256": "6e6ad0e22ed5ec7c990bf36a9b43d4f3583ad4e26ccea1f9c98c771b31df9ecc",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "553efc65cfce86a0ab20ff4cb2befa9b531171c15c988fae09226e7c9fb3f093",
+					"target_sha256": "2b13aa4da874af757efee58351a94143f8a9c316d0e31889a41de04efea455b7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_chat_ask_bar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_ask_bar.json",
+							"receipt_sha256": "fbefe2133d8eaf505fa9a7514ffb68ec3ed0abcbd1085617fa94546b58ee52eb",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 85c6878036b0… certified by d500b4018780-ui-uk-ui_chat_ask_bar.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"

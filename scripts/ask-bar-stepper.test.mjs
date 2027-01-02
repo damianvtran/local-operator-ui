@@ -18,6 +18,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, beforeEach, test } from "node:test";
@@ -1077,6 +1078,79 @@ function mountBrowserAsks(
 			}),
 	};
 }
+
+test("Console confirmation resolves only the exact live local surface, never command or Other", async (t) => {
+	const rig = mountBrowserAsks(t);
+	const surface = "con:8:exact";
+	const digest = `sha256:${createHash("sha256").update(surface).digest("hex")}`;
+	const q = {
+		id: "confirm",
+		question: "Finished setup?",
+		options: [{ label: "Done" }, { label: "Cannot finish" }],
+	};
+	const row = { surface, session_id: rig.owner, running: true, live: true };
+	let surfaces = [{ ...row, surface: "con:8:old" }, row];
+	const ui = useUiPreferencesStore;
+	const saved = ui.getState();
+	t.after(() => ui.setState(saved));
+	window.api.console = {
+		state: async (owner) => {
+			assert.equal(owner, rig.owner);
+			return { available: true, surfaces };
+		},
+	};
+	const cue = () => rig.get("[data-lo-ask-console-handoff]");
+	rig.update({ questions: [q], console_handoff: digest });
+	assert.equal(cue(), null, "conflicting browser hint");
+	rig.update({ browser_handoff: undefined, console_handoff: surface });
+	assert.equal(cue(), null, "raw handle is not a fingerprint");
+	for (const bad of [
+		{ secret: true },
+		{ multi: true },
+		{ command: "echo" },
+		{ options: [] },
+	]) {
+		rig.update({ console_handoff: digest, questions: [{ ...q, ...bad }] });
+		assert.equal(rig.get("input,textarea,[data-ask-option-other]"), null);
+		assert.equal(cue(), null);
+	}
+	rig.update({ questions: [q] });
+	assert.equal(rig.get("[data-ask-option-other]"), null);
+	assert.equal(rig.get("textarea"), null);
+	assert.ok(cue());
+	const open = () =>
+		mod.openAskBrowserHandoff({
+			sessionId: rig.owner,
+			ask: rig.ownerRows()[0],
+			readAsk: () => rig.ownerRows()[0],
+		});
+	for (const change of [
+		{ surface: "con:8:old" },
+		{ session_id: "foreign" },
+		{ running: false },
+		{ live: false },
+	]) {
+		surfaces = [{ ...row, ...change }];
+		assert.equal(await open(), false);
+	}
+	surfaces = [{ ...row, surface: "con:8:old" }, row];
+	assert.equal(await open(), true);
+	assert.deepEqual(ui.getState().consoleAskTarget, {
+		surface,
+		sessionId: rig.owner,
+		digest,
+	});
+	assert.equal(
+		mod.useCanvasStore.getState().conversations[rig.owner].activeTabId,
+		"console",
+	);
+	assert.equal(ui.getState().consoleCommandIntent, null);
+	assert.equal(ui.getState().consoleOpenIntent, null);
+	assert.deepEqual(rig.answers, []);
+	assert.deepEqual(rig.calls, []);
+	ui.getState().setConsoleActiveSurface("con:8:old");
+	assert.equal(ui.getState().consoleAskTarget, null);
+});
 
 const BORDER_UTILITY_RE = /(^|\s)border(-|\s|$)/;
 const HOVER_BG_RE = /hover:bg-/;

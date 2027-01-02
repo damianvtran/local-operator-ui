@@ -768,6 +768,12 @@ type UiPreferencesState = {
 	 * (`pickActiveSurface`).
 	 */
 	consoleActiveSurface: string | null;
+	/** Transient strict lens: never substitute a sibling for a vanished Ask target. */
+	consoleAskTarget: {
+		sessionId: string;
+		surface: string;
+		digest: string;
+	} | null;
 
 	/**
 	 * Set which surface the console pane shows
@@ -2266,6 +2272,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			codeReviewReveal: null,
 			browserPaneScope: "conversation",
 			consoleActiveSurface: null,
+			consoleAskTarget: null,
 			consoleUnseen: EMPTY_CONSOLE_UNSEEN,
 			isCreateAgentDialogOpen: false,
 			mentionRecents: null,
@@ -2441,6 +2448,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			setConsoleActiveSurface: (surface: string | null) => {
 				set({
 					consoleActiveSurface: surface,
+					consoleAskTarget: null,
 				});
 			},
 
@@ -2450,6 +2458,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				);
 				set({
 					consoleOpenIntent: sessionId,
+					consoleAskTarget: null,
 					// Re-read the survivors at activation. Even an empty list means
 					// read-only when the last result disappeared during the press.
 					consoleOpenUnseen: marks.length || pressedUnread ? marks : null,
@@ -2468,7 +2477,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 						? {}
 						: { questionId: intent.questionId }),
 				};
-				set({ consoleCommandIntent: filed });
+				set({ consoleCommandIntent: filed, consoleAskTarget: null });
 				// Answered with the filed copy so the caller can arm its own lifetime
 				// bounds (the conversation-switch drop) against this press's nonce.
 				return filed;
@@ -2951,6 +2960,7 @@ export function persistedUiPreferences<
 		runPanelReveal?: unknown;
 		codeReviewReveal: unknown;
 		consoleOpenIntent: unknown;
+		consoleAskTarget?: unknown;
 		consoleOpenUnseen?: unknown;
 		consoleCommandIntent: unknown;
 		consoleLiveSurface: unknown;
@@ -2972,6 +2982,7 @@ export function persistedUiPreferences<
 	| "runPanelReveal"
 	| "codeReviewReveal"
 	| "consoleOpenIntent"
+	| "consoleAskTarget"
 	| "consoleOpenUnseen"
 	| "consoleCommandIntent"
 	| "consoleLiveSurface"
@@ -2989,6 +3000,7 @@ export function persistedUiPreferences<
 		runPanelReveal: _runReveal,
 		codeReviewReveal: _reveal,
 		consoleOpenIntent: _intent,
+		consoleAskTarget: _askTarget,
 		consoleOpenUnseen: _openUnseen,
 		consoleCommandIntent: _commandIntent,
 		consoleLiveSurface: _live,

@@ -1,4 +1,7 @@
 {
+	"ui.chat.ask_bar.console_open": "Ouvrir la console",
+	"ui.chat.ask_bar.console_hint": "Répondez à l’invite dans la console, puis confirmez ici. Ne saisissez jamais de mot de passe dans le chat.",
+	"ui.chat.ask_bar.console_unavailable": "Cette invite n’est pas disponible. Demandez à l’agent de vérifier la console.",
 	"ui.chat.ask_bar.region_label": "Questions de l’agent",
 	"ui.chat.ask_bar.prev_question": "Question précédente",
 	"ui.chat.ask_bar.next_question": "Question suivante",

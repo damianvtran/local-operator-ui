@@ -1,4 +1,7 @@
 {
+	"ui.chat.ask_bar.console_open": "Открыть консоль",
+	"ui.chat.ask_bar.console_hint": "Ответьте на запрос в консоли, затем подтвердите здесь. Никогда не вводите пароли в чате.",
+	"ui.chat.ask_bar.console_unavailable": "Этот запрос недоступен. Попросите агента проверить консоль.",
 	"ui.chat.ask_bar.region_label": "Вопросы агента",
 	"ui.chat.ask_bar.prev_question": "Предыдущий вопрос",
 	"ui.chat.ask_bar.next_question": "Следующий вопрос",

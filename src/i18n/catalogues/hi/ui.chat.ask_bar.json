@@ -1,4 +1,7 @@
 {
+	"ui.chat.ask_bar.console_open": "कंसोल खोलें",
+	"ui.chat.ask_bar.console_hint": "कंसोल में प्रॉम्प्ट का जवाब दें, फिर यहाँ पुष्टि करें। चैट में कभी भी पासवर्ड न डालें।",
+	"ui.chat.ask_bar.console_unavailable": "यह प्रॉम्प्ट उपलब्ध नहीं है। एजेंट से कंसोल जाँचने को कहें।",
 	"ui.chat.ask_bar.region_label": "एजेंट के सवाल",
 	"ui.chat.ask_bar.prev_question": "पिछला सवाल",
 	"ui.chat.ask_bar.next_question": "अगला सवाल",

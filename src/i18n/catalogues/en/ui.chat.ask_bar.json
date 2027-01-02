@@ -1,4 +1,7 @@
 {
+	"ui.chat.ask_bar.console_open": "Open Console",
+	"ui.chat.ask_bar.console_hint": "Use the prompt in Console, then confirm here. Never enter passwords in chat.",
+	"ui.chat.ask_bar.console_unavailable": "This prompt is unavailable. Ask the agent to check Console.",
 	"ui.chat.ask_bar.region_label": "Agent questions",
 	"ui.chat.ask_bar.prev_question": "Previous question",
 	"ui.chat.ask_bar.next_question": "Next question",

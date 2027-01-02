@@ -112,6 +112,7 @@ import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
 import {
 	type AskBrowserHandoffAction,
+	askConsoleHandoffOf,
 	isAskBrowserCanvas,
 	openAskBrowserHandoff,
 } from "../ask-browser-handoff";
@@ -2551,7 +2552,28 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			isRightCanvasOpen &&
 			activeCanvasTab?.kind === "browser" &&
 			Boolean(sessionId && sessionId === conversationId && openAskRows.length);
-		const besideAsk = useSyncExternalStore(
+		const consoleTarget = useUiPreferencesStore(
+			(state) => state.consoleAskTarget,
+		);
+		const besideConsole =
+			!canvasDocked &&
+			isRightCanvasOpen &&
+			activeCanvasTab?.kind === "console" &&
+			sessionId &&
+			sessionId === conversationId &&
+			consoleTarget?.sessionId === sessionId &&
+			openAskRows.some(
+				({ ask }) =>
+					askConsoleHandoffOf(
+						askWithLocalSettle(
+							ask,
+							canonical.askOutcomes?.[ask.ask_id],
+							sessionId,
+						),
+						sessionId,
+					) === consoleTarget.digest,
+			);
+		const besideBrowser = useSyncExternalStore(
 			compactBrowser ? subscribeBrowserProjection : noBrowserSubscription,
 			() => {
 				if (
@@ -2576,6 +2598,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			},
 			() => false,
 		);
+		const besideAsk = besideBrowser || Boolean(besideConsole);
 		const overlayCanvas = !canvasDocked && !besideAsk;
 		const presentedCanvasWidth = besideAsk
 			? Math.round(

@@ -63,6 +63,7 @@ import type { PendingAsk } from "../../../../../../shared/desktop-session-contra
 import {
 	type AskBrowserHandoffAction,
 	askBrowserHandoffOf,
+	askConsoleHandoffOf,
 	askWindowForeground,
 	selectAskInChat,
 } from "../../ask-browser-handoff";
@@ -1333,13 +1334,15 @@ export const AskBar: FC<AskBarProps> = memo(
 								// viewport allowance for its extra lines; keep Submit outside.
 								browserHandoff &&
 									sessionId &&
-									askBrowserHandoffOf(currentStep.ask, sessionId)
+									(askBrowserHandoffOf(currentStep.ask, sessionId) ||
+										askConsoleHandoffOf(currentStep.ask, sessionId))
 									? "max-h-[40vh]"
 									: "max-h-[28vh]",
 								USER_CONTENT_CLASS,
 							)}
 						>
 							<AskQuestionField
+								choicesOnly={currentStep.ask.console_handoff !== undefined}
 								key={currentStep.stepKey}
 								dictation={dictation}
 								question={currentStep.question}

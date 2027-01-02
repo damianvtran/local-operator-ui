@@ -1,4 +1,7 @@
 {
+	"ui.chat.ask_bar.console_open": "Mở Bảng lệnh",
+	"ui.chat.ask_bar.console_hint": "Làm theo hướng dẫn trong Bảng lệnh rồi xác nhận tại đây. Tuyệt đối không nhập mật khẩu trong cuộc trò chuyện.",
+	"ui.chat.ask_bar.console_unavailable": "Yêu cầu này không khả dụng. Hãy nhờ tác nhân kiểm tra Bảng lệnh.",
 	"ui.chat.ask_bar.region_label": "Câu hỏi của tác nhân",
 	"ui.chat.ask_bar.prev_question": "Câu hỏi trước",
 	"ui.chat.ask_bar.next_question": "Câu hỏi tiếp theo",

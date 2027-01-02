@@ -1056,6 +1056,8 @@ export type PendingAsk = {
 	session_id?: string | null;
 	/** Optional identity hint for the exact local embedded tab, not a browser capability. */
 	browser_handoff?: BrowserHandoff;
+	/** SHA-256 identity only. Never expose the underlying Console handle on an Ask. */
+	console_handoff?: string;
 	/** Epoch milliseconds the ask was queued. */
 	created_at?: number;
 	/**

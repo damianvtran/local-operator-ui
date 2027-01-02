@@ -195,6 +195,9 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 	 */
 	const owner = sessionId ?? DRAFT_CONSOLE_OWNER;
 	/** The slot's lens. See the header comment for why this is not `useState`. */
+	const strictTarget = useUiPreferencesStore((state) =>
+		state.consoleAskTarget?.sessionId === owner ? state.consoleAskTarget : null,
+	);
 	const stored = useUiPreferencesStore((state) => state.consoleActiveSurface);
 	const setStored = useUiPreferencesStore(
 		(state) => state.setConsoleActiveSurface,
@@ -308,8 +311,11 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 		[surfaces, openUnseen, readingResult, owner],
 	);
 	const surface = useMemo(
-		() => result ?? pickActiveSurface(session.snapshot, owner, stored),
-		[result, session.snapshot, owner, stored],
+		() =>
+			strictTarget
+				? (surfaces.find((row) => row.surface === strictTarget.surface) ?? null)
+				: (result ?? pickActiveSurface(session.snapshot, owner, stored)),
+		[result, session.snapshot, owner, stored, strictTarget, surfaces],
 	);
 	/** The surface an explicit open may focus instead of the one the lens remembers
 	 * (see `consoleOpenAction`): the most recently active RUNNING surface. */
@@ -786,8 +792,9 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 	 * that surface" is the store.
 	 */
 	useEffect(() => {
-		if (surface && surface.surface !== stored) setStored(surface.surface);
-	}, [surface, stored, setStored]);
+		if (!strictTarget && surface && surface.surface !== stored)
+			setStored(surface.surface);
+	}, [strictTarget, surface, stored, setStored]);
 
 	/*
 	 * Main is told which surface a pane is showing. It never resizes anything from
@@ -1197,6 +1204,12 @@ export const ConsolePane: FC<ConsolePaneProps> = ({
 			);
 		}
 		if (!surface) {
+			if (strictTarget)
+				return (
+					<output className="p-3 text-ink-muted text-body-sm">
+						{t("ui.chat.ask_bar.console_unavailable")}
+					</output>
+				);
 			/*
 			 * A CREATE THAT WAS REFUSED gets its own state rather than the unavailable one,
 			 * and the reason is what the first cut got wrong (design round 1, U2): with the

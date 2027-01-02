@@ -7458,6 +7458,9 @@ export type MessageParams = {
 	"ui.chat.ask_attest.sheet.conversation_untitled": { session: string };
 	"ui.chat.ask_attest.sheet.message_respond": undefined;
 	"ui.chat.ask_bar.back": undefined;
+	"ui.chat.ask_bar.console_hint": undefined;
+	"ui.chat.ask_bar.console_open": undefined;
+	"ui.chat.ask_bar.console_unavailable": undefined;
 	"ui.chat.ask_bar.dismiss_menu_label": undefined;
 	"ui.chat.ask_bar.expand": undefined;
 	"ui.chat.ask_bar.messages_since": { count: number };

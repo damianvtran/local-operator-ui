@@ -6,13 +6,14 @@ import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { showErrorToast } from "@shared/utils/toast-manager";
-import { AppWindow, PanelRightOpen } from "lucide-react";
+import { AppWindow, PanelRightOpen, SquareTerminal } from "lucide-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
 import { isSafeFaviconSrc } from "../../../../../../shared/favicon-url";
 import {
 	type AskBrowserHandoffAction,
 	askBrowserHandoffOf,
+	askConsoleHandoffOf,
 	browserHandoffAvailable,
 	browserTabForHandoff,
 } from "../../ask-browser-handoff";
@@ -40,6 +41,21 @@ export function AskBrowserHandoffButton({
 	isolateRowActivation?: boolean;
 }) {
 	const sessionId = action?.sessionIdOf(ask);
+	if (
+		action &&
+		sessionId &&
+		density === "card" &&
+		askConsoleHandoffOf(ask, sessionId)
+	)
+		return (
+			<ConsoleCue
+				key={ask.ask_id}
+				ask={ask}
+				sessionId={sessionId}
+				action={action}
+				disabled={disabled}
+			/>
+		);
 	if (!action || !sessionId || !askBrowserHandoffOf(ask, sessionId))
 		return null;
 	return (
@@ -54,6 +70,56 @@ export function AskBrowserHandoffButton({
 				density,
 			}}
 		/>
+	);
+}
+
+function ConsoleCue({
+	ask,
+	sessionId,
+	action,
+	disabled,
+}: {
+	ask: PendingAsk;
+	sessionId: string;
+	action: AskBrowserHandoffAction;
+	disabled?: boolean;
+}) {
+	const [busy, setBusy] = useState(false);
+	const [failed, setFailed] = useState(false);
+	const now = useAskClock(ask.expires_at !== undefined);
+	const local = useSyncExternalStore(
+		useCanonicalSessionsStore.subscribe,
+		() => readAskAgentPlacement(sessionId).kind === "here",
+		() => false,
+	);
+	if (!askConsoleHandoffOf(ask, sessionId, now)) return null;
+	return (
+		<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 text-meta">
+			{local && action.presentation !== "route" && (
+				<button
+					type="button"
+					data-lo-ask-console-handoff=""
+					className="inline-flex min-h-7 items-center gap-1.5 rounded-md px-1.5 font-medium text-accent hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent disabled:text-ink-disabled"
+					disabled={busy || disabled}
+					onClick={async () => {
+						setBusy(true);
+						try {
+							setFailed(!(await action.open(ask)));
+						} finally {
+							setBusy(false);
+						}
+					}}
+				>
+					<SquareTerminal aria-hidden="true" className="size-4 shrink-0" />
+					{t("ui.chat.ask_bar.console_open")}
+				</button>
+			)}
+			<output className="min-w-0 flex-[1_1_14rem] text-ink-muted">
+				{failed
+					? t("ui.chat.ask_bar.console_unavailable")
+					: t("ui.chat.ask_bar.console_hint")}
+			</output>
+		</div>
 	);
 }
 
