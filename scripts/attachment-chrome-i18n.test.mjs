@@ -179,6 +179,7 @@ test("fallback-names-all-locales", () => {
 		for (const uri of [
 			"data:image/png;base64,AA==",
 			"data:image/png;name=%E0%A4%A;base64,AA==",
+			"data:image/png;base64,AA==name=evil.png",
 		])
 			assert.equal(
 				getFileName(uri),
@@ -188,6 +189,8 @@ test("fallback-names-all-locales", () => {
 			"data:application/pdf;base64,AA==",
 			"data:;base64,AA==",
 			"data:text/plain;name=%E0%A4%A;base64,AA==",
+			"data:text/plain,hello name=world.txt",
+			"data:application/pdf,see name=secret.pdf inside",
 		])
 			assert.equal(
 				getFileName(uri),
@@ -204,6 +207,70 @@ test("fallback-names-all-locales", () => {
 		assert.equal(getFileName(`C:\\files\\${name}`), name);
 	}
 	setLocale("en");
+});
+test("data-url-name-comes-only-from-header", async () => {
+	setLocale("en");
+	const pastedFile = message("en", "ui.chat.composer_media.pasted_file");
+	const pastedImage = message("en", "ui.chat.composer_media.pasted_image");
+	// A `name=` in the PAYLOAD is bytes, never a filename (issue #2895).
+	assert.equal(getFileName("data:text/plain,hello name=world.txt"), pastedFile);
+	assert.equal(
+		getFileName("data:application/pdf,see name=secret.pdf inside"),
+		pastedFile,
+	);
+	assert.equal(
+		getFileName("data:image/png;base64,AA==name=evil.png"),
+		pastedImage,
+	);
+	// A multi-megabyte payload is never scanned for a name: the `name=` at its
+	// tail must not be picked up, and a header-less image stays generic. This is
+	// the deterministic cost guard — a whole-payload regex would find `late.txt`.
+	const bigPayload = "A".repeat(4 * 1024 * 1024);
+	assert.equal(getFileName(`data:image/png;base64,${bigPayload}`), pastedImage);
+	assert.equal(
+		getFileName(`data:text/plain,${bigPayload} name=late.txt`),
+		pastedFile,
+	);
+	// The header itself is bounded too: a malformed comma-less URL reads at most
+	// 512 characters, so a `name=` past that bound is not a header name.
+	assert.equal(
+		getFileName(`data:text/plain;${"x".repeat(512)};name=late.txt`),
+		pastedFile,
+	);
+	// Header-declared names (valid, percent-encoded) still decode verbatim.
+	assert.equal(
+		getFileName(
+			`data:application/pdf;name=${encodeURIComponent(name)};base64,AA==`,
+		),
+		name,
+	);
+	// The real encode caller passes the generic name for a payload-name attachment.
+	const originalApi = window.api;
+	try {
+		const calls = [];
+		window.api = {
+			uploadAttachment: async (source) => {
+				calls.push(source);
+				return {
+					success: true,
+					attachment: {
+						digest: "b".repeat(64),
+						name: source.name,
+						mime_type: "text/plain",
+						bytes: 1,
+					},
+				};
+			},
+		};
+		const payloadNamed = "data:text/plain,hello name=world.txt";
+		const result = await encodeAttachments([payloadNamed]);
+		assert.deepEqual(calls, [
+			{ kind: "dataUrl", dataUrl: payloadNamed, name: pastedFile },
+		]);
+		assert.equal(result.files[0].name, pastedFile);
+	} finally {
+		window.api = originalApi;
+	}
 });
 test("generic-upload-name-is-intentional", async () => {
 	const originalApi = window.api;
