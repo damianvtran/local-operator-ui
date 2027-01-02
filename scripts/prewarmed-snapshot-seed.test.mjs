@@ -57,7 +57,7 @@ const coreBundle = await build({
 			export { prewarmSessionStream, discardPrewarmedStream, subscribeDesktopStream } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 			export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";
 			export { peekPrewarmedSnapshot, probePrewarmedSnapshot } from "./src/renderer/src/shared/api/local-operator/stream-prewarm-seam";
-			export { parsePrewarmedSnapshotFrame, buildPrewarmedSnapshotSeed, tryBuildPrewarmedSnapshotSeed, prewarmedSnapshotCovered, seedHeldFromTranscript, snapshotPageIsPaintedTail, subordinateColdMetadata } from "./src/renderer/src/shared/hooks/prewarmed-snapshot-seed";
+			export { parsePrewarmedSnapshotFrame, buildPrewarmedSnapshotSeed, tryBuildPrewarmedSnapshotSeed, prewarmedSnapshotCovered, seedHeldFromTranscript, snapshotPageIsPaintedTail, subordinateColdMetadata, snapshotSeedRefusal, deliveredPrewarmedSnapshotProof } from "./src/renderer/src/shared/hooks/prewarmed-snapshot-seed";
 			export { EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
 		`,
 		resolveDir: process.cwd(),
@@ -102,6 +102,8 @@ const {
 	prewarmedSnapshotCovered,
 	seedHeldFromTranscript,
 	snapshotPageIsPaintedTail,
+	snapshotSeedRefusal,
+	deliveredPrewarmedSnapshotProof,
 	EMPTY_TRANSCRIPT,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(coreBundle.outputFiles[0].text).toString("base64")}`
@@ -462,6 +464,80 @@ test("B3 build seeds cold and attaching snapshots (flush parity) and refuses emp
 	assert.equal(buildSeed(snapshotFrame(12, { cursorMissing: true })), null);
 });
 
+test("B7 deliveredPrewarmedSnapshotProof vouches only for a delivered snapshot that names this session and will seed", () => {
+	const good = snapshotFrame(12);
+	assert.equal(
+		deliveredPrewarmedSnapshotProof(SESSION, JSON.stringify(good)),
+		SESSION,
+		"a valid, seedable snapshot for this exact session is proof",
+	);
+	// Another session id: the frame's identity is checked, not just the record's.
+	assert.equal(
+		deliveredPrewarmedSnapshotProof("000000000000", JSON.stringify(good)),
+		null,
+	);
+	// The inner frontend id contradicts the open: the seed would refuse it too.
+	const foreignInner = snapshotFrame(12, {
+		frontendOverrides: { session_id: "000000000000" },
+	});
+	assert.equal(
+		deliveredPrewarmedSnapshotProof(SESSION, JSON.stringify(foreignInner)),
+		null,
+	);
+	// Malformed / wrong-typed payload.
+	assert.equal(deliveredPrewarmedSnapshotProof(SESSION, "not json"), null);
+	assert.equal(
+		deliveredPrewarmedSnapshotProof(
+			SESSION,
+			JSON.stringify({ ...good, type: "event" }),
+		),
+		null,
+	);
+	// Seed pre-fold refusals the pane would hit: the window must stay open.
+	const refusals = [
+		[snapshotFrame(12, { entries: [] }), "page-empty"],
+		[snapshotFrame(12, { cursorMissing: true }), "cursor-missing"],
+		[snapshotFrame(12, { epoch: "" }), "parse"],
+	];
+	for (const [frame, label] of refusals) {
+		const data = JSON.stringify(frame);
+		assert.equal(
+			deliveredPrewarmedSnapshotProof(SESSION, data),
+			null,
+			`${label} snapshot must not prove a seeded open`,
+		);
+	}
+	assert.equal(
+		snapshotSeedRefusal(snapshotFrame(12, { entries: [] })),
+		"page-empty",
+	);
+	assert.equal(
+		snapshotSeedRefusal(snapshotFrame(12, { cursorMissing: true })),
+		"cursor-missing",
+	);
+	assert.equal(snapshotSeedRefusal(snapshotFrame(12)), null);
+	// Missing frontend / history payloads refuse as their own labels.
+	const full = snapshotFrame(12);
+	const noFrontend = {
+		...full,
+		payload: { ...full.payload, frontend: undefined },
+	};
+	assert.equal(snapshotSeedRefusal(noFrontend), "no-frontend");
+	assert.equal(
+		deliveredPrewarmedSnapshotProof(SESSION, JSON.stringify(noFrontend)),
+		null,
+	);
+	const noHistory = {
+		...full,
+		payload: { ...full.payload, history: undefined },
+	};
+	assert.equal(snapshotSeedRefusal(noHistory), "no-history");
+	assert.equal(
+		deliveredPrewarmedSnapshotProof(SESSION, JSON.stringify(noHistory)),
+		null,
+	);
+});
+
 test("A-probe: the seed read's peek refusal carries its one-label reason", () => {
 	const rig = desktopRig();
 	// No prewarm held at all.
@@ -631,11 +707,27 @@ const openConversationBundle = await build({
 							"export const recordedStreamCapabilityFlags = () => null;",
 					},
 					{
+						filter: /local-operator\/stream-prewarm-seam$/,
+						contents: `
+							export const probePrewarmedSnapshot = (sessionId) => {
+								if (globalThis.__ocProbeThrows) throw new Error("probe failed");
+								return globalThis.__ocProbe ?? { ok: false, reason: "no-record" };
+							};
+						`,
+					},
+					{
+						filter: /hooks\/prewarmed-snapshot-seed$/,
+						contents: `
+							export const deliveredPrewarmedSnapshotProof = (sessionId, data) =>
+								globalThis.__ocProof ? globalThis.__ocProof(sessionId, data) : null;
+						`,
+					},
+					{
 						filter: /store\/canonical-sessions-store$/,
 						contents: `
 							export const remoteOwnedId = () => false;
 							export const useCanonicalSessionsStore = {
-								getState: () => ({ activeSessionId: globalThis.__ocActive, sessions: [], placementFacts: null, openSession: async () => true, subscribe: () => () => {}, drafts: {}, activeDraftKey: null }),
+								getState: () => ({ activeSessionId: globalThis.__ocActive, sessions: [], placementFacts: null, openSession: async (sessionId, validationTicket, replyToken, callout, liveProof) => { (globalThis.__ocOpened ??= []).push({ sessionId, liveProof }); return true; }, subscribe: () => () => {}, drafts: {}, activeDraftKey: null }),
 								subscribe: () => () => {},
 							};
 						`,
@@ -897,4 +989,64 @@ test("D2 the sidebar row wires pointerenter/pointerleave/pointerdown and open-co
 		"armed with the 45 ms dwell timer",
 	);
 	assert.match(body, /clearTimeout\(id\)/, "and cancellable on leave");
+});
+
+/* ------------------------------------------------------------------ */
+/* E: the click rule's liveProof wiring                                 */
+/* ------------------------------------------------------------------ */
+
+test("E1 openConversation hands openSession a liveProof only when the prewarm holds a delivered seedable snapshot", async () => {
+	globalThis.__ocActive = null;
+	globalThis.__ocProbe = { ok: true, peek: { data: "{}" } };
+	globalThis.__ocProof = (sessionId) => sessionId;
+	globalThis.__ocProbeThrows = false;
+	globalThis.__ocOpened = [];
+	try {
+		await openConversation(() => {}, "aaaa1111");
+		assert.deepEqual(globalThis.__ocOpened.at(-1), {
+			sessionId: "aaaa1111",
+			liveProof: { source: "prewarmed-snapshot", sessionId: "aaaa1111" },
+		});
+		// Every probe refusal keeps today's validated open (no proof passed).
+		for (const reason of [
+			"no-record",
+			"no-snapshot",
+			"ended",
+			"adopted",
+			"delta-resume",
+			"buffer-prefix",
+			"bad-frame",
+		]) {
+			globalThis.__ocProbe = { ok: false, reason };
+			await openConversation(() => {}, "aaaa2222");
+			assert.equal(
+				globalThis.__ocOpened.at(-1).liveProof,
+				undefined,
+				`probe refusal ${reason} must not carry a proof`,
+			);
+		}
+		// Probe ok but the snapshot does not prove this session / will not seed.
+		globalThis.__ocProbe = { ok: true, peek: { data: "{}" } };
+		globalThis.__ocProof = () => null;
+		await openConversation(() => {}, "aaaa3333");
+		assert.equal(globalThis.__ocOpened.at(-1).liveProof, undefined);
+		// The proof helper receives the probe's snapshot data.
+		let seen = null;
+		globalThis.__ocProof = (sessionId, data) => {
+			seen = { sessionId, data };
+			return sessionId;
+		};
+		globalThis.__ocProbe = { ok: true, peek: { data: "snapshot-raw" } };
+		await openConversation(() => {}, "aaaa4444");
+		assert.deepEqual(seen, { sessionId: "aaaa4444", data: "snapshot-raw" });
+		// A throwing probe is uncertainty: validate as today.
+		globalThis.__ocProbeThrows = true;
+		await openConversation(() => {}, "aaaa5555");
+		assert.equal(globalThis.__ocOpened.at(-1).liveProof, undefined);
+	} finally {
+		globalThis.__ocProbeThrows = false;
+		globalThis.__ocProbe = undefined;
+		globalThis.__ocProof = undefined;
+		globalThis.__ocOpened = [];
+	}
 });

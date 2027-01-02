@@ -5,7 +5,10 @@ import {
 	prewarmedSessionStreamId,
 } from "@shared/api/local-operator/desktop-api";
 import { recordedStreamCapabilityFlags } from "@shared/api/local-operator/desktop-stream-capabilities";
+import { probePrewarmedSnapshot } from "@shared/api/local-operator/stream-prewarm-seam";
+import { deliveredPrewarmedSnapshotProof } from "@shared/hooks/prewarmed-snapshot-seed";
 import {
+	type OpenSessionLiveProof,
 	type SidebarCallout,
 	remoteOwnedId,
 	useCanonicalSessionsStore,
@@ -234,6 +237,7 @@ export function openConversation(
 		validationTicket,
 		replyToken,
 		callout,
+		prewarmedSnapshotLiveProof(sessionId),
 	);
 	const written = `/chat/${sessionId}`;
 	navigate(written);
@@ -278,6 +282,44 @@ export function openConversation(
 		navigate(restored ? `/chat/${restored}` : "/chat", { replace: true });
 	});
 	return pending;
+}
+
+/**
+ * EVIDENCE THAT `sessionId`'S SNAPSHOT IS ALREADY IN THIS RENDERER, for
+ * `openSession`'s skip-validation arm (`OpenSessionLiveProof`).
+ *
+ * WHAT IT PROVES. The stream prewarm's record for this exact session - the
+ * click slot, or a hover slot the click's prewarm call has just promoted - is
+ * alive and unclaimed AND already holds a delivered snapshot frame for this
+ * session (`probePrewarmedSnapshot`), and that frame is the one the pane will
+ * seed its first commit from: it parses as a valid snapshot naming this exact
+ * session (outer and inner id) and passes the seed builder's pre-fold content
+ * checks (`deliveredPrewarmedSnapshotProof`) - so the rows are present in the
+ * same render that unblocks the composer. The parse is cached, so the mount's
+ * seed read reuses it instead of parsing twice.
+ *
+ * WHAT IT DOES NOT PROVE - every one of these returns `undefined` and leaves
+ * today's behaviour (the validation window, closed by the pane's own stream
+ * report) in place: no prewarm record (unknown/expired/never-opened), a record
+ * for another session, an ended or already-adopted record, a delta-resume
+ * record, a buffer with state-bearing frames before the snapshot, a record
+ * whose snapshot has not arrived yet, a frame that fails identity/shape, or a
+ * snapshot the seed builder cannot seed from (no frontend/history, missing
+ * cursor, empty page). Any throw is treated the same way: uncertainty never
+ * skips the window.
+ */
+function prewarmedSnapshotLiveProof(
+	sessionId: string,
+): OpenSessionLiveProof | undefined {
+	try {
+		const probe = probePrewarmedSnapshot(sessionId);
+		if (!probe.ok) return undefined;
+		if (deliveredPrewarmedSnapshotProof(sessionId, probe.peek.data) === null)
+			return undefined;
+		return { source: "prewarmed-snapshot", sessionId };
+	} catch {
+		return undefined;
+	}
 }
 
 function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
