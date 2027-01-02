@@ -52,6 +52,15 @@ export type StreamCapabilityFlags = {
 	 * rather than a 422 that would drop the whole receipt.
 	 */
 	receiptSurface?: boolean;
+	/**
+	 * Whether the connected server advertises `receipt_kind`: its
+	 * `POST /v1/desktop/interactions/receipt` model accepts the closed `kind`,
+	 * the bounded `joinId` (settings-intent request UUID / answer intent id) and
+	 * the `ackMs`/`confirmedMs` stamps. Absent (an older server keeps
+	 * `extra="forbid"`) means the renderer sends NO pick/answer receipt at all
+	 * -- today's exact open receipt and nothing new.
+	 */
+	receiptKind?: boolean;
 };
 
 let recorded: StreamCapabilityFlags | null = null;
@@ -87,6 +96,7 @@ export function recordStreamCapabilityFlags(
 			: {}),
 		...(flags.condensedHistory === true ? { condensedHistory: true } : {}),
 		...(flags.receiptSurface === true ? { receiptSurface: true } : {}),
+		...(flags.receiptKind === true ? { receiptKind: true } : {}),
 	};
 }
 

@@ -2778,6 +2778,32 @@ export type TeamBridgeAuthorizeFramePayload = {
  * connection, and only meaningful for dedupe — never for deciding what is
  * newer paint state.
  */
+/**
+ * The body-less public projection of one durable answer intent, as the
+ * `answer_intent` feed frame and `GET /v1/desktop/answer-intents` carry it
+ * (the server's `utils/answer_intents.public_intent`: never the answer body --
+ * it may hold secret values or image bytes). Only the fields the renderer
+ * reads are required; the rest ride when the server sends them.
+ */
+export type AnswerIntentFramePayload = {
+	id: string;
+	seq: number;
+	kind: string;
+	state: string;
+	/** The non-secret correlators the client joins a frame on (request_id / ask_id / request_ids / epoch). */
+	target?: {
+		request_id?: string;
+		ask_id?: string;
+		request_ids?: string[];
+		epoch?: string;
+	};
+	attempts?: number;
+	created_at?: string;
+	updated_at?: string;
+	error?: unknown;
+	result?: unknown;
+};
+
 export type DesktopFeedFrame =
 	| {
 			epoch: string;
@@ -3098,6 +3124,24 @@ export type DesktopFeedFrame =
 			type: "settings_intent";
 			session_id: CanonicalSessionId;
 			payload: { kind: SettingsIntentKind; intent: SettingsIntent | null };
+	  }
+	/**
+	 * ONE SESSION's durable answer intent reached a terminal state.
+	 *
+	 * Live-only, like `settings_intent`: published by the server's background
+	 * answer applier when an intent accepted with 202 is APPLIED or terminally
+	 * FAILED (`{intent: {id, seq, kind, target, state, ...}}`, never the answer
+	 * body). Its missed-frame baseline is `GET /v1/desktop/answer-intents`. The
+	 * renderer reads it only to confirm the pick/answer timing receipt (the
+	 * intent's `applied` state is the honest "confirmed" moment and its `id` is
+	 * the receipt's join id); an older renderer ignores the type outright.
+	 */
+	| {
+			epoch: string;
+			seq: number;
+			type: "answer_intent";
+			session_id: CanonicalSessionId;
+			payload: { intent: AnswerIntentFramePayload };
 	  }
 	| {
 			epoch: string;

@@ -272,6 +272,7 @@ import {
 import { firstSendTitle, sessionStart } from "../first-send-sidebar";
 import { FLEET_ASKS_QUERY_KEY, useFleetAsks } from "../fleet-asks";
 import { useInterruptOnEscape } from "../hooks/use-interrupt-on-escape";
+import { intentReceipts } from "../intent-receipt";
 import {
 	interruptNotice,
 	interruptTurn,
@@ -3726,6 +3727,10 @@ function SessionPanel({
 		// there is no `await` for a handler to interleave in.
 		if (sendLock.held) return;
 		const key = gateKeyOf(gate);
+		// The press is the click: stamped here (synchronously in the gesture) only
+		// when the server advertises `receipt_kind`. The receipt posts once the
+		// answer's applied state is observed (answer_intent frame / applied reply).
+		const receiptToken = intentReceipts.beginAnswerPress(sessionId, gate);
 		/*
 		 * Whether the press came from inside the card (not from the empty composer),
 		 * so focus returns cleanly to the next card or composer while leaving caret
@@ -3794,10 +3799,23 @@ function SessionPanel({
 					lock: sendLock,
 					onProposalsAnswered: handleProposalsAnswered,
 				},
-				(request) => desktopResult(request),
+				(request) => {
+					const reply = desktopResult(request);
+					if (receiptToken !== null) {
+						// Observe the ACK (intent id / state) without altering the reply.
+						reply.then(
+							(value) => intentReceipts.noteAnswerReply(receiptToken, value),
+							() => {},
+						);
+					}
+					return reply;
+				},
 			);
 		} finally {
 			setAdmitting(false);
+		}
+		if (receiptToken !== null && outcome.status !== "sent") {
+			intentReceipts.abandon(receiptToken);
 		}
 		settleGateAnswer(outcome, key, () => {
 			/*
@@ -3920,6 +3938,7 @@ function SessionPanel({
 		if (!gate || !canonical.ownerEpoch || !sessionId) return;
 		if (sendLock.held) return;
 		const key = gateKeyOf(gate);
+		const receiptToken = intentReceipts.beginAnswerPress(sessionId, gate);
 		const fromKeyboard =
 			document.activeElement instanceof HTMLElement &&
 			document.activeElement.closest("[data-ask-secret]") !== null;
@@ -3947,10 +3966,22 @@ function SessionPanel({
 					value,
 					lock: sendLock,
 				},
-				(request) => desktopResult(request),
+				(request) => {
+					const reply = desktopResult(request);
+					if (receiptToken !== null) {
+						reply.then(
+							(value) => intentReceipts.noteAnswerReply(receiptToken, value),
+							() => {},
+						);
+					}
+					return reply;
+				},
 			);
 		} finally {
 			setAdmitting(false);
+		}
+		if (receiptToken !== null && outcome.status !== "sent") {
+			intentReceipts.abandon(receiptToken);
 		}
 		settleGateAnswer(outcome, key);
 	};
